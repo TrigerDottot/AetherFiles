@@ -60,6 +60,7 @@ import com.example.ui.components.queryBiometricCapability
 fun VaultScreen(
     vaultFiles: List<FileWithTags>,
     isUnlocked: Boolean,
+    isTabActive: Boolean,
     preferences: WorkspacePreferences,
     onUnlockWithPin: (String) -> Boolean,
     onUnlockBiometricSuccess: () -> Unit,
@@ -100,9 +101,11 @@ fun VaultScreen(
         )
     }
 
-    // Prompt biometrics automatically upon entering the locked Vault tab when biometrics are enabled (or no custom PIN is set yet)
-    LaunchedEffect(isUnlocked, preferences.biometricEnabled, preferences.hasVaultPin) {
-        if (!isUnlocked && activity != null && bioCap.anyAvailable && (preferences.biometricEnabled || !preferences.hasVaultPin)) {
+    // Prompt biometrics strictly upon opening/entering the locked Vault tab (never on exit)
+    LaunchedEffect(isTabActive) {
+        if (isTabActive && !isUnlocked && activity != null && bioCap.anyAvailable &&
+            (preferences.biometricEnabled || !preferences.hasVaultPin)
+        ) {
             launchBiometric()
         }
     }

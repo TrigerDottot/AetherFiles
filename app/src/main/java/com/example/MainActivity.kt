@@ -104,9 +104,7 @@ data class PickerRequest(
 )
 
 private sealed interface ProtectedVaultAction {
-    data class OpenPreview(val item: FileWithTags) : ProtectedVaultAction
     data class DecryptToWorkspace(val uriString: String) : ProtectedVaultAction
-    data class PickEncryptedFile(val item: IndexedFileEntity) : ProtectedVaultAction
 }
 
 private fun parsePickerRequest(intent: Intent?): PickerRequest {
@@ -573,17 +571,8 @@ private fun AetherRootShell(
                                         pickerRequest.isActive && pickerRequest.allowMultiple -> {
                                             viewModel.toggleSelection(item.file.uriString, pickerRequest.maxPickCount)
                                         }
-                                        pickerRequest.isActive -> {
-                                            if (item.file.isEncrypted) {
-                                                pendingVaultAction = ProtectedVaultAction.PickEncryptedFile(item.file)
-                                            } else {
-                                                onPickSingle(item.file)
-                                            }
-                                        }
+                                        pickerRequest.isActive -> onPickSingle(item.file)
                                         selectedUris.isNotEmpty() -> viewModel.toggleSelection(item.file.uriString)
-                                        item.file.isEncrypted -> {
-                                            pendingVaultAction = ProtectedVaultAction.OpenPreview(item)
-                                        }
                                         else -> viewModel.openPreview(item)
                                     }
                                 },
@@ -619,6 +608,7 @@ private fun AetherRootShell(
                             VaultScreen(
                                 vaultFiles = vaultFiles,
                                 isUnlocked = isVaultUnlocked,
+                                isTabActive = isOnVaultTab,
                                 preferences = prefs,
                                 onUnlockWithPin = viewModel::unlockVaultWithPin,
                                 onUnlockBiometricSuccess = viewModel::unlockVaultWithBiometricSuccess,
@@ -629,10 +619,10 @@ private fun AetherRootShell(
                                 onImportToVault = { uri -> viewModel.importUri(uri, toVault = true) },
                                 onCreateEncryptedNote = { name, body -> viewModel.createDocument(name, body, encryptToVault = true) },
                                 onFileTap = { item ->
-                                    pendingVaultAction = if (pickerRequest.isActive) {
-                                        ProtectedVaultAction.PickEncryptedFile(item.file)
+                                    if (pickerRequest.isActive) {
+                                        onPickSingle(item.file)
                                     } else {
-                                        ProtectedVaultAction.OpenPreview(item)
+                                        viewModel.openPreview(item)
                                     }
                                 },
                                 onDecryptToWorkspace = { uriString ->
@@ -741,26 +731,16 @@ private fun AetherRootShell(
     }
 
     pendingVaultAction?.let { action ->
-        val (dialogTitle, dialogSubtitle) = when (action) {
-            is ProtectedVaultAction.OpenPreview -> "Authenticate Encrypted File" to
-                "Verify with Vault PIN or biometrics to open ${action.item.file.displayName}"
-            is ProtectedVaultAction.DecryptToWorkspace -> "Confirm Vault Decryption" to
-                "Verify with Vault PIN or biometrics before decrypting this file"
-            is ProtectedVaultAction.PickEncryptedFile -> "Authenticate Encrypted Pick" to
-                "Verify with Vault PIN or biometrics to share ${action.item.displayName}"
-        }
         VaultAuthDialog(
-            title = dialogTitle,
-            subtitle = dialogSubtitle,
+            title = "Confirm Vault Decryption",
+            subtitle = "Verify with Vault PIN or biometrics before decrypting this file",
             preferences = prefs,
             onVerifyPin = viewModel::verifyVaultPin,
             onSetNewPin = viewModel::setVaultPin,
             onSuccess = {
                 pendingVaultAction = null
                 when (action) {
-                    is ProtectedVaultAction.OpenPreview -> viewModel.openPreview(action.item)
                     is ProtectedVaultAction.DecryptToWorkspace -> viewModel.decryptVaultItemToWorkspace(action.uriString)
-                    is ProtectedVaultAction.PickEncryptedFile -> onPickSingle(action.item)
                 }
             },
             onDismiss = { pendingVaultAction = null }
