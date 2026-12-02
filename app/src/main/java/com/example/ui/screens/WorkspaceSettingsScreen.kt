@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.ViewModule
@@ -71,6 +72,7 @@ fun WorkspaceSettingsScreen(
     onUpdateModules: (Boolean, Boolean, Boolean) -> Unit,
     onSetGestures: (SwipeGestureAction, SwipeGestureAction) -> Unit,
     onUpdateWidgetConfig: (String, String, Int, Boolean) -> Unit,
+    onOpenMediaPicker: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -162,6 +164,43 @@ fun WorkspaceSettingsScreen(
                         SecondaryOutlineButton(onClick = { requestAllFilesAccess() }) {
                             Text("Manage")
                         }
+                    }
+                }
+            }
+        }
+
+        // System File & Media Picker Capability Card
+        item(key = "media_picker_section") {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "SYSTEM FILE & MEDIA PICKER",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Active for Photos, Videos, Audio & Docs",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    SecondaryOutlineButton(
+                        onClick = onOpenMediaPicker,
+                        modifier = Modifier.testTag("open_media_picker_btn")
+                    ) {
+                        Text("Media Picker")
                     }
                 }
             }

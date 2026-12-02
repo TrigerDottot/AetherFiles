@@ -104,6 +104,7 @@ import com.example.ui.components.BrowserNodeCard
 import com.example.ui.components.FileGridTile
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.MediaPickerTile
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.categoryVisual
@@ -137,12 +138,15 @@ fun FilesDashboardScreen(
     storageHealth: StorageHealthSummary?,
     hasAllFilesPermission: Boolean,
     isPickerMode: Boolean,
+    isMediaPicker: Boolean = false,
     allowMultiplePick: Boolean,
+    maxPickCount: Int = Int.MAX_VALUE,
     pickerMimeFilter: String?,
     onPermissionRefresh: () -> Unit,
     onDismissPermissionRundown: () -> Unit,
     onPickerConfirmMultiple: (List<IndexedFileEntity>) -> Unit,
     onPickerCancel: () -> Unit,
+    onOpenInAppMediaPicker: () -> Unit = {},
     onSelectSource: (StorageSource) -> Unit,
     onNavigateIntoFolder: (BrowserNode) -> Unit,
     onNavigateToCrumb: (Int) -> Unit,
@@ -211,8 +215,8 @@ fun FilesDashboardScreen(
     }
 
     val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri -> uri?.let(onImportMediaUri) }
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris -> uris.forEach(onImportMediaUri) }
 
     val docPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -246,12 +250,13 @@ fun FilesDashboardScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Picker Mode Banner
+            // Picker / Media Picker Mode Banner
             if (isPickerMode) {
                 GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("picker_mode_banner"),
                     shape = RoundedCornerShape(24.dp),
                     elevated = true
                 ) {
@@ -263,10 +268,22 @@ fun FilesDashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("FILE PICKER MODE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             Text(
-                                text = if (allowMultiplePick) "Tap files to select (${selectedUris.size} chosen)"
-                                else "Tap any file to return it (${pickerMimeFilter ?: "*/*"})",
+                                text = if (isMediaPicker) "MEDIA PICKER MODE" else "FILE PICKER MODE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            val countText = if (maxPickCount in 2 until Int.MAX_VALUE) {
+                                "${selectedUris.size}/$maxPickCount chosen"
+                            } else {
+                                "${selectedUris.size} chosen"
+                            }
+                            Text(
+                                text = if (allowMultiplePick) {
+                                    "Tap ${if (isMediaPicker) "media" else "files"} to select ($countText)"
+                                } else {
+                                    "Tap any ${if (isMediaPicker) "photo, video, or audio" else "file"} (${pickerMimeFilter ?: "*/*"})"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -276,15 +293,37 @@ fun FilesDashboardScreen(
                                 PrimaryCtaButton(
                                     onClick = {
                                         val indexedMap = files.map { it.file }.associateBy { it.uriString }
-                                        val nodeMap = browserNodes.mapNotNull { it.fileItem?.file }.associateBy { it.uriString }
+                                        val nodeMap = browserNodes.associate { node ->
+                                            val nodeUri = node.fileItem?.file?.uriString
+                                                ?: node.localPath?.let { Uri.fromFile(File(it)).toString() }
+                                                ?: node.id
+                                            val item = node.fileItem?.file ?: IndexedFileEntity(
+                                                uriString = nodeUri,
+                                                displayName = node.name,
+                                                parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
+                                                sourceType = "DEVICE_STORAGE",
+                                                sourceId = "browse",
+                                                mimeType = node.mimeType,
+                                                category = FileCategory.OTHER.name,
+                                                sizeBytes = node.sizeBytes,
+                                                lastModified = node.lastModified,
+                                                lastAccessedAt = node.lastModified,
+                                                sha256Hash = "",
+                                                isEncrypted = false,
+                                                isStarred = false,
+                                                isHiddenOrTemp = false
+                                            )
+                                            nodeUri to item
+                                        }
                                         val chosen = selectedUris.mapNotNull { indexedMap[it] ?: nodeMap[it] }
                                         onPickerConfirmMultiple(chosen)
                                     },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("picker_confirm_btn")
                                 ) {
                                     Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Select")
+                                    Text(if (isMediaPicker) "Use Media" else "Select")
                                 }
                             }
                             TextButton(onClick = onPickerCancel) {
@@ -496,16 +535,21 @@ fun FilesDashboardScreen(
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { onSelectCategory(null) },
-                        label = { Text("All") }
+                        label = { Text(if (isMediaPicker) "All Media" else "All") }
                     )
-                    listOf(
-                        FileCategory.DOCUMENTS,
-                        FileCategory.IMAGES,
-                        FileCategory.VIDEO,
-                        FileCategory.AUDIO,
-                        FileCategory.ARCHIVES,
-                        FileCategory.CODE
-                    ).forEach { cat ->
+                    val categoryChoices = if (isMediaPicker) {
+                        listOf(FileCategory.IMAGES, FileCategory.VIDEO, FileCategory.AUDIO)
+                    } else {
+                        listOf(
+                            FileCategory.DOCUMENTS,
+                            FileCategory.IMAGES,
+                            FileCategory.VIDEO,
+                            FileCategory.AUDIO,
+                            FileCategory.ARCHIVES,
+                            FileCategory.CODE
+                        )
+                    }
+                    categoryChoices.forEach { cat ->
                         FilterChip(
                             selected = selectedCategory == cat,
                             onClick = { onSelectCategory(cat) },
@@ -675,7 +719,28 @@ fun FilesDashboardScreen(
                                         when {
                                             node.isDirectory && selectedUris.isEmpty() -> onNavigateIntoFolder(node)
                                             node.isDirectory -> onToggleFolderOrFileSelection(nodeUri, onFileLongPress, node)
-                                            else -> node.fileItem?.let(onFileTap)
+                                            else -> {
+                                                val item = node.fileItem ?: FileWithTags(
+                                                    IndexedFileEntity(
+                                                        uriString = nodeUri,
+                                                        displayName = node.name,
+                                                        parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
+                                                        sourceType = "DEVICE_STORAGE",
+                                                        sourceId = "browse",
+                                                        mimeType = node.mimeType,
+                                                        category = FileCategory.OTHER.name,
+                                                        sizeBytes = node.sizeBytes,
+                                                        lastModified = node.lastModified,
+                                                        lastAccessedAt = node.lastModified,
+                                                        sha256Hash = "",
+                                                        isEncrypted = false,
+                                                        isStarred = false,
+                                                        isHiddenOrTemp = false
+                                                    ),
+                                                    emptyList()
+                                                )
+                                                onFileTap(item)
+                                            }
                                         }
                                     },
                                     onLongPress = {
@@ -700,6 +765,63 @@ fun FilesDashboardScreen(
                                         )
                                         onFileLongPress(targetItem)
                                     }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                isMediaPicker -> {
+                    if (files.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            GlassCard(shape = RoundedCornerShape(40.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(26.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Text("No matching media", style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        text = "Import photos/videos or grant All Files Access to browse device media.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        PrimaryCtaButton(onClick = {
+                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                        }) { Text("Import Media") }
+                                        if (!hasAllFilesPermission) {
+                                            SecondaryOutlineButton(onClick = { requestAllFilesAccess() }) { Text("Allow Files") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 112.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("media_picker_grid")
+                        ) {
+                            items(files, key = { it.file.uriString }) { item ->
+                                MediaPickerTile(
+                                    item = item,
+                                    isSelected = item.file.uriString in selectedUris,
+                                    onTap = { onFileTap(item) },
+                                    onLongPress = { onFileLongPress(item) }
                                 )
                             }
                         }
@@ -1080,11 +1202,19 @@ fun FilesDashboardScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Import Photos / Video") },
+                            text = { Text("Import Photos / Videos") },
                             leadingIcon = { Icon(Icons.Filled.PhotoLibrary, null) },
                             onClick = {
                                 fabMenuOpen = false
                                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Open Media Picker") },
+                            leadingIcon = { Icon(Icons.Filled.GridView, null) },
+                            onClick = {
+                                fabMenuOpen = false
+                                onOpenInAppMediaPicker()
                             }
                         )
                         DropdownMenuItem(

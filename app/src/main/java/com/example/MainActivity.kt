@@ -49,11 +49,14 @@ import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -70,11 +73,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.ui.AetherViewModel
 import com.example.ui.components.FilePreviewDialog
 import com.example.ui.components.LiquidGlassBackground
+import com.example.ui.components.VaultAuthDialog
 import com.example.ui.screens.ConnectSyncScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FilesDashboardScreen
@@ -84,6 +89,95 @@ import com.example.ui.theme.AetherFilesTheme
 import com.example.ui.theme.LocalLiquidGlass
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+
+private const val ACTION_PICK_IMAGES = "android.provider.action.PICK_IMAGES"
+private const val EXTRA_PICK_IMAGES_MAX = "android.provider.extra.PICK_IMAGES_MAX"
+
+data class PickerRequest(
+    val isActive: Boolean = false,
+    val isMediaPicker: Boolean = false,
+    val allowMultiple: Boolean = false,
+    val maxPickCount: Int = Int.MAX_VALUE,
+    val mimeFilters: List<String> = emptyList(),
+    val displayFilterLabel: String = "*/*",
+    val isInAppPreview: Boolean = false
+)
+
+private sealed interface ProtectedVaultAction {
+    data class OpenPreview(val item: FileWithTags) : ProtectedVaultAction
+    data class DecryptToWorkspace(val uriString: String) : ProtectedVaultAction
+    data class PickEncryptedFile(val item: IndexedFileEntity) : ProtectedVaultAction
+}
+
+private fun parsePickerRequest(intent: Intent?): PickerRequest {
+    if (intent == null) return PickerRequest()
+    val action = intent.action ?: return PickerRequest()
+    val isSupportedPicker = action == Intent.ACTION_GET_CONTENT ||
+        action == Intent.ACTION_OPEN_DOCUMENT ||
+        action == Intent.ACTION_PICK ||
+        action == ACTION_PICK_IMAGES
+    if (!isSupportedPicker) return PickerRequest()
+
+    val rawFilters = mutableListOf<String>()
+    intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.let { extras ->
+        extras.filter { it.isNotBlank() }.forEach { rawFilters += it.lowercase() }
+    }
+    intent.type?.takeIf { it.isNotBlank() }?.let { rawType ->
+        when (rawType.lowercase()) {
+            "vnd.android.cursor.dir/image" -> rawFilters += "image/*"
+            "vnd.android.cursor.dir/video" -> rawFilters += "video/*"
+            "vnd.android.cursor.dir/audio" -> rawFilters += "audio/*"
+            else -> rawFilters += rawType.lowercase()
+        }
+    }
+    if (rawFilters.isEmpty() && action == Intent.ACTION_PICK) {
+        val dataStr = intent.data?.toString()?.lowercase().orEmpty()
+        when {
+            dataStr.contains("/images/") -> rawFilters += "image/*"
+            dataStr.contains("/video/") -> rawFilters += "video/*"
+            dataStr.contains("/audio/") -> rawFilters += "audio/*"
+        }
+    }
+    if (rawFilters.isEmpty() && action == ACTION_PICK_IMAGES) {
+        rawFilters += listOf("image/*", "video/*")
+    }
+
+    val distinctFilters = rawFilters.distinct()
+    val maxImages = if (action == ACTION_PICK_IMAGES) {
+        intent.getIntExtra(EXTRA_PICK_IMAGES_MAX, 1).coerceAtLeast(1)
+    } else {
+        Int.MAX_VALUE
+    }
+    val allowMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) || maxImages > 1
+
+    val isMediaOnly = action == ACTION_PICK_IMAGES || (
+        distinctFilters.isNotEmpty() && distinctFilters.all {
+            it.startsWith("image/") || it.startsWith("video/") || it.startsWith("audio/")
+        }
+    )
+
+    return PickerRequest(
+        isActive = true,
+        isMediaPicker = isMediaOnly,
+        allowMultiple = allowMultiple,
+        maxPickCount = maxImages,
+        mimeFilters = distinctFilters,
+        displayFilterLabel = if (distinctFilters.isEmpty()) "*/*" else distinctFilters.joinToString(", "),
+        isInAppPreview = false
+    )
+}
+
+private fun matchesPickerMime(fileMime: String, filters: List<String>): Boolean {
+    if (filters.isEmpty() || filters.any { it == "*/*" }) return true
+    return filters.any { filter ->
+        if (filter.endsWith("/*")) {
+            val prefix = filter.substringBefore('/')
+            fileMime.startsWith("$prefix/", ignoreCase = true)
+        } else {
+            fileMime.equals(filter, ignoreCase = true)
+        }
+    }
+}
 
 @Serializable object FilesRoute
 @Serializable object VaultRoute
@@ -109,6 +203,9 @@ private val TopTabs = listOf(
 
 class MainActivity : FragmentActivity() {
 
+    private var pickerRequestState by mutableStateOf(PickerRequest())
+    private var initialTabState by mutableStateOf<String?>(null)
+
     private fun applyImmersiveStatusBar() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -133,19 +230,15 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         applyImmersiveStatusBar()
 
-        val initialTab = intent?.getStringExtra("extra_tab")
-        val action = intent?.action
-        val isPickerMode = action == Intent.ACTION_GET_CONTENT ||
-            action == Intent.ACTION_OPEN_DOCUMENT ||
-            action == Intent.ACTION_PICK
-        val allowMultiplePick = intent?.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) == true
-        val pickerMimeFilter = intent?.type
+        initialTabState = intent?.getStringExtra("extra_tab")
+        pickerRequestState = parsePickerRequest(intent)
 
         setContent {
             val viewModel: AetherViewModel = viewModel()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
             val widthSizeClass = calculateWindowSizeClass(this).widthSizeClass
             val scope = rememberCoroutineScope()
+            val currentPicker = pickerRequestState
 
             AetherFilesTheme(
                 themeMode = prefs.themeMode,
@@ -155,20 +248,40 @@ class MainActivity : FragmentActivity() {
                 AetherRootShell(
                     viewModel = viewModel,
                     widthSizeClass = widthSizeClass,
-                    initialTab = initialTab,
-                    isPickerMode = isPickerMode,
-                    allowMultiplePick = allowMultiplePick,
-                    pickerMimeFilter = pickerMimeFilter,
+                    initialTab = initialTabState,
+                    pickerRequest = currentPicker,
+                    onOpenInAppMediaPicker = {
+                        viewModel.clearSelection()
+                        pickerRequestState = PickerRequest(
+                            isActive = true,
+                            isMediaPicker = true,
+                            allowMultiple = true,
+                            mimeFilters = listOf("image/*", "video/*", "audio/*"),
+                            displayFilterLabel = "Photos, Videos & Audio",
+                            isInAppPreview = true
+                        )
+                    },
                     onPickSingle = { item ->
                         scope.launch {
                             val uri = viewModel.resolvePickerUri(item)
                             if (uri != null) {
-                                val result = Intent().apply {
-                                    data = uri
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                if (currentPicker.isInAppPreview) {
+                                    viewModel.clearSelection()
+                                    pickerRequestState = PickerRequest()
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = item.mimeType
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching { startActivity(Intent.createChooser(share, "Share picked media")) }
+                                } else {
+                                    val result = Intent().apply {
+                                        data = uri
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    setResult(Activity.RESULT_OK, result)
+                                    finish()
                                 }
-                                setResult(Activity.RESULT_OK, result)
-                                finish()
                             }
                         }
                     },
@@ -176,21 +289,45 @@ class MainActivity : FragmentActivity() {
                         scope.launch {
                             val uris = items.mapNotNull { viewModel.resolvePickerUri(it) }
                             if (uris.isNotEmpty()) {
-                                val clip = ClipData.newRawUri(null, uris.first())
-                                uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
-                                val result = Intent().apply {
-                                    data = uris.first()
-                                    clipData = clip
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                if (currentPicker.isInAppPreview) {
+                                    viewModel.clearSelection()
+                                    pickerRequestState = PickerRequest()
+                                    val shareIntent = if (uris.size == 1) {
+                                        Intent(Intent.ACTION_SEND).apply {
+                                            type = items.first().mimeType
+                                            putExtra(Intent.EXTRA_STREAM, uris.first())
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                    } else {
+                                        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                            type = "*/*"
+                                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                    }
+                                    runCatching { startActivity(Intent.createChooser(shareIntent, "Use ${uris.size} media file(s)")) }
+                                } else {
+                                    val clip = ClipData.newRawUri(null, uris.first())
+                                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                                    val result = Intent().apply {
+                                        data = uris.first()
+                                        clipData = clip
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    setResult(Activity.RESULT_OK, result)
+                                    finish()
                                 }
-                                setResult(Activity.RESULT_OK, result)
-                                finish()
                             }
                         }
                     },
                     onCancelPick = {
-                        setResult(Activity.RESULT_CANCELED)
-                        finish()
+                        viewModel.clearSelection()
+                        if (currentPicker.isInAppPreview) {
+                            pickerRequestState = PickerRequest()
+                        } else {
+                            setResult(Activity.RESULT_CANCELED)
+                            finish()
+                        }
                     }
                 )
             }
@@ -200,6 +337,11 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        intent.getStringExtra("extra_tab")?.let { initialTabState = it }
+        val parsed = parsePickerRequest(intent)
+        if (parsed.isActive) {
+            pickerRequestState = parsed
+        }
     }
 }
 
@@ -208,18 +350,22 @@ private fun AetherRootShell(
     viewModel: AetherViewModel,
     widthSizeClass: WindowWidthSizeClass,
     initialTab: String?,
-    isPickerMode: Boolean,
-    allowMultiplePick: Boolean,
-    pickerMimeFilter: String?,
+    pickerRequest: PickerRequest,
+    onOpenInAppMediaPicker: () -> Unit,
     onPickSingle: (IndexedFileEntity) -> Unit,
     onPickMultiple: (List<IndexedFileEntity>) -> Unit,
     onCancelPick: () -> Unit
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    var pendingVaultAction by remember { mutableStateOf<ProtectedVaultAction?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshPermissionState()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.lockVault()
     }
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -257,16 +403,11 @@ private fun AetherRootShell(
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val hasAllFilesPermission by viewModel.hasAllFilesPermission.collectAsStateWithLifecycle()
 
-    val pickerFilteredFiles = remember(files, isPickerMode, pickerMimeFilter) {
-        if (!isPickerMode || pickerMimeFilter.isNullOrBlank() || pickerMimeFilter == "*/*") {
+    val pickerFilteredFiles = remember(files, pickerRequest) {
+        if (!pickerRequest.isActive) {
             files
         } else {
-            val prefix = pickerMimeFilter.substringBefore('/')
-            val exact = !pickerMimeFilter.endsWith("/*")
-            files.filter { item ->
-                if (exact) item.file.mimeType.equals(pickerMimeFilter, ignoreCase = true)
-                else item.file.mimeType.startsWith("$prefix/", ignoreCase = true)
-            }
+            files.filter { item -> matchesPickerMime(item.file.mimeType, pickerRequest.mimeFilters) }
         }
     }
 
@@ -286,6 +427,14 @@ private fun AetherRootShell(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = navBackStackEntry?.destination
+    val isOnVaultTab = currentDest?.hasRoute(VaultRoute::class) == true
+    var wasOnVaultTab by remember { mutableStateOf(false) }
+    LaunchedEffect(isOnVaultTab) {
+        if (wasOnVaultTab && !isOnVaultTab) {
+            viewModel.lockVault()
+        }
+        wasOnVaultTab = isOnVaultTab
+    }
     val useNavRail = widthSizeClass != WindowWidthSizeClass.Compact
 
     fun navigateToTab(route: Any) {
@@ -395,13 +544,16 @@ private fun AetherRootShell(
                                 preferences = prefs,
                                 storageHealth = storageHealth,
                                 hasAllFilesPermission = hasAllFilesPermission,
-                                isPickerMode = isPickerMode,
-                                allowMultiplePick = allowMultiplePick,
-                                pickerMimeFilter = pickerMimeFilter,
+                                isPickerMode = pickerRequest.isActive,
+                                isMediaPicker = pickerRequest.isMediaPicker,
+                                allowMultiplePick = pickerRequest.allowMultiple,
+                                maxPickCount = pickerRequest.maxPickCount,
+                                pickerMimeFilter = pickerRequest.displayFilterLabel,
                                 onPermissionRefresh = viewModel::refreshPermissionState,
                                 onDismissPermissionRundown = viewModel::dismissPermissionRundown,
                                 onPickerConfirmMultiple = onPickMultiple,
                                 onPickerCancel = onCancelPick,
+                                onOpenInAppMediaPicker = onOpenInAppMediaPicker,
                                 onSelectSource = viewModel::selectSource,
                                 onNavigateIntoFolder = viewModel::navigateIntoFolder,
                                 onNavigateToCrumb = viewModel::navigateToCrumb,
@@ -418,13 +570,30 @@ private fun AetherRootShell(
                                 onRescan = viewModel::rescanStorage,
                                 onFileTap = { item ->
                                     when {
-                                        isPickerMode && allowMultiplePick -> viewModel.toggleSelection(item.file.uriString)
-                                        isPickerMode -> onPickSingle(item.file)
+                                        pickerRequest.isActive && pickerRequest.allowMultiple -> {
+                                            viewModel.toggleSelection(item.file.uriString, pickerRequest.maxPickCount)
+                                        }
+                                        pickerRequest.isActive -> {
+                                            if (item.file.isEncrypted) {
+                                                pendingVaultAction = ProtectedVaultAction.PickEncryptedFile(item.file)
+                                            } else {
+                                                onPickSingle(item.file)
+                                            }
+                                        }
                                         selectedUris.isNotEmpty() -> viewModel.toggleSelection(item.file.uriString)
+                                        item.file.isEncrypted -> {
+                                            pendingVaultAction = ProtectedVaultAction.OpenPreview(item)
+                                        }
                                         else -> viewModel.openPreview(item)
                                     }
                                 },
-                                onFileLongPress = { item -> viewModel.toggleSelection(item.file.uriString) },
+                                onFileLongPress = { item ->
+                                    if (pickerRequest.isActive) {
+                                        viewModel.toggleSelection(item.file.uriString, pickerRequest.maxPickCount)
+                                    } else {
+                                        viewModel.toggleSelection(item.file.uriString)
+                                    }
+                                },
                                 onToggleStar = viewModel::toggleStar,
                                 onEncryptFile = viewModel::encryptSingleFile,
                                 onImportMediaUri = { uri -> viewModel.importUri(uri, toVault = false) },
@@ -460,10 +629,15 @@ private fun AetherRootShell(
                                 onImportToVault = { uri -> viewModel.importUri(uri, toVault = true) },
                                 onCreateEncryptedNote = { name, body -> viewModel.createDocument(name, body, encryptToVault = true) },
                                 onFileTap = { item ->
-                                    if (isPickerMode) onPickSingle(item.file)
-                                    else viewModel.openPreview(item)
+                                    pendingVaultAction = if (pickerRequest.isActive) {
+                                        ProtectedVaultAction.PickEncryptedFile(item.file)
+                                    } else {
+                                        ProtectedVaultAction.OpenPreview(item)
+                                    }
                                 },
-                                onDecryptToWorkspace = viewModel::decryptVaultItemToWorkspace
+                                onDecryptToWorkspace = { uriString ->
+                                    pendingVaultAction = ProtectedVaultAction.DecryptToWorkspace(uriString)
+                                }
                             )
                         }
                         composable<ConnectRoute> {
@@ -522,7 +696,11 @@ private fun AetherRootShell(
                                 onSetShowHidden = viewModel::setShowHiddenFiles,
                                 onUpdateModules = viewModel::updateModules,
                                 onSetGestures = viewModel::setGestureActions,
-                                onUpdateWidgetConfig = viewModel::updateWidgetConfig
+                                onUpdateWidgetConfig = viewModel::updateWidgetConfig,
+                                onOpenMediaPicker = {
+                                    onOpenInAppMediaPicker()
+                                    navigateToTab(FilesRoute)
+                                }
                             )
                         }
                     }
@@ -541,11 +719,13 @@ private fun AetherRootShell(
             },
             onEncryptOrDecrypt = {
                 if (preview.file.file.isEncrypted) {
-                    viewModel.decryptVaultItemToWorkspace(preview.file.file.uriString)
+                    val uriStr = preview.file.file.uriString
+                    viewModel.closePreview()
+                    pendingVaultAction = ProtectedVaultAction.DecryptToWorkspace(uriStr)
                 } else {
                     viewModel.encryptSingleFile(preview.file.file.uriString)
+                    viewModel.closePreview()
                 }
-                viewModel.closePreview()
             },
             onExtractArchive = viewModel::extractPreviewArchive,
             onCompressZip = {
@@ -557,6 +737,33 @@ private fun AetherRootShell(
                 viewModel.deleteSingleFile(preview.file.file.uriString)
                 viewModel.closePreview()
             }
+        )
+    }
+
+    pendingVaultAction?.let { action ->
+        val (dialogTitle, dialogSubtitle) = when (action) {
+            is ProtectedVaultAction.OpenPreview -> "Authenticate Encrypted File" to
+                "Verify with Vault PIN or biometrics to open ${action.item.file.displayName}"
+            is ProtectedVaultAction.DecryptToWorkspace -> "Confirm Vault Decryption" to
+                "Verify with Vault PIN or biometrics before decrypting this file"
+            is ProtectedVaultAction.PickEncryptedFile -> "Authenticate Encrypted Pick" to
+                "Verify with Vault PIN or biometrics to share ${action.item.displayName}"
+        }
+        VaultAuthDialog(
+            title = dialogTitle,
+            subtitle = dialogSubtitle,
+            preferences = prefs,
+            onVerifyPin = viewModel::verifyVaultPin,
+            onSetNewPin = viewModel::setVaultPin,
+            onSuccess = {
+                pendingVaultAction = null
+                when (action) {
+                    is ProtectedVaultAction.OpenPreview -> viewModel.openPreview(action.item)
+                    is ProtectedVaultAction.DecryptToWorkspace -> viewModel.decryptVaultItemToWorkspace(action.uriString)
+                    is ProtectedVaultAction.PickEncryptedFile -> onPickSingle(action.item)
+                }
+            },
+            onDismiss = { pendingVaultAction = null }
         )
     }
 }

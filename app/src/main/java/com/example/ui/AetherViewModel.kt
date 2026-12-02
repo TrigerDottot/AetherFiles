@@ -426,9 +426,15 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleSelection(uriString: String) {
+    fun toggleSelection(uriString: String, maxSelectionCount: Int = Int.MAX_VALUE) {
         val current = _selectedUris.value
-        _selectedUris.value = if (uriString in current) current - uriString else current + uriString
+        if (uriString in current) {
+            _selectedUris.value = current - uriString
+        } else if (current.size >= maxSelectionCount) {
+            _statusBanner.value = "Selection limit reached ($maxSelectionCount max)"
+        } else {
+            _selectedUris.value = current + uriString
+        }
     }
 
     fun clearSelection() {
@@ -813,6 +819,12 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // Vault Locking
+    fun verifyVaultPin(pin: String): Boolean {
+        val pref = preferences.value
+        if (!pref.hasVaultPin) return false
+        return CryptoManager.hashPasscode(pin, pref.vaultPasscodeSalt) == pref.vaultPasscodeHash
+    }
+
     fun unlockVaultWithBiometricSuccess() {
         _isVaultUnlocked.value = true
     }
@@ -820,8 +832,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun unlockVaultWithPin(pin: String): Boolean {
         val pref = preferences.value
         if (!pref.hasVaultPin) {
-            _isVaultUnlocked.value = true
-            return true
+            return false
         }
         val valid = CryptoManager.hashPasscode(pin, pref.vaultPasscodeSalt) == pref.vaultPasscodeHash
         if (valid) _isVaultUnlocked.value = true

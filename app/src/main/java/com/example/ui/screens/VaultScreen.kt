@@ -3,8 +3,6 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Fingerprint
@@ -33,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,9 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.example.data.db.FileWithTags
 import com.example.data.prefs.SwipeGestureAction
@@ -53,6 +53,8 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
+import com.example.ui.components.launchVaultBiometricPrompt
+import com.example.ui.components.queryBiometricCapability
 
 @Composable
 fun VaultScreen(
@@ -72,6 +74,7 @@ fun VaultScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val activity = context as? FragmentActivity
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
     var showSetPinDialog by remember { mutableStateOf(false) }
@@ -81,29 +84,27 @@ fun VaultScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(onImportToVault) }
 
-    val biometricAvailable = remember(context) {
-        val bm = BiometricManager.from(context)
-        bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
-    }
+    val bioCap = remember(context) { queryBiometricCapability(context) }
+    val biometricAvailable = bioCap.anyAvailable
 
     fun launchBiometric() {
-        val activity = context as? FragmentActivity ?: return
-        val executor = ContextCompat.getMainExecutor(context)
-        val prompt = BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onUnlockBiometricSuccess()
-                }
-            }
+        val act = activity ?: return
+        launchVaultBiometricPrompt(
+            activity = act,
+            title = "Unlock AetherFiles Vault",
+            subtitle = "Authenticate to access AES-256 encrypted documents",
+            useDeviceCredentialFallback = !preferences.hasVaultPin,
+            negativeButtonLabel = if (preferences.hasVaultPin) "Use Vault PIN" else "Cancel",
+            onSuccess = onUnlockBiometricSuccess,
+            onError = { msg -> pinError = msg }
         )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock AetherFiles Vault")
-            .setSubtitle("Authenticate to access AES-256 encrypted documents")
-            .setNegativeButtonText("Use PIN")
-            .build()
-        prompt.authenticate(info)
+    }
+
+    // Prompt biometrics automatically upon entering the locked Vault tab when biometrics are enabled (or no custom PIN is set yet)
+    LaunchedEffect(isUnlocked, preferences.biometricEnabled, preferences.hasVaultPin) {
+        if (!isUnlocked && activity != null && bioCap.anyAvailable && (preferences.biometricEnabled || !preferences.hasVaultPin)) {
+            launchBiometric()
+        }
     }
 
     LazyColumn(
@@ -147,7 +148,7 @@ fun VaultScreen(
             }
         }
 
-        if (preferences.hasVaultPin && !isUnlocked) {
+        if (!isUnlocked) {
             item(key = "vault_gate") {
                 GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
                     Column(
@@ -156,9 +157,16 @@ fun VaultScreen(
                             .padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Vault Locked", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "Enter your vault PIN or use biometric authentication to decrypt file headers.",
+                            text = if (preferences.hasVaultPin) "Vault Locked" else "Authenticate Vault",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = if (preferences.hasVaultPin) {
+                                "Enter your Vault PIN or use biometric authentication to unlock your encrypted files."
+                            } else {
+                                "Set a 4+ digit Vault PIN or unlock using device biometrics before viewing encrypted files."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -168,8 +176,9 @@ fun VaultScreen(
                                 pinInput = it
                                 pinError = null
                             },
-                            label = { Text("Vault PIN") },
+                            label = { Text(if (preferences.hasVaultPin) "Vault PIN" else "Create 4+ Digit Vault PIN") },
                             visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             isError = pinError != null,
                             supportingText = pinError?.let { { Text(it) } },
                             singleLine = true,
@@ -181,10 +190,21 @@ fun VaultScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             PrimaryCtaButton(
                                 onClick = {
-                                    if (onUnlockWithPin(pinInput)) {
-                                        pinInput = ""
+                                    if (preferences.hasVaultPin) {
+                                        if (onUnlockWithPin(pinInput)) {
+                                            pinInput = ""
+                                            pinError = null
+                                        } else {
+                                            pinError = "Incorrect Vault PIN"
+                                        }
                                     } else {
-                                        pinError = "Incorrect Vault PIN"
+                                        if (pinInput.length >= 4) {
+                                            onSetVaultPin(pinInput)
+                                            pinInput = ""
+                                            pinError = null
+                                        } else {
+                                            pinError = "Enter at least 4 digits"
+                                        }
                                     }
                                 },
                                 modifier = Modifier
@@ -193,10 +213,13 @@ fun VaultScreen(
                             ) {
                                 Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Unlock")
+                                Text(if (preferences.hasVaultPin) "Unlock" else "Set PIN & Unlock")
                             }
-                            if (biometricAvailable && preferences.biometricEnabled) {
-                                SecondaryOutlineButton(onClick = { launchBiometric() }) {
+                            if (biometricAvailable) {
+                                SecondaryOutlineButton(
+                                    onClick = { launchBiometric() },
+                                    modifier = Modifier.testTag("vault_bio_unlock_btn")
+                                ) {
                                     Icon(Icons.Filled.Fingerprint, contentDescription = "Biometric unlock")
                                 }
                             }
@@ -254,22 +277,29 @@ fun VaultScreen(
                                 }
                             }
                             Row {
+                                TextButton(onClick = onLockVault) { Text("Lock") }
                                 if (preferences.hasVaultPin) {
-                                    TextButton(onClick = onLockVault) { Text("Lock") }
-                                    TextButton(onClick = onClearVaultPin) { Text("Clear") }
+                                    TextButton(onClick = onClearVaultPin) { Text("Clear PIN") }
                                 } else {
-                                    SecondaryOutlineButton(onClick = { showSetPinDialog = true }) { Text("Enable PIN") }
+                                    SecondaryOutlineButton(onClick = { showSetPinDialog = true }) { Text("Set PIN") }
                                 }
                             }
                         }
 
-                        if (biometricAvailable && preferences.hasVaultPin) {
+                        if (biometricAvailable) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Biometric Unlock", style = MaterialTheme.typography.titleSmall)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Biometric Unlock", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "Prompt fingerprint or device credential on Vault entry & decrypt",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Switch(
                                     checked = preferences.biometricEnabled,
                                     onCheckedChange = onSetBiometricEnabled
