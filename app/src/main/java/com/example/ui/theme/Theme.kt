@@ -18,23 +18,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 enum class AccentPreset(val label: String) {
-    GLACIER_CYAN("Glacier Cyan"),
-    AURORA_VIOLET("Aurora Violet"),
-    EMERALD_MINT("Emerald Mint"),
-    SOLAR_AMBER("Solar Amber"),
+    EDITORIAL_RED("Editorial Red"),
+    SAGE_CHARCOAL("Sage & Charcoal"),
+    SLATE_COBALT("Slate Cobalt"),
     DYNAMIC_SYSTEM("System Dynamic")
 }
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
-    DARK("Obsidian Dark"),
-    LIGHT("Glacier Light")
+    DARK("Charcoal Dark"),
+    LIGHT("Off-White Light")
 }
 
 enum class GlassIntensity(val label: String, val fillAlpha: Float, val borderAlpha: Float) {
-    SUBTLE("Subtle", 0.55f, 0.14f),
-    FROSTED("Frosted", 0.72f, 0.24f),
-    CRYSTAL("Crystal", 0.84f, 0.36f)
+    SUBTLE("Subtle", 0.72f, 0.20f),
+    FROSTED("Frosted", 0.85f, 0.26f),
+    CRYSTAL("Crystal", 0.94f, 0.30f)
 }
 
 @Immutable
@@ -42,40 +41,36 @@ data class LiquidGlassTokens(
     val isDark: Boolean,
     val glassSurface: Color,
     val glassSurfaceElevated: Color,
-    val glassBorderTop: Color,
-    val glassBorderBottom: Color,
-    val orbPrimary: Color,
-    val orbSecondary: Color,
-    val orbTertiary: Color,
+    val glassBorder: Color,
+    val secondaryText: Color,
+    val shadowColor: Color,
     val intensity: GlassIntensity
 )
 
 val LocalLiquidGlass = staticCompositionLocalOf {
     LiquidGlassTokens(
-        isDark = true,
-        glassSurface = ObsidianSurface.copy(alpha = 0.72f),
-        glassSurfaceElevated = ObsidianElevated.copy(alpha = 0.82f),
-        glassBorderTop = Color.White.copy(alpha = 0.24f),
-        glassBorderBottom = Color.White.copy(alpha = 0.06f),
-        orbPrimary = CyanPrimaryDark.copy(alpha = 0.28f),
-        orbSecondary = CyanSecondaryDark.copy(alpha = 0.22f),
-        orbTertiary = CyanTertiaryDark.copy(alpha = 0.16f),
+        isDark = false,
+        glassSurface = PureWhite.copy(alpha = 0.85f),
+        glassSurfaceElevated = PureWhite.copy(alpha = 0.95f),
+        glassBorder = GrayGreen.copy(alpha = 0.28f),
+        secondaryText = Color(0xFF4F5E57),
+        shadowColor = Color.Black.copy(alpha = 0.08f),
         intensity = GlassIntensity.FROSTED
     )
 }
 
 val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(18.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(40.dp),
+    extraLarge = RoundedCornerShape(40.dp)
 )
 
 @Composable
 fun AetherFilesTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    accentPreset: AccentPreset = AccentPreset.GLACIER_CYAN,
+    accentPreset: AccentPreset = AccentPreset.EDITORIAL_RED,
     glassIntensity: GlassIntensity = GlassIntensity.FROSTED,
     content: @Composable () -> Unit
 ) {
@@ -87,190 +82,83 @@ fun AetherFilesTheme(
     }
 
     val context = LocalContext.current
+    val primaryColor = when (accentPreset) {
+        AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> VibrantRed
+        AccentPreset.SAGE_CHARCOAL -> SagePrimary
+        AccentPreset.SLATE_COBALT -> CobaltPrimary
+    }
+    val secondaryColor = when (accentPreset) {
+        AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> if (darkTheme) GrayGreen else Charcoal
+        AccentPreset.SAGE_CHARCOAL -> SageSecondary
+        AccentPreset.SLATE_COBALT -> CobaltSecondary
+    }
+
     val colorScheme = when {
         accentPreset == AccentPreset.DYNAMIC_SYSTEM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> when (accentPreset) {
-            AccentPreset.GLACIER_CYAN, AccentPreset.DYNAMIC_SYSTEM -> darkColorScheme(
-                primary = CyanPrimaryDark,
-                onPrimary = ObsidianDeep,
-                primaryContainer = Color(0xFF0C4A6E),
-                onPrimaryContainer = Color(0xFFE0F2FE),
-                secondary = CyanSecondaryDark,
-                onSecondary = ObsidianDeep,
-                secondaryContainer = Color(0xFF312E81),
-                onSecondaryContainer = Color(0xFFE0E7FF),
-                tertiary = CyanTertiaryDark,
-                onTertiary = ObsidianDeep,
-                background = ObsidianDeep,
-                onBackground = Color(0xFFF1F5F9),
-                surface = ObsidianSurface,
-                onSurface = Color(0xFFF1F5F9),
-                surfaceVariant = ObsidianElevated,
-                onSurfaceVariant = Color(0xFF94A3B8),
-                outline = Color(0xFF334155)
-            )
-            AccentPreset.AURORA_VIOLET -> darkColorScheme(
-                primary = VioletPrimaryDark,
-                onPrimary = ObsidianDeep,
-                primaryContainer = Color(0xFF4C1D95),
-                onPrimaryContainer = Color(0xFFEDE9FE),
-                secondary = VioletSecondaryDark,
-                onSecondary = ObsidianDeep,
-                secondaryContainer = Color(0xFF0C4A6E),
-                onSecondaryContainer = Color(0xFFE0F2FE),
-                tertiary = VioletTertiaryDark,
-                onTertiary = ObsidianDeep,
-                background = ObsidianDeep,
-                onBackground = Color(0xFFF1F5F9),
-                surface = ObsidianSurface,
-                onSurface = Color(0xFFF1F5F9),
-                surfaceVariant = ObsidianElevated,
-                onSurfaceVariant = Color(0xFF94A3B8),
-                outline = Color(0xFF334155)
-            )
-            AccentPreset.EMERALD_MINT -> darkColorScheme(
-                primary = EmeraldPrimaryDark,
-                onPrimary = ObsidianDeep,
-                primaryContainer = Color(0xFF064E3B),
-                onPrimaryContainer = Color(0xFFD1FAE5),
-                secondary = EmeraldSecondaryDark,
-                onSecondary = ObsidianDeep,
-                secondaryContainer = Color(0xFF0C4A6E),
-                onSecondaryContainer = Color(0xFFE0F2FE),
-                tertiary = EmeraldTertiaryDark,
-                onTertiary = ObsidianDeep,
-                background = ObsidianDeep,
-                onBackground = Color(0xFFF1F5F9),
-                surface = ObsidianSurface,
-                onSurface = Color(0xFFF1F5F9),
-                surfaceVariant = ObsidianElevated,
-                onSurfaceVariant = Color(0xFF94A3B8),
-                outline = Color(0xFF334155)
-            )
-            AccentPreset.SOLAR_AMBER -> darkColorScheme(
-                primary = AmberPrimaryDark,
-                onPrimary = ObsidianDeep,
-                primaryContainer = Color(0xFF78350F),
-                onPrimaryContainer = Color(0xFFFEF3C7),
-                secondary = AmberSecondaryDark,
-                onSecondary = ObsidianDeep,
-                secondaryContainer = Color(0xFF7C2D12),
-                onSecondaryContainer = Color(0xFFFFEDD5),
-                tertiary = AmberTertiaryDark,
-                onTertiary = ObsidianDeep,
-                background = ObsidianDeep,
-                onBackground = Color(0xFFF1F5F9),
-                surface = ObsidianSurface,
-                onSurface = Color(0xFFF1F5F9),
-                surfaceVariant = ObsidianElevated,
-                onSurfaceVariant = Color(0xFF94A3B8),
-                outline = Color(0xFF334155)
-            )
-        }
-        else -> when (accentPreset) {
-            AccentPreset.GLACIER_CYAN, AccentPreset.DYNAMIC_SYSTEM -> lightColorScheme(
-                primary = CyanPrimaryLight,
-                onPrimary = Color.White,
-                primaryContainer = Color(0xFFE0F2FE),
-                onPrimaryContainer = Color(0xFF0C4A6E),
-                secondary = CyanSecondaryLight,
-                onSecondary = Color.White,
-                secondaryContainer = Color(0xFFE0E7FF),
-                onSecondaryContainer = Color(0xFF1E1B4B),
-                tertiary = CyanTertiaryLight,
-                onTertiary = Color.White,
-                background = GlacierLightBg,
-                onBackground = Color(0xFF0F172A),
-                surface = GlacierLightSurface,
-                onSurface = Color(0xFF0F172A),
-                surfaceVariant = GlacierLightElevated,
-                onSurfaceVariant = Color(0xFF475569),
-                outline = Color(0xFFCBD5E1)
-            )
-            AccentPreset.AURORA_VIOLET -> lightColorScheme(
-                primary = VioletPrimaryLight,
-                onPrimary = Color.White,
-                primaryContainer = Color(0xFFEDE9FE),
-                onPrimaryContainer = Color(0xFF4C1D95),
-                secondary = VioletSecondaryLight,
-                onSecondary = Color.White,
-                secondaryContainer = Color(0xFFE0F2FE),
-                onSecondaryContainer = Color(0xFF0C4A6E),
-                tertiary = VioletTertiaryLight,
-                onTertiary = Color.White,
-                background = GlacierLightBg,
-                onBackground = Color(0xFF0F172A),
-                surface = GlacierLightSurface,
-                onSurface = Color(0xFF0F172A),
-                surfaceVariant = GlacierLightElevated,
-                onSurfaceVariant = Color(0xFF475569),
-                outline = Color(0xFFCBD5E1)
-            )
-            AccentPreset.EMERALD_MINT -> lightColorScheme(
-                primary = EmeraldPrimaryLight,
-                onPrimary = Color.White,
-                primaryContainer = Color(0xFFD1FAE5),
-                onPrimaryContainer = Color(0xFF064E3B),
-                secondary = EmeraldSecondaryLight,
-                onSecondary = Color.White,
-                secondaryContainer = Color(0xFFE0F2FE),
-                onSecondaryContainer = Color(0xFF0C4A6E),
-                tertiary = EmeraldTertiaryLight,
-                onTertiary = Color.White,
-                background = GlacierLightBg,
-                onBackground = Color(0xFF0F172A),
-                surface = GlacierLightSurface,
-                onSurface = Color(0xFF0F172A),
-                surfaceVariant = GlacierLightElevated,
-                onSurfaceVariant = Color(0xFF475569),
-                outline = Color(0xFFCBD5E1)
-            )
-            AccentPreset.SOLAR_AMBER -> lightColorScheme(
-                primary = AmberPrimaryLight,
-                onPrimary = Color.White,
-                primaryContainer = Color(0xFFFEF3C7),
-                onPrimaryContainer = Color(0xFF78350F),
-                secondary = AmberSecondaryLight,
-                onSecondary = Color.White,
-                secondaryContainer = Color(0xFFFFEDD5),
-                onSecondaryContainer = Color(0xFF7C2D12),
-                tertiary = AmberTertiaryLight,
-                onTertiary = Color.White,
-                background = GlacierLightBg,
-                onBackground = Color(0xFF0F172A),
-                surface = GlacierLightSurface,
-                onSurface = Color(0xFF0F172A),
-                surfaceVariant = GlacierLightElevated,
-                onSurfaceVariant = Color(0xFF475569),
-                outline = Color(0xFFCBD5E1)
-            )
-        }
+        darkTheme -> darkColorScheme(
+            primary = primaryColor,
+            onPrimary = PureWhite,
+            primaryContainer = primaryColor.copy(alpha = 0.22f),
+            onPrimaryContainer = OffWhite,
+            secondary = secondaryColor,
+            onSecondary = Charcoal,
+            secondaryContainer = CharcoalCard,
+            onSecondaryContainer = OffWhite,
+            tertiary = GrayGreen,
+            onTertiary = Charcoal,
+            background = Charcoal,
+            onBackground = OffWhite,
+            surface = CharcoalElevated,
+            onSurface = PureWhite,
+            surfaceVariant = CharcoalCard,
+            onSurfaceVariant = GrayGreen,
+            outline = GrayGreen.copy(alpha = 0.30f),
+            error = VibrantRed,
+            onError = PureWhite
+        )
+        else -> lightColorScheme(
+            primary = primaryColor,
+            onPrimary = PureWhite,
+            primaryContainer = primaryColor.copy(alpha = 0.10f),
+            onPrimaryContainer = primaryColor,
+            secondary = secondaryColor,
+            onSecondary = PureWhite,
+            secondaryContainer = PureWhite,
+            onSecondaryContainer = Charcoal,
+            tertiary = SagePrimary,
+            onTertiary = PureWhite,
+            background = OffWhite,
+            onBackground = Charcoal,
+            surface = PureWhite,
+            onSurface = Charcoal,
+            surfaceVariant = Color(0xFFE4E0D6),
+            onSurfaceVariant = Color(0xFF53635C),
+            outline = GrayGreen.copy(alpha = 0.45f),
+            error = VibrantRed,
+            onError = PureWhite
+        )
     }
 
     val glassTokens = if (darkTheme) {
         LiquidGlassTokens(
             isDark = true,
-            glassSurface = ObsidianSurface.copy(alpha = glassIntensity.fillAlpha),
-            glassSurfaceElevated = ObsidianElevated.copy(alpha = (glassIntensity.fillAlpha + 0.12f).coerceAtMost(0.95f)),
-            glassBorderTop = Color.White.copy(alpha = glassIntensity.borderAlpha),
-            glassBorderBottom = Color.White.copy(alpha = 0.05f),
-            orbPrimary = colorScheme.primary.copy(alpha = 0.24f),
-            orbSecondary = colorScheme.secondary.copy(alpha = 0.20f),
-            orbTertiary = colorScheme.tertiary.copy(alpha = 0.15f),
+            glassSurface = CharcoalElevated.copy(alpha = glassIntensity.fillAlpha),
+            glassSurfaceElevated = CharcoalCard.copy(alpha = (glassIntensity.fillAlpha + 0.08f).coerceAtMost(0.98f)),
+            glassBorder = GrayGreen.copy(alpha = glassIntensity.borderAlpha),
+            secondaryText = GrayGreen,
+            shadowColor = Color.Black.copy(alpha = 0.28f),
             intensity = glassIntensity
         )
     } else {
         LiquidGlassTokens(
             isDark = false,
-            glassSurface = Color.White.copy(alpha = (glassIntensity.fillAlpha + 0.08f).coerceAtMost(0.92f)),
-            glassSurfaceElevated = Color.White.copy(alpha = (glassIntensity.fillAlpha + 0.16f).coerceAtMost(0.96f)),
-            glassBorderTop = Color.White.copy(alpha = 0.85f),
-            glassBorderBottom = colorScheme.primary.copy(alpha = 0.14f),
-            orbPrimary = colorScheme.primary.copy(alpha = 0.18f),
-            orbSecondary = colorScheme.secondary.copy(alpha = 0.14f),
-            orbTertiary = colorScheme.tertiary.copy(alpha = 0.12f),
+            glassSurface = PureWhite.copy(alpha = glassIntensity.fillAlpha),
+            glassSurfaceElevated = PureWhite.copy(alpha = (glassIntensity.fillAlpha + 0.08f).coerceAtMost(0.98f)),
+            glassBorder = GrayGreen.copy(alpha = glassIntensity.borderAlpha),
+            secondaryText = Color(0xFF53635C),
+            shadowColor = Color.Black.copy(alpha = 0.08f),
             intensity = glassIntensity
         )
     }

@@ -2,10 +2,12 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.Environment
 import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AetherFilesApp
+import com.example.data.archive.ArchiveEntryInfo
 import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.CustomFolderWithCount
 import com.example.data.db.FileWithTags
@@ -17,7 +19,11 @@ import com.example.data.mime.FileCategory
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
+import com.example.data.repo.BrowserNode
+import com.example.data.repo.FragmentationMetrics
+import com.example.data.repo.IoBenchmarkResult
 import com.example.data.repo.StorageHealthSummary
+import com.example.data.repo.StorageVolumeInfo
 import com.example.network.CloudProvider
 import com.example.network.DlnaMediaService
 import com.example.network.DlnaServerStatus
@@ -38,12 +44,55 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.zip.Deflater
+
+sealed interface StorageSource {
+    val id: String
+    val label: String
+
+    data object AllIndexed : StorageSource {
+        override val id: String = "all_indexed"
+        override val label: String = "All Indexed"
+    }
+
+    data object Workspace : StorageSource {
+        override val id: String = "workspace"
+        override val label: String = "Workspace"
+    }
+
+    data object InternalStorage : StorageSource {
+        override val id: String = "internal_storage"
+        override val label: String = "Internal Memory"
+    }
+
+    data class SafVolume(val treeUri: String, override val label: String) : StorageSource {
+        override val id: String = "saf:$treeUri"
+    }
+
+    data class CloudSource(val connection: CloudConnectionEntity) : StorageSource {
+        override val id: String = "cloud:${connection.id}"
+        override val label: String = connection.displayName
+    }
+}
+
+data class BrowseCrumb(
+    val idOrPath: String,
+    val label: String,
+    val isSafUri: Boolean
+)
 
 data class FilePreviewState(
     val file: FileWithTags,
     val textContent: String? = null,
     val localUri: Uri? = null,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val isPdf: Boolean = false,
+    val isDocx: Boolean = false,
+    val isAudio: Boolean = false,
+    val isVideo: Boolean = false,
+    val isArchive: Boolean = false,
+    val archiveEntries: List<ArchiveEntryInfo> = emptyList(),
+    val isExtracting: Boolean = false
 )
 
 class AetherViewModel(application: Application) : AndroidViewModel(application) {
@@ -69,6 +118,30 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     private val _activeCustomFolderId = MutableStateFlow<Long?>(null)
     val activeCustomFolderId: StateFlow<Long?> = _activeCustomFolderId.asStateFlow()
 
+    private val _activeSource = MutableStateFlow<StorageSource>(StorageSource.AllIndexed)
+    val activeSource: StateFlow<StorageSource> = _activeSource.asStateFlow()
+
+    private val _browseTrail = MutableStateFlow<List<BrowseCrumb>>(emptyList())
+    val browseTrail: StateFlow<List<BrowseCrumb>> = _browseTrail.asStateFlow()
+
+    private val _browserNodes = MutableStateFlow<List<BrowserNode>>(emptyList())
+    val browserNodes: StateFlow<List<BrowserNode>> = _browserNodes.asStateFlow()
+
+    private val _isDirectoryLoading = MutableStateFlow(false)
+    val isDirectoryLoading: StateFlow<Boolean> = _isDirectoryLoading.asStateFlow()
+
+    private val _existingDeviceFolders = MutableStateFlow<List<File>>(emptyList())
+    val existingDeviceFolders: StateFlow<List<File>> = _existingDeviceFolders.asStateFlow()
+
+    private val _ioBenchmarkHistory = MutableStateFlow<List<IoBenchmarkResult>>(emptyList())
+    val ioBenchmarkHistory: StateFlow<List<IoBenchmarkResult>> = _ioBenchmarkHistory.asStateFlow()
+
+    private val _isBenchmarkRunning = MutableStateFlow(false)
+    val isBenchmarkRunning: StateFlow<Boolean> = _isBenchmarkRunning.asStateFlow()
+
+    private val _fragmentationMetrics = MutableStateFlow<FragmentationMetrics?>(null)
+    val fragmentationMetrics: StateFlow<FragmentationMetrics?> = _fragmentationMetrics.asStateFlow()
+
     private val _selectedUris = MutableStateFlow<Set<String>>(emptySet())
     val selectedUris: StateFlow<Set<String>> = _selectedUris.asStateFlow()
 
@@ -89,6 +162,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isRemoteLoading = MutableStateFlow(false)
     val isRemoteLoading: StateFlow<Boolean> = _isRemoteLoading.asStateFlow()
+
+    private val _hasAllFilesPermission = MutableStateFlow(repo.hasAllFilesAccess())
+    val hasAllFilesPermission: StateFlow<Boolean> = _hasAllFilesPermission.asStateFlow()
 
     val tags: StateFlow<List<TagEntity>> = repo.observeTags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -128,7 +204,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         _selectedCategory,
         _selectedTagId,
         _activeCustomFolderId
-    ) { files, query, cat, tagId, folderId ->
+    ) { files, query, cat, tagId, _ ->
         files.filter { item ->
             if (item.file.isEncrypted) return@filter false
             val matchesQuery = query.isBlank() ||
@@ -157,8 +233,34 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch {
             repo.initializeWorkspaceAndTags()
+            _hasAllFilesPermission.value = repo.hasAllFilesAccess()
+            _existingDeviceFolders.value = repo.listExistingDeviceFolders()
+            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+            runIoBenchmarkInternal()
             refreshWidget()
         }
+    }
+
+    fun refreshPermissionState() {
+        val granted = repo.hasAllFilesAccess()
+        val changed = granted != _hasAllFilesPermission.value
+        _hasAllFilesPermission.value = granted
+        if (changed && granted) {
+            rescanStorage()
+        }
+        viewModelScope.launch {
+            _existingDeviceFolders.value = repo.listExistingDeviceFolders()
+        }
+    }
+
+    fun dismissPermissionRundown() {
+        viewModelScope.launch {
+            prefsRepo.setPermissionRundownDismissed(true)
+        }
+    }
+
+    suspend fun resolvePickerUri(item: IndexedFileEntity): Uri? {
+        return repo.resolvePickerResultUri(item)
     }
 
     fun dismissBanner() {
@@ -177,8 +279,148 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         _selectedTagId.value = if (_selectedTagId.value == tagId) null else tagId
     }
 
+    // Source Picker & Hierarchical Folder Navigation
+    fun selectSource(source: StorageSource) {
+        _activeCustomFolderId.value = null
+        _selectedUris.value = emptySet()
+        _activeSource.value = source
+
+        when (source) {
+            StorageSource.AllIndexed -> {
+                _browseTrail.value = emptyList()
+                _browserNodes.value = emptyList()
+                closeRemoteBrowser()
+            }
+
+            StorageSource.Workspace -> {
+                closeRemoteBrowser()
+                val root = BrowseCrumb(repo.workspaceDir.absolutePath, "Workspace", isSafUri = false)
+                _browseTrail.value = listOf(root)
+                loadCrumbDirectory(root)
+            }
+
+            StorageSource.InternalStorage -> {
+                closeRemoteBrowser()
+                val extDir = if (repo.hasAllFilesAccess()) {
+                    Environment.getExternalStorageDirectory()
+                } else {
+                    repo.workspaceDir
+                }
+                val label = if (repo.hasAllFilesAccess()) "Internal Memory" else "App Memory"
+                val root = BrowseCrumb(extDir.absolutePath, label, isSafUri = false)
+                _browseTrail.value = listOf(root)
+                loadCrumbDirectory(root)
+            }
+
+            is StorageSource.SafVolume -> {
+                closeRemoteBrowser()
+                val root = BrowseCrumb(source.treeUri, source.label, isSafUri = true)
+                _browseTrail.value = listOf(root)
+                loadCrumbDirectory(root)
+            }
+
+            is StorageSource.CloudSource -> {
+                _browseTrail.value = emptyList()
+                _browserNodes.value = emptyList()
+                browseCloudConnection(source.connection)
+            }
+        }
+    }
+
+    fun exploreVolume(vol: StorageVolumeInfo) {
+        when {
+            vol.treeUri != null -> selectSource(StorageSource.SafVolume(vol.treeUri, vol.label))
+            vol.rootPath != null -> {
+                _activeCustomFolderId.value = null
+                _selectedUris.value = emptySet()
+                _activeSource.value = StorageSource.InternalStorage
+                closeRemoteBrowser()
+                val rootFile = File(vol.rootPath)
+                val target = if (rootFile.exists() && rootFile.canRead()) rootFile else repo.workspaceDir
+                val root = BrowseCrumb(target.absolutePath, vol.label, isSafUri = false)
+                _browseTrail.value = listOf(root)
+                loadCrumbDirectory(root)
+            }
+            else -> selectSource(StorageSource.InternalStorage)
+        }
+    }
+
+    fun navigateIntoFolder(node: BrowserNode) {
+        if (!node.isDirectory) return
+        val crumb = when {
+            node.localPath != null -> BrowseCrumb(node.localPath, node.name, isSafUri = false)
+            node.documentUri != null -> BrowseCrumb(node.documentUri, node.name, isSafUri = true)
+            else -> return
+        }
+        _browseTrail.value = _browseTrail.value + crumb
+        loadCrumbDirectory(crumb)
+    }
+
+    fun navigateToCrumb(index: Int) {
+        val current = _browseTrail.value
+        if (index !in current.indices) return
+        val next = current.take(index + 1)
+        _browseTrail.value = next
+        loadCrumbDirectory(next.last())
+    }
+
+    fun navigateUpFolder(): Boolean {
+        val trail = _browseTrail.value
+        if (trail.size > 1) {
+            val next = trail.dropLast(1)
+            _browseTrail.value = next
+            loadCrumbDirectory(next.last())
+            return true
+        }
+        if (_activeCustomFolderId.value != null) {
+            openCustomFolder(null)
+            return true
+        }
+        if (_activeSource.value != StorageSource.AllIndexed) {
+            selectSource(StorageSource.AllIndexed)
+            return true
+        }
+        return false
+    }
+
+    private fun loadCrumbDirectory(crumb: BrowseCrumb) {
+        viewModelScope.launch {
+            _isDirectoryLoading.value = true
+            val showHidden = preferences.value.showHiddenFiles
+            _browserNodes.value = if (crumb.isSafUri) {
+                repo.browseSafDirectory(Uri.parse(crumb.idOrPath), showHidden)
+            } else {
+                repo.browseLocalDirectory(File(crumb.idOrPath), showHidden)
+            }
+            _isDirectoryLoading.value = false
+        }
+    }
+
+    private fun refreshActiveDirectoryIfOpen() {
+        val tail = _browseTrail.value.lastOrNull() ?: return
+        loadCrumbDirectory(tail)
+    }
+
     fun openCustomFolder(folderId: Long?) {
         _activeCustomFolderId.value = folderId
+        if (folderId == null) {
+            if (_activeSource.value == StorageSource.AllIndexed) {
+                _browseTrail.value = emptyList()
+                _browserNodes.value = emptyList()
+            }
+            return
+        }
+        val folder = customFolders.value.firstOrNull { it.folder.id == folderId }?.folder ?: return
+        val linked = folder.linkedPathOrUri
+        if (!linked.isNullOrBlank()) {
+            val isSaf = linked.startsWith("content://")
+            val crumb = BrowseCrumb(linked, folder.name, isSafUri = isSaf)
+            _browseTrail.value = listOf(crumb)
+            loadCrumbDirectory(crumb)
+        } else {
+            _browseTrail.value = emptyList()
+            _browserNodes.value = emptyList()
+        }
     }
 
     fun toggleSelection(uriString: String) {
@@ -191,7 +433,12 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectAllVisible() {
-        val visible = activeFolderFiles.value.map { it.file.uriString }.toSet()
+        val trail = _browseTrail.value
+        val visible = if (trail.isNotEmpty()) {
+            _browserNodes.value.mapNotNull { it.fileItem?.file?.uriString ?: it.localPath?.let { p -> Uri.fromFile(File(p)).toString() } }.toSet()
+        } else {
+            activeFolderFiles.value.map { it.file.uriString }.toSet()
+        }
         _selectedUris.value = visible
     }
 
@@ -199,6 +446,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repo.rescanAllSources()
             mountedRoots.value.forEach { repo.rescanSafRoot(it.treeUri) }
+            _existingDeviceFolders.value = repo.listExistingDeviceFolders()
+            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+            refreshActiveDirectoryIfOpen()
             refreshWidget()
             _statusBanner.value = "Storage index refreshed"
         }
@@ -208,6 +458,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val imported = repo.importUriToWorkspace(uri, encryptToVault = toVault)
             if (imported != null) {
+                refreshActiveDirectoryIfOpen()
                 refreshWidget()
                 _statusBanner.value = if (toVault) {
                     "Encrypted ${imported.displayName} into Vault"
@@ -218,26 +469,44 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun mountExternalTree(treeUri: Uri) {
+    fun mountExternalTree(treeUri: Uri, exploreImmediately: Boolean = false) {
         viewModelScope.launch {
             val count = repo.mountSafTree(treeUri)
             refreshWidget()
-            _statusBanner.value = "Mounted external storage ($count files indexed)"
+            val label = mountedRoots.value.firstOrNull { it.treeUri == treeUri.toString() }?.label ?: "External Storage"
+            _statusBanner.value = "Ready to explore $label ($count files indexed)"
+            if (exploreImmediately) {
+                selectSource(StorageSource.SafVolume(treeUri.toString(), label))
+            }
         }
     }
 
     fun unmountExternalTree(treeUri: String) {
         viewModelScope.launch {
+            if ((_activeSource.value as? StorageSource.SafVolume)?.treeUri == treeUri) {
+                selectSource(StorageSource.AllIndexed)
+            }
             repo.unmountSafRoot(treeUri)
             refreshWidget()
-            _statusBanner.value = "External storage unmounted"
+            _statusBanner.value = "External storage disconnected"
         }
     }
 
     fun createFolder(name: String) {
         if (name.isBlank()) return
         viewModelScope.launch {
+            val tail = _browseTrail.value.lastOrNull()
+            if (tail != null && !tail.isSafUri) {
+                val base = File(tail.idOrPath)
+                if (base.canWrite()) {
+                    File(base, name.trim().replace(Regex("[/\\\\]"), "_")).mkdirs()
+                    refreshActiveDirectoryIfOpen()
+                    _statusBanner.value = "Created folder '$name'"
+                    return@launch
+                }
+            }
             repo.createFolder(name)
+            refreshActiveDirectoryIfOpen()
             _statusBanner.value = "Created folder '$name'"
         }
     }
@@ -246,6 +515,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val doc = repo.createTextDocument(name, content, encryptToVault = encryptToVault)
             if (doc != null) {
+                refreshActiveDirectoryIfOpen()
                 refreshWidget()
                 _statusBanner.value = if (encryptToVault) {
                     "Encrypted '${doc.displayName}' saved to Vault"
@@ -268,6 +538,8 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val count = repo.deleteFiles(targets)
             _selectedUris.value = emptySet()
+            refreshActiveDirectoryIfOpen()
+            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
             refreshWidget()
             _statusBanner.value = "Deleted $count item(s)"
         }
@@ -276,6 +548,8 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteSingleFile(uriString: String) {
         viewModelScope.launch {
             repo.deleteFiles(listOf(uriString))
+            refreshActiveDirectoryIfOpen()
+            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
             refreshWidget()
             _statusBanner.value = "File removed"
         }
@@ -287,6 +561,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val count = repo.encryptFilesToVault(targets, deleteOriginal = true)
             _selectedUris.value = emptySet()
+            refreshActiveDirectoryIfOpen()
             refreshWidget()
             _statusBanner.value = "AES-256 encrypted $count file(s) into Vault"
         }
@@ -296,6 +571,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val count = repo.encryptFilesToVault(listOf(uriString), deleteOriginal = true)
             if (count > 0) {
+                refreshActiveDirectoryIfOpen()
                 refreshWidget()
                 _statusBanner.value = "Moved to AES-256 Encrypted Vault"
             }
@@ -306,21 +582,71 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val out = repo.decryptVaultFileToWorkspace(uriString, removeVaultCopy = false)
             if (out != null) {
+                refreshActiveDirectoryIfOpen()
                 refreshWidget()
                 _statusBanner.value = "Decrypted copy saved to Documents/${out.name}"
             }
         }
     }
 
-    fun batchCreateZip(archiveName: String) {
+    fun batchCreateZip(archiveName: String, compressionLevel: Int = Deflater.DEFAULT_COMPRESSION) {
         val targets = _selectedUris.value.toList()
         if (targets.isEmpty()) return
         viewModelScope.launch {
-            val zip = repo.createZipArchive(targets, archiveName.ifBlank { "Bundle_${System.currentTimeMillis()}" })
+            val zip = repo.createZipArchive(
+                uris = targets,
+                archiveName = archiveName.ifBlank { "Bundle_${System.currentTimeMillis()}" },
+                compressionLevel = compressionLevel
+            )
             _selectedUris.value = emptySet()
             if (zip != null) {
+                refreshActiveDirectoryIfOpen()
                 refreshWidget()
-                _statusBanner.value = "Created archive ${zip.name}"
+                _statusBanner.value = "Compressed to Archives/${zip.name}"
+            } else {
+                _statusBanner.value = "Unable to compress selected files"
+            }
+        }
+    }
+
+    fun compressSingleOrFolder(uriString: String, name: String, level: Int = Deflater.DEFAULT_COMPRESSION) {
+        viewModelScope.launch {
+            val zip = repo.createZipArchive(listOf(uriString), name, level)
+            if (zip != null) {
+                refreshActiveDirectoryIfOpen()
+                refreshWidget()
+                _statusBanner.value = "Compressed to Archives/${zip.name}"
+            }
+        }
+    }
+
+    fun extractPreviewArchive() {
+        val current = _previewState.value ?: return
+        viewModelScope.launch {
+            _previewState.value = current.copy(isExtracting = true)
+            val tail = _browseTrail.value.lastOrNull()
+            val targetDir = if (tail != null && !tail.isSafUri) {
+                val base = File(tail.idOrPath)
+                if (base.canWrite()) {
+                    val folderName = current.file.file.displayName.substringBeforeLast('.')
+                        .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                        .ifBlank { "Extracted" }
+                    File(base, folderName)
+                } else null
+            } else null
+
+            val res = repo.extractArchive(
+                uriString = current.file.file.uriString,
+                fileName = current.file.file.displayName,
+                customTargetDir = targetDir
+            )
+            _previewState.value = current.copy(isExtracting = false)
+            res.onSuccess { (dir, count) ->
+                refreshActiveDirectoryIfOpen()
+                refreshWidget()
+                _statusBanner.value = "Extracted $count item(s) to ${dir.name}"
+            }.onFailure { err ->
+                _statusBanner.value = "Extract failed: ${err.message}"
             }
         }
     }
@@ -345,11 +671,24 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repo.createTag(name, colorHex) }
     }
 
-    fun createCustomFolder(name: String, colorHex: Long) {
+    fun createCustomFolder(name: String, colorHex: Long, linkedPathOrUri: String? = null) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            repo.createCustomFolder(name, "folder", colorHex)
-            _statusBanner.value = "Created custom folder '$name'"
+            repo.createCustomFolder(name, "folder", colorHex, linkedPathOrUri)
+            _statusBanner.value = if (linkedPathOrUri != null) {
+                "Linked folder '$name' to Custom Folders"
+            } else {
+                "Created custom folder '$name'"
+            }
+        }
+    }
+
+    fun linkSafTreeAsCustomFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            val count = repo.mountSafTree(treeUri)
+            val label = mountedRoots.value.firstOrNull { it.treeUri == treeUri.toString() }?.label ?: "Linked Folder"
+            repo.createCustomFolder(label, "folder", 0xFFCA0013, treeUri.toString())
+            _statusBanner.value = "Linked '$label' ($count files)"
         }
     }
 
@@ -372,22 +711,57 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openPreview(item: FileWithTags) {
         viewModelScope.launch {
-            _previewState.value = FilePreviewState(file = item, isLoading = true)
-            val isText = item.file.mimeType.startsWith("text/") ||
-                item.file.mimeType == "application/json" ||
-                item.file.category == FileCategory.CODE.name
-            val text = if (isText) repo.readTextPreview(item.file.uriString) else null
+            val mime = item.file.mimeType.lowercase()
+            val name = item.file.displayName.lowercase()
+            val isPdf = mime == "application/pdf" || name.endsWith(".pdf")
+            val isDocx = name.endsWith(".docx") || mime.contains("wordprocessingml")
+            val isAudio = mime.startsWith("audio/")
+            val isVideo = mime.startsWith("video/")
+            val isArchive = name.endsWith(".zip") || name.endsWith(".rar") ||
+                mime == "application/zip" || mime.contains("rar")
+            val isText = mime.startsWith("text/") ||
+                mime == "application/json" ||
+                item.file.category == FileCategory.CODE.name ||
+                name.endsWith(".md") || name.endsWith(".log") || name.endsWith(".csv") || name.endsWith(".xml")
+
+            _previewState.value = FilePreviewState(
+                file = item,
+                isLoading = true,
+                isPdf = isPdf,
+                isDocx = isDocx,
+                isAudio = isAudio,
+                isVideo = isVideo,
+                isArchive = isArchive
+            )
+
+            val text = when {
+                isDocx -> repo.readDocxPreview(item.file.uriString)
+                isText -> repo.readTextPreview(item.file.uriString)
+                else -> null
+            }
+
             val shareUri = if (item.file.isEncrypted) {
                 val dec = repo.decryptForPreview(item.file.uriString)
                 dec?.let { repo.getShareableUri(item.file.uriString, it) }
             } else {
                 repo.getShareableUri(item.file.uriString)
             }
+
+            val archiveEntries = if (isArchive) {
+                repo.listArchiveEntries(item.file.uriString, item.file.displayName)
+            } else emptyList()
+
             _previewState.value = FilePreviewState(
                 file = item,
                 textContent = text,
                 localUri = shareUri,
-                isLoading = false
+                isLoading = false,
+                isPdf = isPdf,
+                isDocx = isDocx,
+                isAudio = isAudio,
+                isVideo = isVideo,
+                isArchive = isArchive,
+                archiveEntries = archiveEntries
             )
         }
     }
@@ -395,6 +769,22 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun closePreview() {
         _previewState.value = null
         repo.clearDecryptedPreviews()
+    }
+
+    // I/O Benchmark & Fragmentation
+    fun runIoBenchmark() {
+        if (_isBenchmarkRunning.value) return
+        viewModelScope.launch {
+            runIoBenchmarkInternal()
+        }
+    }
+
+    private suspend fun runIoBenchmarkInternal() {
+        _isBenchmarkRunning.value = true
+        val res = repo.runStorageIoBenchmark()
+        _ioBenchmarkHistory.value = (_ioBenchmarkHistory.value + res).takeLast(10)
+        _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+        _isBenchmarkRunning.value = false
     }
 
     // Vault Locking
@@ -441,6 +831,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun cleanCacheAndTemp() {
         viewModelScope.launch {
             val freed = repo.cleanTempAndCache()
+            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
             _statusBanner.value = "Cleaned ${com.example.ui.components.formatBytes(freed)} of temp & cache files"
         }
     }
@@ -450,6 +841,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         val toDelete = items.drop(1).map { it.uriString }
         viewModelScope.launch {
             val deleted = repo.deleteFiles(toDelete)
+            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
             refreshWidget()
             _statusBanner.value = "Removed $deleted duplicate file(s)"
         }
@@ -491,6 +883,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             if (_activeRemoteConn.value?.id == id) {
                 _activeRemoteConn.value = null
                 _remoteEntries.value = emptyList()
+            }
+            if ((_activeSource.value as? StorageSource.CloudSource)?.connection?.id == id) {
+                selectSource(StorageSource.AllIndexed)
             }
             dao.deleteCloudConnection(id)
         }
@@ -621,7 +1016,10 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch { prefsRepo.setAccentPreset(preset) }
     fun setGlassIntensity(intensity: GlassIntensity) = viewModelScope.launch { prefsRepo.setGlassIntensity(intensity) }
     fun setLayoutMode(mode: WorkspaceLayoutMode) = viewModelScope.launch { prefsRepo.setLayoutMode(mode) }
-    fun setShowHiddenFiles(show: Boolean) = viewModelScope.launch { prefsRepo.setShowHiddenFiles(show) }
+    fun setShowHiddenFiles(show: Boolean) = viewModelScope.launch {
+        prefsRepo.setShowHiddenFiles(show)
+        refreshActiveDirectoryIfOpen()
+    }
     fun updateModules(recent: Boolean, folders: Boolean, banner: Boolean) =
         viewModelScope.launch { prefsRepo.updateModuleVisibility(recent, folders, banner) }
     fun setGestureActions(right: SwipeGestureAction, left: SwipeGestureAction) =

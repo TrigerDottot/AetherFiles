@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,11 +30,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Label
@@ -53,13 +56,11 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,15 +78,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.db.FileWithTags
 import com.example.data.db.TagEntity
+import com.example.data.media.ThumbnailEngine
+import com.example.data.media.ThumbnailRequest
 import com.example.data.mime.FileCategory
 import com.example.data.prefs.SwipeGestureAction
+import com.example.data.repo.BrowserNode
 import com.example.ui.FilePreviewState
 import com.example.ui.theme.CatArchives
 import com.example.ui.theme.CatAudio
@@ -94,6 +98,7 @@ import com.example.ui.theme.CatImages
 import com.example.ui.theme.CatOther
 import com.example.ui.theme.CatVault
 import com.example.ui.theme.CatVideo
+import com.example.ui.theme.StatusWarning
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -104,9 +109,155 @@ fun categoryVisual(category: String): Pair<ImageVector, Color> {
         FileCategory.VIDEO -> Icons.Filled.VideoFile to CatVideo
         FileCategory.AUDIO -> Icons.Filled.AudioFile to CatAudio
         FileCategory.ARCHIVES -> Icons.Filled.Archive to CatArchives
-        FileCategory.CODE -> Icons.Filled.Code to Color(0xFF38BDF8)
+        FileCategory.CODE -> Icons.Filled.Code to CatDocuments
         FileCategory.VAULT -> Icons.Filled.Lock to CatVault
         FileCategory.OTHER -> Icons.AutoMirrored.Filled.InsertDriveFile to CatOther
+    }
+}
+
+fun supportsThumbnail(mimeType: String): Boolean {
+    return mimeType.startsWith("image/") ||
+        mimeType.startsWith("video/") ||
+        mimeType.startsWith("audio/") ||
+        mimeType == "application/pdf"
+}
+
+@Composable
+fun FileThumbnailBox(
+    uriString: String,
+    mimeType: String,
+    categoryIcon: ImageVector,
+    tint: Color,
+    isSelected: Boolean,
+    isEncrypted: Boolean,
+    boxSize: Dp = 46.dp,
+    cornerRadius: Dp = 16.dp
+) {
+    val context = LocalContext.current
+    val imageLoader = remember(context) { ThumbnailEngine.getImageLoader(context) }
+
+    Box(
+        modifier = Modifier
+            .size(boxSize)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(tint.copy(alpha = 0.12f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = categoryIcon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(boxSize * 0.48f)
+        )
+        if (!isEncrypted && supportsThumbnail(mimeType)) {
+            AsyncImage(
+                model = remember(uriString, mimeType) { ThumbnailRequest(uriString, mimeType) },
+                imageLoader = imageLoader,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.82f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun BrowserNodeCard(
+    node: BrowserNode,
+    isSelected: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val category = if (node.isDirectory) FileCategory.OTHER.name
+    else node.fileItem?.file?.category ?: FileCategory.OTHER.name
+    val (icon, tint) = categoryVisual(category)
+
+    GlassCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            .testTag("browser_node_${node.name}"),
+        shape = RoundedCornerShape(24.dp),
+        elevated = isSelected,
+        shadowElevation = 10.dp,
+        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else null
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (node.isDirectory) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.Folder,
+                        contentDescription = "Folder",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            } else {
+                FileThumbnailBox(
+                    uriString = node.fileItem?.file?.uriString ?: node.id,
+                    mimeType = node.mimeType,
+                    categoryIcon = icon,
+                    tint = tint,
+                    isSelected = isSelected,
+                    isEncrypted = false
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = node.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (node.isDirectory) {
+                        "${node.childCount} ITEMS · ${formatTimestamp(node.lastModified)}".uppercase()
+                    } else {
+                        "${formatBytes(node.sizeBytes)} · ${node.mimeType} · ${formatTimestamp(node.lastModified)}".uppercase()
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (node.isDirectory) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Open folder",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -133,24 +284,23 @@ fun FileRowCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 5.dp)
     ) {
-        // Subtle gesture hint backdrop
         if (offsetX.value != 0f) {
             val isRight = offsetX.value > 0f
             val hintAction = if (isRight) rightAction else leftAction
-            val hintColor = if (isRight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+            val hintColor = if (isRight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(hintColor.copy(alpha = 0.22f))
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(hintColor.copy(alpha = 0.14f))
                     .padding(horizontal = 20.dp),
                 contentAlignment = if (isRight) Alignment.CenterStart else Alignment.CenterEnd
             ) {
                 Text(
-                    text = hintAction.label,
-                    style = MaterialTheme.typography.labelLarge,
+                    text = hintAction.label.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
                     color = hintColor
                 )
             }
@@ -188,9 +338,10 @@ fun FileRowCard(
                     onLongClick = onLongPress
                 )
                 .testTag("file_row_${item.file.displayName}"),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(24.dp),
             elevated = isSelected,
-            tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else null
+            shadowElevation = 12.dp,
+            tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else null
         ) {
             Row(
                 modifier = Modifier
@@ -198,27 +349,14 @@ fun FileRowCard(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(tint.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = "Selected",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = item.file.category,
-                            tint = tint
-                        )
-                    }
-                }
+                FileThumbnailBox(
+                    uriString = item.file.uriString,
+                    mimeType = item.file.mimeType,
+                    categoryIcon = icon,
+                    tint = tint,
+                    isSelected = isSelected,
+                    isEncrypted = item.file.isEncrypted
+                )
 
                 Spacer(modifier = Modifier.width(12.dp))
 
@@ -232,7 +370,7 @@ fun FileRowCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${formatBytes(item.file.sizeBytes)} · ${item.file.parentPath} · ${formatTimestamp(item.file.lastModified)}",
+                        text = "${formatBytes(item.file.sizeBytes)} · ${item.file.parentPath} · ${formatTimestamp(item.file.lastModified)}".uppercase(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -248,12 +386,12 @@ fun FileRowCard(
                                 val tagColor = Color(tag.colorHex)
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(tagColor.copy(alpha = 0.18f))
-                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(tagColor.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = tag.name,
+                                        text = tag.name.uppercase(),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = tagColor
                                     )
@@ -271,7 +409,7 @@ fun FileRowCard(
                         Icon(
                             imageVector = if (item.file.isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
                             contentDescription = if (item.file.isStarred) "Unstar file" else "Star file",
-                            tint = if (item.file.isStarred) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (item.file.isStarred) StatusWarning else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -295,9 +433,10 @@ fun FileGridTile(
             .fillMaxWidth()
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .testTag("file_grid_${item.file.displayName}"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         elevated = isSelected,
-        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else null
+        shadowElevation = 12.dp,
+        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else null
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -308,24 +447,21 @@ fun FileGridTile(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(tint.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isSelected) Icons.Filled.CheckCircle else icon,
-                        contentDescription = item.file.category,
-                        tint = if (isSelected) MaterialTheme.colorScheme.primary else tint
-                    )
-                }
+                FileThumbnailBox(
+                    uriString = item.file.uriString,
+                    mimeType = item.file.mimeType,
+                    categoryIcon = icon,
+                    tint = tint,
+                    isSelected = isSelected,
+                    isEncrypted = item.file.isEncrypted,
+                    boxSize = 44.dp,
+                    cornerRadius = 14.dp
+                )
                 if (item.file.isStarred) {
                     Icon(
                         imageVector = Icons.Filled.Star,
                         contentDescription = "Starred",
-                        tint = Color(0xFFFBBF24),
+                        tint = StatusWarning,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -333,11 +469,12 @@ fun FileGridTile(
             Text(
                 text = item.file.displayName,
                 style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${formatBytes(item.file.sizeBytes)} · ${item.file.category}",
+                text = "${formatBytes(item.file.sizeBytes)} · ${item.file.category}".uppercase(),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
@@ -377,9 +514,8 @@ fun BatchActionBar(
             ) {
                 Text(
                     text = "$selectedCount",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
                 Row(
@@ -423,6 +559,8 @@ fun FilePreviewDialog(
     onDismiss: () -> Unit,
     onToggleTag: (Long, Boolean) -> Unit,
     onEncryptOrDecrypt: () -> Unit,
+    onExtractArchive: () -> Unit,
+    onCompressZip: () -> Unit,
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
@@ -432,16 +570,20 @@ fun FilePreviewDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(40.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
         title = {
             Column {
                 Text(
                     text = item.file.displayName,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${item.file.mimeType} · ${formatBytes(item.file.sizeBytes)}",
+                    text = "${item.file.mimeType} · ${formatBytes(item.file.sizeBytes)}".uppercase(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -451,38 +593,67 @@ fun FilePreviewDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (item.file.mimeType.startsWith("image/") && preview.localUri != null) {
-                    AsyncImage(
-                        model = preview.localUri,
-                        contentDescription = item.file.displayName,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(RoundedCornerShape(14.dp)),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-
-                if (preview.textContent != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                if (preview.isLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = preview.textContent.ifBlank { "(Empty file)" },
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Loading preview...", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
+                // Reactive Full Picture Display (uncropped Fit + tap to zoom)
+                if (item.file.mimeType.startsWith("image/") && preview.localUri != null) {
+                    ReactiveFullImage(
+                        uri = preview.localUri,
+                        contentDescription = item.file.displayName
+                    )
+                }
+
+                // Embedded Audio Mini Player
+                if (preview.isAudio && preview.localUri != null) {
+                    AudioMiniPlayer(
+                        uri = preview.localUri,
+                        title = item.file.displayName
+                    )
+                }
+
+                // Embedded Video Mini Player
+                if (preview.isVideo && preview.localUri != null) {
+                    VideoMiniPlayer(uri = preview.localUri)
+                }
+
+                // Lightweight Docs Reader (PDF, DOCX, Markdown, Code, Text)
+                if (preview.isPdf || preview.textContent != null) {
+                    LightweightDocsReader(
+                        textContent = preview.textContent,
+                        isPdf = preview.isPdf,
+                        isDocx = preview.isDocx,
+                        uri = preview.localUri
+                    )
+                }
+
+                // ZIP / RAR Archive Inspector & Extractor
+                if (preview.isArchive) {
+                    ArchiveInspectorSection(
+                        entries = preview.archiveEntries,
+                        fileName = item.file.displayName,
+                        isExtracting = preview.isExtracting,
+                        onExtract = onExtractArchive
+                    )
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Source: ${item.file.parentPath}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = "SOURCE: ${item.file.parentPath}".uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (item.file.sha256Hash.isNotEmpty()) {
                         Text(
                             text = "SHA-256: ${item.file.sha256Hash.take(24)}...",
@@ -492,7 +663,7 @@ fun FilePreviewDialog(
                     }
                 }
 
-                Text("Tags", style = MaterialTheme.typography.labelLarge)
+                Text("TAGS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -512,7 +683,7 @@ fun FilePreviewDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (preview.localUri != null) {
-                        OutlinedButton(
+                        SecondaryOutlineButton(
                             onClick = {
                                 val intent = Intent(Intent.ACTION_VIEW).apply {
                                     setDataAndType(preview.localUri, item.file.mimeType)
@@ -520,13 +691,14 @@ fun FilePreviewDialog(
                                 }
                                 runCatching { context.startActivity(Intent.createChooser(intent, "Open with")) }
                             },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Open")
+                            Text("Open", maxLines = 1)
                         }
-                        OutlinedButton(
+                        SecondaryOutlineButton(
                             onClick = {
                                 val share = Intent(Intent.ACTION_SEND).apply {
                                     type = item.file.mimeType
@@ -535,17 +707,29 @@ fun FilePreviewDialog(
                                 }
                                 runCatching { context.startActivity(Intent.createChooser(share, "Share file")) }
                             },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Share")
+                            Text("Share", maxLines = 1)
+                        }
+                    }
+                    if (!item.file.isEncrypted && !preview.isArchive) {
+                        SecondaryOutlineButton(
+                            onClick = onCompressZip,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.FolderZip, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Zip", maxLines = 1)
                         }
                     }
                 }
 
                 if (confirmDelete) {
-                    Button(
+                    PrimaryCtaButton(
                         onClick = onDelete,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -555,14 +739,17 @@ fun FilePreviewDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onEncryptOrDecrypt) {
+            PrimaryCtaButton(
+                onClick = onEncryptOrDecrypt,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+            ) {
                 Icon(
                     imageVector = if (item.file.isEncrypted) Icons.Filled.LockOpen else Icons.Filled.Lock,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(if (item.file.isEncrypted) "Decrypt Copy" else "Move to Vault")
+                Text(if (item.file.isEncrypted) "Decrypt Copy" else "Vault", maxLines = 1)
             }
         },
         dismissButton = {
@@ -573,7 +760,7 @@ fun FilePreviewDialog(
                     }
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("Close")
+                    Text("Close", color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

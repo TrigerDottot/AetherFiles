@@ -1,24 +1,31 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.GrayGreen
 import com.example.ui.theme.LocalLiquidGlass
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,68 +38,48 @@ fun LiquidGlassBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val glass = LocalLiquidGlass.current
     val bgColor = MaterialTheme.colorScheme.background
+    val surfaceTop = MaterialTheme.colorScheme.surface.copy(alpha = 0.25f)
 
-    Box(modifier = modifier.fillMaxSize().background(bgColor)) {
-        // Soft ambient blurred luminance orbs behind glass sheets
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(72.dp)
-        ) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glass.orbPrimary, Color.Transparent),
-                    center = Offset(size.width * 0.18f, size.height * 0.14f),
-                    radius = size.width * 0.65f
-                ),
-                radius = size.width * 0.65f,
-                center = Offset(size.width * 0.18f, size.height * 0.14f)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(bgColor, bgColor, surfaceTop)
+                )
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glass.orbSecondary, Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.36f),
-                    radius = size.width * 0.58f
-                ),
-                radius = size.width * 0.58f,
-                center = Offset(size.width * 0.88f, size.height * 0.36f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glass.orbTertiary, Color.Transparent),
-                    center = Offset(size.width * 0.42f, size.height * 0.84f),
-                    radius = size.width * 0.62f
-                ),
-                radius = size.width * 0.62f,
-                center = Offset(size.width * 0.42f, size.height * 0.84f)
-            )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+            content()
         }
-        content()
     }
 }
 
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(40.dp),
     elevated: Boolean = false,
     tintOverride: Color? = null,
     borderWidth: Dp = 1.dp,
+    shadowElevation: Dp = 18.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val glass = LocalLiquidGlass.current
     val fill = tintOverride ?: if (elevated) glass.glassSurfaceElevated else glass.glassSurface
-    val borderBrush = Brush.verticalGradient(
-        colors = listOf(glass.glassBorderTop, glass.glassBorderBottom)
-    )
 
     val baseModifier = modifier
+        .shadow(
+            elevation = shadowElevation,
+            shape = shape,
+            ambientColor = glass.shadowColor,
+            spotColor = glass.shadowColor
+        )
         .clip(shape)
         .background(fill)
-        .border(width = borderWidth, brush = borderBrush, shape = shape)
+        .border(width = borderWidth, color = glass.glassBorder, shape = shape)
 
     val finalModifier = if (onClick != null) {
         baseModifier.clickable(onClick = onClick)
@@ -100,7 +87,57 @@ fun GlassCard(
         baseModifier
     }
 
-    Box(modifier = finalModifier, content = content)
+    Box(modifier = finalModifier) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            content()
+        }
+    }
+}
+
+@Composable
+fun PrimaryCtaButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(24.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        ),
+        contentPadding = contentPadding,
+        modifier = modifier,
+        content = content
+    )
+}
+
+@Composable
+fun SecondaryOutlineButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit
+) {
+    val glass = LocalLiquidGlass.current
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(24.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = BorderStroke(1.dp, GrayGreen.copy(alpha = if (glass.isDark) 0.35f else 0.70f)),
+        contentPadding = contentPadding,
+        modifier = modifier,
+        content = content
+    )
 }
 
 fun formatBytes(bytes: Long): String {

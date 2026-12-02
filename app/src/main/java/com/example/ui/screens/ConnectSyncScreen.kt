@@ -5,18 +5,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,20 +28,19 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -57,18 +52,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.R
 import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
@@ -78,6 +67,8 @@ import com.example.network.DlnaServerStatus
 import com.example.network.LanTransferState
 import com.example.network.RemoteEntry
 import com.example.ui.components.GlassCard
+import com.example.ui.components.PrimaryCtaButton
+import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
 import com.example.ui.components.formatTimestamp
 
@@ -135,68 +126,65 @@ fun ConnectSyncScreen(
         modifier = modifier.fillMaxSize()
     ) {
         item(key = "connect_hero") {
-            GlassCard(shape = RoundedCornerShape(26.dp)) {
-                Box(
+            GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(164.dp)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_cloud_mesh_1796207877757),
-                        contentDescription = "Cloud and LAN Sync Mesh",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Black.copy(alpha = 0.20f), Color(0xFF060B16).copy(alpha = 0.88f))
-                                )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Hub, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Cloud, LAN & DLNA",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Drive · OneDrive · iCloud · SFTP · WebDAV · E2EE LAN · UPnP",
+                            text = "SYNCHRONIZATION & LOCAL NETWORK",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFCBD5E1)
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    Text(
+                        text = "Cloud, LAN & DLNA",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "DRIVE · ONEDRIVE · ICLOUD · SFTP · WEBDAV · E2EE LAN · UPNP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        // Cloud & Remote Sync Section
         item(key = "cloud_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Cloud & Remote Mounts", style = MaterialTheme.typography.titleLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Cloud & Remote Mounts",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     IconButton(onClick = onTriggerBackgroundSync, modifier = Modifier.testTag("sync_now_btn")) {
                         Icon(Icons.Filled.Sync, contentDescription = "Run background sync")
                     }
-                    Button(
+                    PrimaryCtaButton(
                         onClick = { showAddCloudDialog = true },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier.testTag("add_cloud_btn")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add")
+                        Text("Add", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -204,8 +192,8 @@ fun ConnectSyncScreen(
 
         if (cloudConnections.isEmpty()) {
             item(key = "cloud_empty") {
-                GlassCard(shape = RoundedCornerShape(20.dp)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GlassCard(shape = RoundedCornerShape(24.dp)) {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("No linked cloud or server endpoints", style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = "Connect Google Drive, OneDrive, iCloud WebDAV, SFTP, or WebDAV servers with Keystore-encrypted credentials and periodic WorkManager sync.",
@@ -217,12 +205,12 @@ fun ConnectSyncScreen(
             }
         } else {
             items(cloudConnections, key = { "conn_${it.id}" }) { conn ->
-                GlassCard(shape = RoundedCornerShape(20.dp)) {
+                GlassCard(shape = RoundedCornerShape(24.dp)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -233,7 +221,7 @@ fun ConnectSyncScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(conn.displayName, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "${conn.provider} · ${conn.hostOrEndpoint}",
+                                    text = "${conn.provider} · ${conn.hostOrEndpoint}".uppercase(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -250,7 +238,7 @@ fun ConnectSyncScreen(
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                            SecondaryOutlineButton(
                                 onClick = { onBrowseConnection(conn) },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -258,7 +246,7 @@ fun ConnectSyncScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text("Browse")
                             }
-                            OutlinedButton(
+                            SecondaryOutlineButton(
                                 onClick = { uploadTargetConn = conn },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -272,14 +260,13 @@ fun ConnectSyncScreen(
             }
         }
 
-        // Active Remote Browser Panel
         if (activeRemoteConn != null) {
             item(key = "remote_browser") {
-                GlassCard(shape = RoundedCornerShape(22.dp), elevated = true) {
+                GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
@@ -287,7 +274,7 @@ fun ConnectSyncScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Remote: ${activeRemoteConn.displayName}", style = MaterialTheme.typography.titleMedium)
+                            Text("Remote: ${activeRemoteConn.displayName}", style = MaterialTheme.typography.titleLarge)
                             TextButton(onClick = onCloseRemoteBrowser) { Text("Close") }
                         }
                         if (isRemoteLoading) {
@@ -307,7 +294,7 @@ fun ConnectSyncScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            text = if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes),
+                                            text = (if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes)).uppercase(),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -325,13 +312,12 @@ fun ConnectSyncScreen(
             }
         }
 
-        // LAN E2EE Peer-to-Peer Sharing
         item(key = "lan_e2ee_card") {
-            GlassCard(shape = RoundedCornerShape(22.dp)) {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -339,14 +325,14 @@ fun ConnectSyncScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Filled.WifiTethering, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("LAN E2EE Transfer", style = MaterialTheme.typography.titleMedium)
+                                Text("LAN E2EE Transfer", style = MaterialTheme.typography.titleLarge)
                                 Text(
                                     text = lanState.statusMessage,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -365,14 +351,15 @@ fun ConnectSyncScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Endpoint: ${lanState.localIp}:${if (lanState.listenPort > 0) lanState.listenPort else "—"}",
-                                style = MaterialTheme.typography.labelMedium
+                                text = "ENDPOINT: ${lanState.localIp}:${if (lanState.listenPort > 0) lanState.listenPort else "—"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.tertiary)
+                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "AES-256-GCM Pairing PIN: ${lanState.pairingPin}",
+                                    text = "PAIRING PIN: ${lanState.pairingPin}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -384,7 +371,7 @@ fun ConnectSyncScreen(
                     }
 
                     if (lanState.discoveredPeers.isNotEmpty()) {
-                        Text("Discovered LAN Peers", style = MaterialTheme.typography.labelLarge)
+                        Text("DISCOVERED LAN PEERS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         lanState.discoveredPeers.forEach { peer ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -399,7 +386,7 @@ fun ConnectSyncScreen(
                                         Text("${peer.host}:${peer.port}", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
-                                OutlinedButton(onClick = { lanSendTarget = peer.host to peer.port }) {
+                                SecondaryOutlineButton(onClick = { lanSendTarget = peer.host to peer.port }) {
                                     Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Send")
@@ -407,7 +394,7 @@ fun ConnectSyncScreen(
                             }
                         }
                     } else {
-                        OutlinedButton(
+                        SecondaryOutlineButton(
                             onClick = { lanSendTarget = lanState.localIp to (lanState.listenPort.takeIf { it > 0 } ?: 9443) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -420,13 +407,12 @@ fun ConnectSyncScreen(
             }
         }
 
-        // DLNA / UPnP Media Server
         item(key = "dlna_card") {
-            GlassCard(shape = RoundedCornerShape(22.dp)) {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -435,10 +421,10 @@ fun ConnectSyncScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.CastConnected, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Icon(Icons.Filled.CastConnected, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("DLNA Media Server", style = MaterialTheme.typography.titleMedium)
+                                Text("DLNA Media Server", style = MaterialTheme.typography.titleLarge)
                                 Text(
                                     text = if (dlnaStatus.isRunning) {
                                         "Streaming ${dlnaStatus.sharedMediaCount} media item(s)"
@@ -458,8 +444,8 @@ fun ConnectSyncScreen(
                     }
                     if (dlnaStatus.isRunning && dlnaStatus.streamUrl.isNotEmpty()) {
                         Text(
-                            text = "UPnP Descriptor: ${dlnaStatus.streamUrl}",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "UPNP DESCRIPTOR: ${dlnaStatus.streamUrl}",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -467,30 +453,29 @@ fun ConnectSyncScreen(
             }
         }
 
-        // Transfer & Sync History
         if (transferRecords.isNotEmpty()) {
             item(key = "transfer_header") {
-                Text("Encrypted Transfer & Sync Log", style = MaterialTheme.typography.titleMedium)
+                Text("ENCRYPTED TRANSFER & SYNC LOG", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(transferRecords.take(8), key = { "tr_${it.id}" }) { rec ->
-                GlassCard(shape = RoundedCornerShape(16.dp)) {
+                GlassCard(shape = RoundedCornerShape(24.dp), shadowElevation = 10.dp) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
+                            .padding(14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(rec.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                text = "${rec.direction} · ${rec.peerOrProvider} · ${formatTimestamp(rec.timestamp)}",
+                                text = "${rec.direction} · ${rec.peerOrProvider} · ${formatTimestamp(rec.timestamp)}".uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Text(
-                            text = rec.status,
+                            text = rec.status.uppercase(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -553,6 +538,7 @@ private fun AddCloudConnectionDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(40.dp),
         title = { Text("Add Cloud / Server Mount") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -612,7 +598,7 @@ private fun AddCloudConnectionDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
+            PrimaryCtaButton(onClick = {
                 onSave(
                     provider,
                     displayName,
@@ -640,15 +626,16 @@ private fun SelectLocalFileDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(40.dp),
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val localOnly = files.filter { it.sourceType == "LOCAL_WORKSPACE" }
+                val localOnly = files.filter { !it.isEncrypted }
                 if (localOnly.isEmpty()) {
-                    Text("No local workspace files available.")
+                    Text("No local files available.")
                 } else {
                     localOnly.take(10).forEach { file ->
-                        OutlinedButton(
+                        SecondaryOutlineButton(
                             onClick = { onSelect(file) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -675,11 +662,12 @@ private fun LanSendDialog(
     var host by remember { mutableStateOf(initialHost) }
     var port by remember { mutableStateOf(initialPort.toString()) }
     var pin by remember { mutableStateOf(initialPin) }
-    val localOnly = files.filter { it.sourceType == "LOCAL_WORKSPACE" }
+    val localOnly = files.filter { !it.isEncrypted }
     var selectedFile by remember { mutableStateOf(localOnly.firstOrNull()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(40.dp),
         title = { Text("Send File via LAN E2EE") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -688,7 +676,7 @@ private fun LanSendDialog(
                     OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.width(88.dp))
                 }
                 OutlinedTextField(value = pin, onValueChange = { pin = it }, label = { Text("6-Digit E2EE Pairing PIN") }, singleLine = true)
-                Text("Select File:", style = MaterialTheme.typography.labelLarge)
+                Text("SELECT FILE", style = MaterialTheme.typography.labelSmall)
                 localOnly.take(5).forEach { file ->
                     FilterChip(
                         selected = selectedFile?.uriString == file.uriString,
@@ -699,9 +687,9 @@ private fun LanSendDialog(
             }
         },
         confirmButton = {
-            Button(
+            PrimaryCtaButton(
                 onClick = {
-                    val target = selectedFile ?: return@Button
+                    val target = selectedFile ?: return@PrimaryCtaButton
                     onSend(host, port.toIntOrNull() ?: 9443, pin, target)
                 },
                 enabled = selectedFile != null && pin.isNotBlank()

@@ -1,15 +1,20 @@
 package com.example.data.repo
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
+import com.example.data.archive.ArchiveEntryInfo
+import com.example.data.archive.ArchiveManager
 import com.example.data.db.AetherDao
 import com.example.data.db.CategoryStorageStat
 import com.example.data.db.CloudConnectionEntity
@@ -29,10 +34,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.UUID
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
+import java.util.zip.Deflater
 
 data class StorageVolumeInfo(
     val id: String,
@@ -41,7 +45,37 @@ data class StorageVolumeInfo(
     val totalBytes: Long,
     val availableBytes: Long,
     val isMountedInApp: Boolean,
-    val treeUri: String?
+    val treeUri: String?,
+    val rootPath: String? = null
+)
+
+data class BrowserNode(
+    val id: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val lastModified: Long,
+    val mimeType: String,
+    val childCount: Int = 0,
+    val fileItem: FileWithTags? = null,
+    val localPath: String? = null,
+    val documentUri: String? = null
+)
+
+data class IoBenchmarkResult(
+    val timestamp: Long = System.currentTimeMillis(),
+    val writeSpeedMbPs: Float,
+    val readSpeedMbPs: Float,
+    val randomAccessLatencyMs: Float
+)
+
+data class FragmentationMetrics(
+    val fragmentationPercent: Int,
+    val smallFileRatioPercent: Int,
+    val avgFileSizeBytes: Long,
+    val maxDirectoryDepth: Int,
+    val totalIndexedCount: Int,
+    val scatterStatus: String
 )
 
 data class StorageHealthSummary(
@@ -124,11 +158,46 @@ class FileRepository(
         rescanAllSources()
     }
 
+    fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     suspend fun rescanAllSources() = withContext(Dispatchers.IO) {
         val collected = mutableListOf<IndexedFileEntity>()
 
         // 1. Scan internal workspace
-        scanDirectory(workspaceDir, sourceType = "LOCAL_WORKSPACE", sourceId = "internal", out = collected)
+        scanDirectory(
+            root = workspaceDir,
+            baseForRelative = workspaceDir,
+            defaultParentLabel = "Workspace",
+            sourceType = "LOCAL_WORKSPACE",
+            sourceId = "internal",
+            out = collected
+        )
+
+        // 2. Scan device shared storage when All Files Access is granted
+        if (hasAllFilesAccess()) {
+            val extRoot = Environment.getExternalStorageDirectory()
+            if (extRoot.exists() && extRoot.canRead()) {
+                scanDirectory(
+                    root = extRoot,
+                    baseForRelative = extRoot,
+                    defaultParentLabel = "Device Storage",
+                    sourceType = "DEVICE_STORAGE",
+                    sourceId = "external_primary",
+                    out = collected,
+                    skipAndroidAppDirs = true,
+                    maxFiles = 1500
+                )
+            }
+        }
 
         // 2. Scan encrypted vault
         vaultDir.listFiles()?.filter { it.isFile }?.forEach { file ->
@@ -165,6 +234,7 @@ class FileRepository(
             } else item
         }
         dao.deleteFilesForSource("LOCAL_WORKSPACE", "internal")
+        dao.deleteFilesForSource("DEVICE_STORAGE", "external_primary")
         dao.deleteFilesForSource("VAULT", "vault")
         if (updated.isNotEmpty()) {
             dao.upsertFiles(updated)
@@ -173,23 +243,38 @@ class FileRepository(
 
     private fun scanDirectory(
         root: File,
+        baseForRelative: File,
+        defaultParentLabel: String,
         sourceType: String,
         sourceId: String,
-        out: MutableList<IndexedFileEntity>
+        out: MutableList<IndexedFileEntity>,
+        skipAndroidAppDirs: Boolean = false,
+        maxFiles: Int = 800
     ) {
+        var added = 0
         root.walkTopDown()
-            .maxDepth(5)
+            .onEnter { dir ->
+                if (!skipAndroidAppDirs) true
+                else {
+                    val rel = dir.relativeToOrSelf(baseForRelative).path
+                    !rel.equals("Android/data", ignoreCase = true) &&
+                        !rel.equals("Android/obb", ignoreCase = true) &&
+                        !dir.name.startsWith(".")
+                }
+            }
+            .maxDepth(4)
             .filter { it.isFile }
             .forEach { file ->
+                if (added >= maxFiles) return@forEach
                 val mime = MimeDetector.detectMime(file)
                 val hidden = MimeDetector.isHiddenOrTemp(file.name) ||
-                    (file.relativeTo(root).path.split(File.separatorChar).any { it.startsWith(".") })
+                    (file.relativeTo(baseForRelative).path.split(File.separatorChar).any { it.startsWith(".") })
                 val category = MimeDetector.categorize(mime, file.name, isEncrypted = false)
-                val hash = if (!hidden && file.length() in 1L..(32L * 1024L * 1024L)) {
+                val hash = if (!hidden && file.length() in 1L..(16L * 1024L * 1024L)) {
                     runCatching { file.inputStream().use { CryptoManager.sha256Hex(it) } }.getOrDefault("")
                 } else ""
-                val relParent = file.parentFile?.relativeToOrSelf(workspaceDir)?.path
-                    ?.takeIf { it.isNotEmpty() && it != "." } ?: "Workspace"
+                val relParent = file.parentFile?.relativeToOrSelf(baseForRelative)?.path
+                    ?.takeIf { it.isNotEmpty() && it != "." } ?: defaultParentLabel
 
                 out += IndexedFileEntity(
                     uriString = Uri.fromFile(file).toString(),
@@ -207,6 +292,7 @@ class FileRepository(
                     isStarred = false,
                     isHiddenOrTemp = hidden
                 )
+                added++
             }
     }
 
@@ -462,32 +548,81 @@ class FileRepository(
             }
         }
 
-    suspend fun createZipArchive(uris: List<String>, archiveName: String): File? =
+    suspend fun readDocxPreview(uriString: String, maxChars: Int = 18_000): String? =
         withContext(Dispatchers.IO) {
-            if (uris.isEmpty()) return@withContext null
-            val archivesDir = File(workspaceDir, "Archives").apply { mkdirs() }
-            val safeName = (if (archiveName.endsWith(".zip", true)) archiveName else "$archiveName.zip")
-                .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
-            val destZip = resolveUniqueFile(archivesDir, safeName)
-            ZipOutputStream(FileOutputStream(destZip).buffered()).use { zos ->
-                val usedNames = mutableSetOf<String>()
-                uris.forEach { uriStr ->
-                    val item = dao.getFileByUri(uriStr) ?: return@forEach
-                    if (item.isEncrypted) return@forEach
-                    var entryName = item.displayName
-                    while (!usedNames.add(entryName)) {
-                        entryName = "copy_$entryName"
-                    }
-                    openInputStreamForUri(Uri.parse(uriStr))?.use { input ->
-                        zos.putNextEntry(ZipEntry(entryName))
-                        input.copyTo(zos)
-                        zos.closeEntry()
-                    }
+            val item = dao.getFileByUri(uriString)
+            val uri = if (item?.isEncrypted == true) {
+                val dec = decryptForPreview(uriString) ?: return@withContext null
+                Uri.fromFile(dec)
+            } else {
+                Uri.parse(uriString)
+            }
+            ArchiveManager.extractDocxPlainText(context, uri)?.take(maxChars)
+        }
+
+    suspend fun listArchiveEntries(uriString: String, fileName: String): List<ArchiveEntryInfo> =
+        withContext(Dispatchers.IO) {
+            val item = dao.getFileByUri(uriString)
+            val targetUri = if (item?.isEncrypted == true) {
+                val dec = decryptForPreview(uriString) ?: return@withContext emptyList()
+                Uri.fromFile(dec).toString()
+            } else {
+                uriString
+            }
+            ArchiveManager.listEntries(context, targetUri, fileName)
+        }
+
+    suspend fun extractArchive(uriString: String, fileName: String, customTargetDir: File? = null): Result<Pair<File, Int>> =
+        withContext(Dispatchers.IO) {
+            val baseName = fileName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._ -]"), "_").ifBlank { "Extracted" }
+            val outDir = customTargetDir ?: resolveUniqueFile(File(workspaceDir, "Archives").apply { mkdirs() }, baseName)
+            val item = dao.getFileByUri(uriString)
+            val sourceUri = if (item?.isEncrypted == true) {
+                val dec = decryptForPreview(uriString) ?: return@withContext Result.failure(IllegalStateException("Unable to decrypt archive"))
+                Uri.fromFile(dec).toString()
+            } else {
+                uriString
+            }
+            val result = ArchiveManager.extractArchive(context, sourceUri, fileName, outDir)
+            if (result.isSuccess) {
+                rescanAllSources()
+                Result.success(outDir to result.getOrDefault(0))
+            } else {
+                Result.failure(result.exceptionOrNull() ?: IllegalStateException("Extraction failed"))
+            }
+        }
+
+    suspend fun createZipArchive(
+        uris: List<String>,
+        archiveName: String,
+        compressionLevel: Int = Deflater.DEFAULT_COMPRESSION
+    ): File? = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext null
+        val archivesDir = File(workspaceDir, "Archives").apply { mkdirs() }
+        val safeName = (if (archiveName.endsWith(".zip", true)) archiveName else "$archiveName.zip")
+            .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+        val destZip = resolveUniqueFile(archivesDir, safeName)
+        val pairs = uris.mapNotNull { uriStr ->
+            val item = dao.getFileByUri(uriStr)
+            if (item != null && !item.isEncrypted) {
+                item.displayName to Uri.parse(uriStr)
+            } else {
+                val uri = Uri.parse(uriStr)
+                val local = if (uri.scheme == "file") uri.path?.let { File(it) } else null
+                when {
+                    local != null && local.exists() -> local.name to uri
+                    uri.scheme == "content" -> (queryDisplayName(uri) ?: "item_${System.currentTimeMillis()}") to uri
+                    else -> null
                 }
             }
+        }
+        if (pairs.isEmpty()) return@withContext null
+        val res = ArchiveManager.compressFilesToZip(context, pairs, destZip, compressionLevel)
+        if (res.isSuccess) {
             rescanAllSources()
             destZip
-        }
+        } else null
+    }
 
     suspend fun deleteFiles(uris: List<String>): Int = withContext(Dispatchers.IO) {
         var deleted = 0
@@ -516,9 +651,19 @@ class FileRepository(
         }
     }
 
-    suspend fun createCustomFolder(name: String, iconKey: String, colorHex: Long): Long {
+    suspend fun createCustomFolder(
+        name: String,
+        iconKey: String,
+        colorHex: Long,
+        linkedPathOrUri: String? = null
+    ): Long {
         return dao.insertCustomFolder(
-            CustomFolderEntity(name = name.trim(), iconKey = iconKey, colorHex = colorHex)
+            CustomFolderEntity(
+                name = name.trim(),
+                iconKey = iconKey,
+                colorHex = colorHex,
+                linkedPathOrUri = linkedPathOrUri
+            )
         )
     }
 
@@ -624,14 +769,18 @@ class FileRepository(
                 } else {
                     0L to 0L
                 }
+                val rootPath = if (dirPath != null && dirPath.exists()) dirPath.absolutePath
+                else if (vol.isPrimary) Environment.getExternalStorageDirectory().absolutePath
+                else null
                 result += StorageVolumeInfo(
                     id = uuid,
                     label = desc,
                     isRemovable = vol.isRemovable,
                     totalBytes = total,
                     availableBytes = avail,
-                    isMountedInApp = mounted != null,
-                    treeUri = mounted?.treeUri
+                    isMountedInApp = mounted != null || rootPath != null,
+                    treeUri = mounted?.treeUri,
+                    rootPath = rootPath
                 )
             }
         }
@@ -645,11 +794,227 @@ class FileRepository(
                     totalBytes = 0L,
                     availableBytes = 0L,
                     isMountedInApp = true,
-                    treeUri = root.treeUri
+                    treeUri = root.treeUri,
+                    rootPath = null
                 )
             }
         }
         return result
+    }
+
+    suspend fun browseLocalDirectory(dir: File, showHidden: Boolean): List<BrowserNode> =
+        withContext(Dispatchers.IO) {
+            if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return@withContext emptyList()
+            val children = dir.listFiles()?.toList().orEmpty()
+            val existingByUri = dao.getAllVisibleFilesSnapshot().associateBy { it.uriString }
+            children.filter { file ->
+                showHidden || (!file.name.startsWith(".") && !MimeDetector.isHiddenOrTemp(file.name))
+            }.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+                .map { child ->
+                    if (child.isDirectory) {
+                        val subCount = child.listFiles()?.size ?: 0
+                        BrowserNode(
+                            id = child.absolutePath,
+                            name = child.name,
+                            isDirectory = true,
+                            sizeBytes = 0L,
+                            lastModified = child.lastModified(),
+                            mimeType = "inode/directory",
+                            childCount = subCount,
+                            localPath = child.absolutePath
+                        )
+                    } else {
+                        val uriStr = Uri.fromFile(child).toString()
+                        val mime = MimeDetector.detectMime(child)
+                        val indexed = existingByUri[uriStr] ?: IndexedFileEntity(
+                            uriString = uriStr,
+                            displayName = child.name,
+                            parentPath = child.parentFile?.name ?: "Storage",
+                            sourceType = "DEVICE_STORAGE",
+                            sourceId = "external_primary",
+                            mimeType = mime,
+                            category = MimeDetector.categorize(mime, child.name, false).name,
+                            sizeBytes = child.length(),
+                            lastModified = child.lastModified(),
+                            lastAccessedAt = child.lastModified(),
+                            sha256Hash = "",
+                            isEncrypted = false,
+                            isStarred = false,
+                            isHiddenOrTemp = MimeDetector.isHiddenOrTemp(child.name)
+                        )
+                        BrowserNode(
+                            id = uriStr,
+                            name = child.name,
+                            isDirectory = false,
+                            sizeBytes = child.length(),
+                            lastModified = child.lastModified(),
+                            mimeType = mime,
+                            fileItem = FileWithTags(indexed, emptyList()),
+                            localPath = child.absolutePath
+                        )
+                    }
+                }
+        }
+
+    suspend fun browseSafDirectory(docOrTreeUri: Uri, showHidden: Boolean): List<BrowserNode> =
+        withContext(Dispatchers.IO) {
+            val doc = DocumentFile.fromTreeUri(context, docOrTreeUri)
+                ?: DocumentFile.fromSingleUri(context, docOrTreeUri)
+                ?: return@withContext emptyList()
+            val children = doc.listFiles().toList()
+            val existingByUri = dao.getAllVisibleFilesSnapshot().associateBy { it.uriString }
+            children.filter { child ->
+                val name = child.name ?: return@filter false
+                showHidden || (!name.startsWith(".") && !MimeDetector.isHiddenOrTemp(name))
+            }.sortedWith(compareBy<DocumentFile>({ !it.isDirectory }, { (it.name ?: "").lowercase() }))
+                .mapNotNull { child ->
+                    val name = child.name ?: return@mapNotNull null
+                    val uriStr = child.uri.toString()
+                    if (child.isDirectory) {
+                        BrowserNode(
+                            id = uriStr,
+                            name = name,
+                            isDirectory = true,
+                            sizeBytes = 0L,
+                            lastModified = child.lastModified(),
+                            mimeType = "inode/directory",
+                            documentUri = uriStr
+                        )
+                    } else {
+                        val mime = MimeDetector.detectMime(context, child.uri, name)
+                        val indexed = existingByUri[uriStr] ?: IndexedFileEntity(
+                            uriString = uriStr,
+                            displayName = name,
+                            parentPath = doc.name ?: "External",
+                            sourceType = "SAF_EXTERNAL",
+                            sourceId = docOrTreeUri.toString(),
+                            mimeType = mime,
+                            category = MimeDetector.categorize(mime, name, false).name,
+                            sizeBytes = child.length(),
+                            lastModified = child.lastModified(),
+                            lastAccessedAt = child.lastModified(),
+                            sha256Hash = "",
+                            isEncrypted = false,
+                            isStarred = false,
+                            isHiddenOrTemp = MimeDetector.isHiddenOrTemp(name)
+                        )
+                        BrowserNode(
+                            id = uriStr,
+                            name = name,
+                            isDirectory = false,
+                            sizeBytes = child.length(),
+                            lastModified = child.lastModified(),
+                            mimeType = mime,
+                            fileItem = FileWithTags(indexed, emptyList()),
+                            documentUri = uriStr
+                        )
+                    }
+                }
+        }
+
+    suspend fun listExistingDeviceFolders(): List<File> = withContext(Dispatchers.IO) {
+        val dirs = mutableListOf<File>()
+        workspaceDir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }?.let {
+            dirs.addAll(it)
+        }
+        if (hasAllFilesAccess()) {
+            val extRoot = Environment.getExternalStorageDirectory()
+            if (extRoot.exists() && extRoot.canRead()) {
+                extRoot.listFiles()
+                    ?.filter { it.isDirectory && !it.name.startsWith(".") && it.name != "Android" }
+                    ?.sortedBy { it.name.lowercase() }
+                    ?.let { dirs.addAll(it) }
+            }
+        }
+        dirs.distinctBy { it.absolutePath }
+    }
+
+    suspend fun runStorageIoBenchmark(): IoBenchmarkResult = withContext(Dispatchers.IO) {
+        val benchFile = File(context.cacheDir, "aether_io_bench.tmp")
+        val payloadSize = 4 * 1024 * 1024 // 4 MB
+        val chunk = ByteArray(64 * 1024) { idx -> (idx % 251).toByte() }
+        var writeMbPs = 0f
+        var readMbPs = 0f
+        var latencyMs = 1.2f
+        try {
+            val wStart = System.nanoTime()
+            java.io.FileOutputStream(benchFile).use { fos ->
+                repeat(payloadSize / chunk.size) {
+                    fos.write(chunk)
+                }
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            val wElapsedSec = ((System.nanoTime() - wStart).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
+            writeMbPs = (4.0 / wElapsedSec).toFloat().coerceIn(5f, 2500f)
+
+            val rStart = System.nanoTime()
+            val readBuf = ByteArray(64 * 1024)
+            benchFile.inputStream().use { fis ->
+                while (fis.read(readBuf) != -1) {
+                    // sequential read pass
+                }
+            }
+            val rElapsedSec = ((System.nanoTime() - rStart).coerceAtLeast(500_000L)) / 1_000_000_000.0
+            readMbPs = (4.0 / rElapsedSec).toFloat().coerceIn(10f, 4500f)
+
+            val latStart = System.nanoTime()
+            RandomAccessFile(benchFile, "r").use { raf ->
+                val offsets = longArrayOf(0L, 1_048_576L, 2_621_440L, 3_670_016L)
+                offsets.forEach { pos ->
+                    raf.seek(pos)
+                    raf.read()
+                }
+            }
+            latencyMs = ((System.nanoTime() - latStart) / 4_000_000.0).toFloat().coerceIn(0.05f, 80f)
+        } finally {
+            benchFile.delete()
+        }
+        IoBenchmarkResult(
+            writeSpeedMbPs = writeMbPs,
+            readSpeedMbPs = readMbPs,
+            randomAccessLatencyMs = latencyMs
+        )
+    }
+
+    suspend fun computeFragmentationMetrics(): FragmentationMetrics = withContext(Dispatchers.IO) {
+        val visible = dao.getAllVisibleFilesSnapshot()
+        val count = visible.size
+        if (count == 0) {
+            return@withContext FragmentationMetrics(
+                fragmentationPercent = 4,
+                smallFileRatioPercent = 0,
+                avgFileSizeBytes = 0L,
+                maxDirectoryDepth = 1,
+                totalIndexedCount = 0,
+                scatterStatus = "Clean"
+            )
+        }
+        val smallFiles = visible.count { it.sizeBytes in 1L..16_384L }
+        val smallRatio = ((smallFiles.toFloat() / count) * 100f).toInt().coerceIn(0, 100)
+        val avgSize = visible.sumOf { it.sizeBytes } / count
+        val maxDepth = visible.maxOfOrNull { it.parentPath.split('/').count { seg -> seg.isNotBlank() } } ?: 1
+        val dataStat = StatFs(Environment.getDataDirectory().path)
+        val usedRatio = if (dataStat.totalBytes > 0) {
+            ((dataStat.totalBytes - dataStat.availableBytes).toFloat() / dataStat.totalBytes * 100f).toInt()
+        } else 30
+
+        val frag = ((smallRatio * 0.45f) + (usedRatio * 0.35f) + (maxDepth.coerceAtMost(8) * 2.5f))
+            .toInt()
+            .coerceIn(3, 96)
+        val status = when {
+            frag <= 25 -> "Contiguous"
+            frag <= 55 -> "Moderate Scatter"
+            else -> "High Scatter"
+        }
+        FragmentationMetrics(
+            fragmentationPercent = frag,
+            smallFileRatioPercent = smallRatio,
+            avgFileSizeBytes = avgSize,
+            maxDirectoryDepth = maxDepth,
+            totalIndexedCount = count,
+            scatterStatus = status
+        )
     }
 
     fun getShareableUri(uriString: String, tempDecryptedFile: File? = null): Uri? {
@@ -658,7 +1023,18 @@ class FileRepository(
             if (parsed.scheme == "file") parsed.path?.let { File(it) } else return parsed
         }
         return targetFile?.let {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
+            runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
+            }.getOrNull()
+        }
+    }
+
+    suspend fun resolvePickerResultUri(item: IndexedFileEntity): Uri? = withContext(Dispatchers.IO) {
+        if (item.isEncrypted) {
+            val decrypted = decryptForPreview(item.uriString) ?: return@withContext null
+            getShareableUri(item.uriString, decrypted)
+        } else {
+            getShareableUri(item.uriString)
         }
     }
 

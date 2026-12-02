@@ -84,6 +84,7 @@ data class CustomFolderEntity(
     val name: String,
     val iconKey: String,
     val colorHex: Long,
+    val linkedPathOrUri: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 

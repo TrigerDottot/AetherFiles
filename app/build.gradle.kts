@@ -131,6 +131,7 @@ dependencies {
   implementation(libs.androidx.documentfile)
   implementation(libs.androidx.biometric)
   implementation(libs.jsch)
+  implementation(libs.junrar)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

@@ -4,4 +4,5 @@
     <files-path name="decrypted_preview" path="decrypted_preview/" />
     <cache-path name="shared_cache" path="." />
     <external-files-path name="ext_files" path="." />
+    <external-path name="external_storage" path="." />
 </paths>

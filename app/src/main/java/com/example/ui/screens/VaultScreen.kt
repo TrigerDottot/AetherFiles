@@ -5,17 +5,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,10 +26,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -45,24 +39,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import com.example.R
 import com.example.data.db.FileWithTags
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspacePreferences
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.PrimaryCtaButton
+import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
 
 @Composable
@@ -123,63 +112,48 @@ fun VaultScreen(
         modifier = modifier.fillMaxSize()
     ) {
         item(key = "vault_hero") {
-            GlassCard(shape = RoundedCornerShape(26.dp)) {
-                Box(
+            GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(176.dp)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_vault_shield_1796207876747),
-                        contentDescription = "Encrypted Vault Shield",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Black.copy(alpha = 0.25f),
-                                        Color(0xFF060B16).copy(alpha = 0.88f)
-                                    )
-                                )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Shield, contentDescription = null, tint = Color(0xFF38BDF8))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Encrypted Vault",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Android Keystore AES-256-GCM · ${vaultFiles.size} protected file(s) · ${formatBytes(vaultFiles.sumOf { it.file.sizeBytes })}",
+                            text = "AES-256-GCM HARDWARE KEYSTORE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFCBD5E1)
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    Text(
+                        text = "Encrypted Vault",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${vaultFiles.size} PROTECTED FILE(S) · ${formatBytes(vaultFiles.sumOf { it.file.sizeBytes })}".uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
         if (preferences.hasVaultPin && !isUnlocked) {
             item(key = "vault_gate") {
-                GlassCard(shape = RoundedCornerShape(24.dp), elevated = true) {
+                GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
+                            .padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Vault Locked", style = MaterialTheme.typography.titleLarge)
@@ -199,12 +173,13 @@ fun VaultScreen(
                             isError = pinError != null,
                             supportingText = pinError?.let { { Text(it) } },
                             singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("vault_pin_input")
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
+                            PrimaryCtaButton(
                                 onClick = {
                                     if (onUnlockWithPin(pinInput)) {
                                         pinInput = ""
@@ -221,7 +196,7 @@ fun VaultScreen(
                                 Text("Unlock")
                             }
                             if (biometricAvailable && preferences.biometricEnabled) {
-                                OutlinedButton(onClick = { launchBiometric() }) {
+                                SecondaryOutlineButton(onClick = { launchBiometric() }) {
                                     Icon(Icons.Filled.Fingerprint, contentDescription = "Biometric unlock")
                                 }
                             }
@@ -231,16 +206,16 @@ fun VaultScreen(
             }
         } else {
             item(key = "vault_controls") {
-                GlassCard(shape = RoundedCornerShape(22.dp)) {
+                GlassCard(shape = RoundedCornerShape(40.dp)) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Button(
+                            PrimaryCtaButton(
                                 onClick = { docPicker.launch(arrayOf("*/*")) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -250,7 +225,7 @@ fun VaultScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Encrypt File")
                             }
-                            OutlinedButton(
+                            SecondaryOutlineButton(
                                 onClick = { showNewSecretNoteDialog = true },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -263,9 +238,9 @@ fun VaultScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
                                         text = if (preferences.hasVaultPin) "Vault PIN Active" else "Set Vault PIN",
@@ -283,7 +258,7 @@ fun VaultScreen(
                                     TextButton(onClick = onLockVault) { Text("Lock") }
                                     TextButton(onClick = onClearVaultPin) { Text("Clear") }
                                 } else {
-                                    OutlinedButton(onClick = { showSetPinDialog = true }) { Text("Enable PIN") }
+                                    SecondaryOutlineButton(onClick = { showSetPinDialog = true }) { Text("Enable PIN") }
                                 }
                             }
                         }
@@ -307,16 +282,16 @@ fun VaultScreen(
 
             if (vaultFiles.isEmpty()) {
                 item(key = "vault_empty") {
-                    GlassCard(shape = RoundedCornerShape(22.dp)) {
+                    GlassCard(shape = RoundedCornerShape(40.dp)) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
+                                .padding(26.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(38.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("Vault is empty", style = MaterialTheme.typography.titleMedium)
+                            Text("Vault is empty", style = MaterialTheme.typography.titleLarge)
                             Text(
                                 text = "Encrypt sensitive contracts, keys, IDs, or private notes using hardware-backed AES-256-GCM.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -348,6 +323,7 @@ fun VaultScreen(
         var newPin by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showSetPinDialog = false },
+            shape = RoundedCornerShape(40.dp),
             title = { Text("Set Vault Passcode") },
             text = {
                 OutlinedTextField(
@@ -359,7 +335,7 @@ fun VaultScreen(
                 )
             },
             confirmButton = {
-                Button(
+                PrimaryCtaButton(
                     onClick = {
                         if (newPin.length >= 4) {
                             onSetVaultPin(newPin)
@@ -380,6 +356,7 @@ fun VaultScreen(
         var body by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showNewSecretNoteDialog = false },
+            shape = RoundedCornerShape(40.dp),
             title = { Text("New AES-256 Encrypted Note") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -388,7 +365,7 @@ fun VaultScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                PrimaryCtaButton(onClick = {
                     onCreateEncryptedNote(title, body)
                     showNewSecretNoteDialog = false
                 }) { Text("Encrypt & Save") }

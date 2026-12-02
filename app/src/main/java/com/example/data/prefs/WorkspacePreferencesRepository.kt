@@ -31,7 +31,7 @@ enum class SwipeGestureAction(val label: String) {
 
 data class WorkspacePreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentPreset: AccentPreset = AccentPreset.GLACIER_CYAN,
+    val accentPreset: AccentPreset = AccentPreset.EDITORIAL_RED,
     val glassIntensity: GlassIntensity = GlassIntensity.FROSTED,
     val layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.LIST,
     val showHiddenFiles: Boolean = false,
@@ -47,7 +47,8 @@ data class WorkspacePreferences(
     val widgetFolderSource: String = "All Workspace",
     val widgetMimeFilter: String = "ALL", // ALL, DOCUMENTS, IMAGES, VIDEO, AUDIO, ARCHIVES
     val widgetRecentLimit: Int = 4,
-    val widgetShowStorageHealth: Boolean = true
+    val widgetShowStorageHealth: Boolean = true,
+    val permissionRundownDismissed: Boolean = false
 ) {
     val hasVaultPin: Boolean get() = vaultPasscodeHash.isNotEmpty()
 }
@@ -72,12 +73,13 @@ class WorkspacePreferencesRepository(private val context: Context) {
         val WIDGET_MIME = stringPreferencesKey("widget_mime")
         val WIDGET_LIMIT = intPreferencesKey("widget_limit")
         val WIDGET_HEALTH = booleanPreferencesKey("widget_health")
+        val PERMISSION_RUNDOWN_DISMISSED = booleanPreferencesKey("permission_rundown_dismissed")
     }
 
     val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
         WorkspacePreferences(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
-            accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() } ?: AccentPreset.GLACIER_CYAN,
+            accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() } ?: AccentPreset.EDITORIAL_RED,
             glassIntensity = prefs[Keys.GLASS_INTENSITY]?.let { runCatching { GlassIntensity.valueOf(it) }.getOrNull() } ?: GlassIntensity.FROSTED,
             layoutMode = prefs[Keys.LAYOUT_MODE]?.let { runCatching { WorkspaceLayoutMode.valueOf(it) }.getOrNull() } ?: WorkspaceLayoutMode.LIST,
             showHiddenFiles = prefs[Keys.SHOW_HIDDEN] ?: false,
@@ -92,7 +94,8 @@ class WorkspacePreferencesRepository(private val context: Context) {
             widgetFolderSource = prefs[Keys.WIDGET_SOURCE] ?: "All Workspace",
             widgetMimeFilter = prefs[Keys.WIDGET_MIME] ?: "ALL",
             widgetRecentLimit = prefs[Keys.WIDGET_LIMIT] ?: 4,
-            widgetShowStorageHealth = prefs[Keys.WIDGET_HEALTH] ?: true
+            widgetShowStorageHealth = prefs[Keys.WIDGET_HEALTH] ?: true,
+            permissionRundownDismissed = prefs[Keys.PERMISSION_RUNDOWN_DISMISSED] ?: false
         )
     }
 
@@ -163,5 +166,9 @@ class WorkspacePreferencesRepository(private val context: Context) {
             it[Keys.WIDGET_LIMIT] = recentLimit.coerceIn(1, 6)
             it[Keys.WIDGET_HEALTH] = showHealth
         }
+    }
+
+    suspend fun setPermissionRundownDismissed(dismissed: Boolean) {
+        context.dataStore.edit { it[Keys.PERMISSION_RUNDOWN_DISMISSED] = dismissed }
     }
 }

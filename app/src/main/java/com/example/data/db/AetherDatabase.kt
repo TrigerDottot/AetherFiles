@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
         CloudConnectionEntity::class,
         TransferRecordEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AetherDatabase : RoomDatabase() {

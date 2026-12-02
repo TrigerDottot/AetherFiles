@@ -1,8 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -20,13 +25,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material.icons.filled.Widgets
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -40,12 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import com.example.ui.components.GlassCard
+import com.example.ui.components.PrimaryCtaButton
+import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.GlassIntensity
 import com.example.ui.theme.ThemeMode
@@ -55,6 +61,8 @@ import kotlin.math.roundToInt
 @Composable
 fun WorkspaceSettingsScreen(
     preferences: WorkspacePreferences,
+    hasAllFilesPermission: Boolean,
+    onPermissionRefresh: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetAccentPreset: (AccentPreset) -> Unit,
     onSetGlassIntensity: (GlassIntensity) -> Unit,
@@ -71,33 +79,108 @@ fun WorkspaceSettingsScreen(
     var widgetLimit by remember(preferences.widgetRecentLimit) { mutableFloatStateOf(preferences.widgetRecentLimit.toFloat()) }
     var widgetHealth by remember(preferences.widgetShowStorageHealth) { mutableStateOf(preferences.widgetShowStorageHealth) }
 
+    val legacyStorageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { onPermissionRefresh() }
+
+    fun requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            runCatching { context.startActivity(intent) }.onFailure {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            legacyStorageLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
+        }
+    }
+
+    val chipColors = FilterChipDefaults.filterChipColors(
+        labelColor = MaterialTheme.colorScheme.onSurface,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        selectedContainerColor = MaterialTheme.colorScheme.primary
+    )
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize()
     ) {
         item(key = "settings_header") {
-            Text(
-                text = "Workspace & Personalization",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Column {
+                Text(
+                    text = "CUSTOMIZATION & STUDIO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Workspace Studio",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
 
-        // Liquid Glass Theme Engine
+        // Storage Permissions Status Card
+        item(key = "permissions_section") {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "ALL FILES ACCESS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (hasAllFilesPermission) "Granted · Full Device Scan" else "Restricted to Workspace",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    if (!hasAllFilesPermission) {
+                        PrimaryCtaButton(onClick = { requestAllFilesAccess() }) {
+                            Text("Grant")
+                        }
+                    } else {
+                        SecondaryOutlineButton(onClick = { requestAllFilesAccess() }) {
+                            Text("Manage")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Theme & Liquid Glass Aesthetics
         item(key = "theme_section") {
-            GlassCard(shape = RoundedCornerShape(22.dp)) {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Liquid Glass & Theme", style = MaterialTheme.typography.titleMedium)
+                        Text("Liquid Glass & Theme", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
 
-                    Text("Appearance Mode", style = MaterialTheme.typography.labelLarge)
+                    Text("APPEARANCE MODE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -106,12 +189,14 @@ fun WorkspaceSettingsScreen(
                             FilterChip(
                                 selected = preferences.themeMode == mode,
                                 onClick = { onSetThemeMode(mode) },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
                                 label = { Text(mode.label) }
                             )
                         }
                     }
 
-                    Text("Accent Palette", style = MaterialTheme.typography.labelLarge)
+                    Text("ACCENT PALETTE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -120,17 +205,21 @@ fun WorkspaceSettingsScreen(
                             FilterChip(
                                 selected = preferences.accentPreset == preset,
                                 onClick = { onSetAccentPreset(preset) },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
                                 label = { Text(preset.label) }
                             )
                         }
                     }
 
-                    Text("Glass Translucency", style = MaterialTheme.typography.labelLarge)
+                    Text("GLASS TRANSLUCENCY", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassIntensity.entries.forEach { intensity ->
                             FilterChip(
                                 selected = preferences.glassIntensity == intensity,
                                 onClick = { onSetGlassIntensity(intensity) },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
                                 label = { Text(intensity.label) }
                             )
                         }
@@ -141,15 +230,15 @@ fun WorkspaceSettingsScreen(
 
         // Modular Workspace Layout
         item(key = "workspace_layout_section") {
-            GlassCard(shape = RoundedCornerShape(22.dp)) {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.ViewModule, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        Icon(Icons.Filled.ViewModule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Workspace Modules", style = MaterialTheme.typography.titleMedium)
+                        Text("Workspace Modules", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -157,6 +246,8 @@ fun WorkspaceSettingsScreen(
                             FilterChip(
                                 selected = preferences.layoutMode == mode,
                                 onClick = { onSetLayoutMode(mode) },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
                                 label = { Text(mode.label) }
                             )
                         }
@@ -180,17 +271,17 @@ fun WorkspaceSettingsScreen(
 
         // Gesture Shortcuts
         item(key = "gestures_section") {
-            GlassCard(shape = RoundedCornerShape(22.dp)) {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Swipe, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                        Icon(Icons.Filled.Swipe, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Custom Swipe Gestures", style = MaterialTheme.typography.titleMedium)
+                        Text("Custom Swipe Gestures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
-                    Text("Swipe Right Action", style = MaterialTheme.typography.labelLarge)
+                    Text("SWIPE RIGHT ACTION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -199,11 +290,13 @@ fun WorkspaceSettingsScreen(
                             FilterChip(
                                 selected = preferences.rightSwipeAction == action,
                                 onClick = { onSetGestures(action, preferences.leftSwipeAction) },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
                                 label = { Text(action.label) }
                             )
                         }
                     }
-                    Text("Swipe Left Action", style = MaterialTheme.typography.labelLarge)
+                    Text("SWIPE LEFT ACTION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -212,6 +305,8 @@ fun WorkspaceSettingsScreen(
                             FilterChip(
                                 selected = preferences.leftSwipeAction == action,
                                 onClick = { onSetGestures(preferences.rightSwipeAction, action) },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
                                 label = { Text(action.label) }
                             )
                         }
@@ -222,18 +317,18 @@ fun WorkspaceSettingsScreen(
 
         // Home Screen Widget Studio
         item(key = "widget_studio_section") {
-            GlassCard(shape = RoundedCornerShape(22.dp), elevated = true) {
+            GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Home Screen Widget Studio", style = MaterialTheme.typography.titleMedium)
+                        Text("Home Screen Widget Studio", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
 
-                    Text("Folder Source", style = MaterialTheme.typography.labelLarge)
+                    Text("FOLDER SOURCE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -242,12 +337,14 @@ fun WorkspaceSettingsScreen(
                             FilterChip(
                                 selected = widgetSource == src,
                                 onClick = { widgetSource = src },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
                                 label = { Text(src) }
                             )
                         }
                     }
 
-                    Text("MIME Category Filter", style = MaterialTheme.typography.labelLarge)
+                    Text("MIME CATEGORY FILTER", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -256,12 +353,18 @@ fun WorkspaceSettingsScreen(
                             FilterChip(
                                 selected = widgetMime == mime,
                                 onClick = { widgetMime = mime },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
                                 label = { Text(mime) }
                             )
                         }
                     }
 
-                    Text("Recent Items Shown: ${widgetLimit.roundToInt()}", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "RECENT ITEMS SHOWN: ${widgetLimit.roundToInt()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Slider(
                         value = widgetLimit,
                         onValueChange = { widgetLimit = it },
@@ -272,7 +375,7 @@ fun WorkspaceSettingsScreen(
                     ToggleRow("Show Storage Health Bar", widgetHealth) { widgetHealth = it }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        PrimaryCtaButton(
                             onClick = {
                                 onUpdateWidgetConfig(widgetSource, widgetMime, widgetLimit.roundToInt(), widgetHealth)
                             },
@@ -280,10 +383,10 @@ fun WorkspaceSettingsScreen(
                                 .weight(1f)
                                 .testTag("apply_widget_btn")
                         ) {
-                            Text("Apply & Sync Widget")
+                            Text("Apply & Sync")
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            OutlinedButton(
+                            SecondaryOutlineButton(
                                 onClick = {
                                     val awm = AppWidgetManager.getInstance(context)
                                     val provider = ComponentName(context, AetherWidgetReceiver::class.java)
@@ -313,7 +416,12 @@ private fun ToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
