@@ -1,0 +1,167 @@
+package com.example.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.security.CryptoManager
+import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.GlassIntensity
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "aether_workspace_prefs")
+
+enum class WorkspaceLayoutMode(val label: String) {
+    LIST("Detailed List"),
+    GRID("Glass Grid")
+}
+
+enum class SwipeGestureAction(val label: String) {
+    STAR("Star / Pin"),
+    ENCRYPT_VAULT("Move to Vault"),
+    TAG_QUICK("Quick Tag"),
+    NONE("Disabled")
+}
+
+data class WorkspacePreferences(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentPreset: AccentPreset = AccentPreset.GLACIER_CYAN,
+    val glassIntensity: GlassIntensity = GlassIntensity.FROSTED,
+    val layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.LIST,
+    val showHiddenFiles: Boolean = false,
+    val showRecentModule: Boolean = true,
+    val showFoldersModule: Boolean = true,
+    val showStorageBanner: Boolean = true,
+    val rightSwipeAction: SwipeGestureAction = SwipeGestureAction.STAR,
+    val leftSwipeAction: SwipeGestureAction = SwipeGestureAction.ENCRYPT_VAULT,
+    val vaultPasscodeHash: String = "",
+    val vaultPasscodeSalt: String = "",
+    val biometricEnabled: Boolean = false,
+    // Glance Widget customization
+    val widgetFolderSource: String = "All Workspace",
+    val widgetMimeFilter: String = "ALL", // ALL, DOCUMENTS, IMAGES, VIDEO, AUDIO, ARCHIVES
+    val widgetRecentLimit: Int = 4,
+    val widgetShowStorageHealth: Boolean = true
+) {
+    val hasVaultPin: Boolean get() = vaultPasscodeHash.isNotEmpty()
+}
+
+class WorkspacePreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ACCENT_PRESET = stringPreferencesKey("accent_preset")
+        val GLASS_INTENSITY = stringPreferencesKey("glass_intensity")
+        val LAYOUT_MODE = stringPreferencesKey("layout_mode")
+        val SHOW_HIDDEN = booleanPreferencesKey("show_hidden")
+        val SHOW_RECENT = booleanPreferencesKey("show_recent")
+        val SHOW_FOLDERS = booleanPreferencesKey("show_folders")
+        val SHOW_STORAGE_BANNER = booleanPreferencesKey("show_storage_banner")
+        val RIGHT_SWIPE = stringPreferencesKey("right_swipe")
+        val LEFT_SWIPE = stringPreferencesKey("left_swipe")
+        val VAULT_HASH = stringPreferencesKey("vault_hash")
+        val VAULT_SALT = stringPreferencesKey("vault_salt")
+        val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val WIDGET_SOURCE = stringPreferencesKey("widget_source")
+        val WIDGET_MIME = stringPreferencesKey("widget_mime")
+        val WIDGET_LIMIT = intPreferencesKey("widget_limit")
+        val WIDGET_HEALTH = booleanPreferencesKey("widget_health")
+    }
+
+    val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
+        WorkspacePreferences(
+            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+            accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() } ?: AccentPreset.GLACIER_CYAN,
+            glassIntensity = prefs[Keys.GLASS_INTENSITY]?.let { runCatching { GlassIntensity.valueOf(it) }.getOrNull() } ?: GlassIntensity.FROSTED,
+            layoutMode = prefs[Keys.LAYOUT_MODE]?.let { runCatching { WorkspaceLayoutMode.valueOf(it) }.getOrNull() } ?: WorkspaceLayoutMode.LIST,
+            showHiddenFiles = prefs[Keys.SHOW_HIDDEN] ?: false,
+            showRecentModule = prefs[Keys.SHOW_RECENT] ?: true,
+            showFoldersModule = prefs[Keys.SHOW_FOLDERS] ?: true,
+            showStorageBanner = prefs[Keys.SHOW_STORAGE_BANNER] ?: true,
+            rightSwipeAction = prefs[Keys.RIGHT_SWIPE]?.let { runCatching { SwipeGestureAction.valueOf(it) }.getOrNull() } ?: SwipeGestureAction.STAR,
+            leftSwipeAction = prefs[Keys.LEFT_SWIPE]?.let { runCatching { SwipeGestureAction.valueOf(it) }.getOrNull() } ?: SwipeGestureAction.ENCRYPT_VAULT,
+            vaultPasscodeHash = prefs[Keys.VAULT_HASH] ?: "",
+            vaultPasscodeSalt = prefs[Keys.VAULT_SALT] ?: "",
+            biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+            widgetFolderSource = prefs[Keys.WIDGET_SOURCE] ?: "All Workspace",
+            widgetMimeFilter = prefs[Keys.WIDGET_MIME] ?: "ALL",
+            widgetRecentLimit = prefs[Keys.WIDGET_LIMIT] ?: 4,
+            widgetShowStorageHealth = prefs[Keys.WIDGET_HEALTH] ?: true
+        )
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAccentPreset(preset: AccentPreset) {
+        context.dataStore.edit { it[Keys.ACCENT_PRESET] = preset.name }
+    }
+
+    suspend fun setGlassIntensity(intensity: GlassIntensity) {
+        context.dataStore.edit { it[Keys.GLASS_INTENSITY] = intensity.name }
+    }
+
+    suspend fun setLayoutMode(mode: WorkspaceLayoutMode) {
+        context.dataStore.edit { it[Keys.LAYOUT_MODE] = mode.name }
+    }
+
+    suspend fun setShowHiddenFiles(show: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_HIDDEN] = show }
+    }
+
+    suspend fun updateModuleVisibility(recent: Boolean, folders: Boolean, storageBanner: Boolean) {
+        context.dataStore.edit {
+            it[Keys.SHOW_RECENT] = recent
+            it[Keys.SHOW_FOLDERS] = folders
+            it[Keys.SHOW_STORAGE_BANNER] = storageBanner
+        }
+    }
+
+    suspend fun setGestureActions(right: SwipeGestureAction, left: SwipeGestureAction) {
+        context.dataStore.edit {
+            it[Keys.RIGHT_SWIPE] = right.name
+            it[Keys.LEFT_SWIPE] = left.name
+        }
+    }
+
+    suspend fun setVaultPin(pin: String) {
+        val salt = CryptoManager.generateSaltHex()
+        val hash = CryptoManager.hashPasscode(pin, salt)
+        context.dataStore.edit {
+            it[Keys.VAULT_SALT] = salt
+            it[Keys.VAULT_HASH] = hash
+        }
+    }
+
+    suspend fun clearVaultPin() {
+        context.dataStore.edit {
+            it.remove(Keys.VAULT_SALT)
+            it.remove(Keys.VAULT_HASH)
+        }
+    }
+
+    suspend fun setBiometricEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled }
+    }
+
+    suspend fun updateWidgetConfig(
+        source: String,
+        mimeFilter: String,
+        recentLimit: Int,
+        showHealth: Boolean
+    ) {
+        context.dataStore.edit {
+            it[Keys.WIDGET_SOURCE] = source
+            it[Keys.WIDGET_MIME] = mimeFilter
+            it[Keys.WIDGET_LIMIT] = recentLimit.coerceIn(1, 6)
+            it[Keys.WIDGET_HEALTH] = showHealth
+        }
+    }
+}

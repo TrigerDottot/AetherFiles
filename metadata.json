@@ -1,0 +1,6 @@
+{
+  "name": "AetherFiles",
+  "description": "Liquid-glass Android file manager with AES-256 encrypted vault, tag organization, cloud & SFTP/WebDAV sync, LAN E2EE sharing, DLNA media server, storage health analytics, and Glance widgets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

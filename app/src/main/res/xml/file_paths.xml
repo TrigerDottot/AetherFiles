@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="workspace" path="workspace/" />
+    <files-path name="decrypted_preview" path="decrypted_preview/" />
+    <cache-path name="shared_cache" path="." />
+    <external-files-path name="ext_files" path="." />
+</paths>
