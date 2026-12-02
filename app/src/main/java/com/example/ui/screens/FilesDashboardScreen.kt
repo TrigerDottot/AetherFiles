@@ -124,6 +124,7 @@ fun FilesDashboardScreen(
     browseTrail: List<BrowseCrumb>,
     browserNodes: List<BrowserNode>,
     isDirectoryLoading: Boolean,
+    isScanning: Boolean = false,
     existingDeviceFolders: List<File>,
     activeRemoteConn: CloudConnectionEntity?,
     remoteEntries: List<RemoteEntry>,
@@ -164,7 +165,7 @@ fun FilesDashboardScreen(
     onCreateCustomFolder: (String, Long, String?) -> Unit,
     onLinkSafCustomFolder: (Uri) -> Unit,
     onCreateTag: (String, Long) -> Unit,
-    onAssignTagToFile: (String, Long) -> Unit,
+    onAssignTagToFile: (String, Long, Boolean) -> Unit,
     onDownloadRemoteEntry: (RemoteEntry) -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
@@ -344,14 +345,33 @@ fun FilesDashboardScreen(
                                 tint = MaterialTheme.colorScheme.onBackground
                             )
                         }
-                        IconButton(onClick = onRescan, modifier = Modifier.testTag("rescan_btn")) {
-                            Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = "Refresh index",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
+                        IconButton(
+                            onClick = onRescan,
+                            enabled = !isScanning,
+                            modifier = Modifier.testTag("rescan_btn")
+                        ) {
+                            if (isScanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription = "Refresh index",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
                         }
                     }
+                }
+                if (isScanning) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                    )
                 }
 
                 // Top Source Picker Bar (All Indexed, Workspace, Internal, SAF External, Cloud endpoints)
@@ -1248,26 +1268,39 @@ fun FilesDashboardScreen(
     }
 
     if (showBatchTagPicker || quickTagTargetUri != null) {
+        val targetFile = quickTagTargetUri?.let { targetUri ->
+            files.firstOrNull { it.file.uriString == targetUri }
+        }
+        val attachedTagIds = remember(targetFile) {
+            targetFile?.tags?.map { it.id }?.toSet() ?: emptySet()
+        }
         AlertDialog(
             onDismissRequest = {
                 showBatchTagPicker = false
                 quickTagTargetUri = null
             },
             shape = RoundedCornerShape(40.dp),
-            title = { Text("Assign Tag") },
+            title = { Text(if (quickTagTargetUri != null) "Toggle File Tags" else "Assign Tag") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     tags.forEach { tag ->
+                        val isAttached = tag.id in attachedTagIds
                         SecondaryOutlineButton(
                             onClick = {
                                 val single = quickTagTargetUri
-                                if (single != null) onAssignTagToFile(single, tag.id)
+                                if (single != null) onAssignTagToFile(single, tag.id, !isAttached)
                                 else onBatchTag(tag.id)
                                 showBatchTagPicker = false
                                 quickTagTargetUri = null
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(tag.name) }
+                        ) {
+                            if (isAttached) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (isAttached) "${tag.name} (Remove)" else tag.name)
+                        }
                     }
                 }
             },

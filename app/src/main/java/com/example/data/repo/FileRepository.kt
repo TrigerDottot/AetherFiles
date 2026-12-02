@@ -9,10 +9,12 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
+import org.json.JSONObject
 import com.example.data.archive.ArchiveEntryInfo
 import com.example.data.archive.ArchiveManager
 import com.example.data.db.AetherDao
@@ -76,6 +78,20 @@ data class FragmentationMetrics(
     val maxDirectoryDepth: Int,
     val totalIndexedCount: Int,
     val scatterStatus: String
+)
+
+data class IndexSyncStats(
+    val added: Int,
+    val updated: Int,
+    val removed: Int,
+    val total: Int
+)
+
+private data class VaultMeta(
+    val displayName: String,
+    val mimeType: String,
+    val origDirPath: String?,
+    val sha256Hash: String
 )
 
 data class StorageHealthSummary(
@@ -169,89 +185,112 @@ class FileRepository(
         }
     }
 
-    suspend fun rescanAllSources() = withContext(Dispatchers.IO) {
-        val collected = mutableListOf<IndexedFileEntity>()
+    suspend fun rescanAllSources(): IndexSyncStats = withContext(Dispatchers.IO) {
+        val existingAll = dao.getAllFilesSnapshot().associateBy { it.uriString }
+        val seenUris = HashSet<String>(existingAll.size + 64)
+        val toUpsert = mutableListOf<IndexedFileEntity>()
+        var addedCount = 0
+        var updatedCount = 0
 
-        // 1. Scan internal workspace
-        scanDirectory(
+        // 1. Scan internal workspace incrementally
+        val wsResult = scanDirectoryIncremental(
             root = workspaceDir,
             baseForRelative = workspaceDir,
             defaultParentLabel = "Workspace",
             sourceType = "LOCAL_WORKSPACE",
             sourceId = "internal",
-            out = collected
+            existingMap = existingAll,
+            seenUris = seenUris,
+            toUpsert = toUpsert
         )
+        addedCount += wsResult.first
+        updatedCount += wsResult.second
 
-        // 2. Scan device shared storage when All Files Access is granted
+        // 2. Scan device shared storage incrementally when All Files Access is granted
         if (hasAllFilesAccess()) {
             val extRoot = Environment.getExternalStorageDirectory()
             if (extRoot.exists() && extRoot.canRead()) {
-                scanDirectory(
+                val devResult = scanDirectoryIncremental(
                     root = extRoot,
                     baseForRelative = extRoot,
                     defaultParentLabel = "Device Storage",
                     sourceType = "DEVICE_STORAGE",
                     sourceId = "external_primary",
-                    out = collected,
+                    existingMap = existingAll,
+                    seenUris = seenUris,
+                    toUpsert = toUpsert,
                     skipAndroidAppDirs = true,
                     maxFiles = 1500
                 )
+                addedCount += devResult.first
+                updatedCount += devResult.second
             }
         }
 
-        // 2. Scan encrypted vault
-        vaultDir.listFiles()?.filter { it.isFile }?.forEach { file ->
-            val existing = dao.getFileByUri(Uri.fromFile(file).toString())
-            val originalName = existing?.displayName ?: file.name.removeSuffix(".aethervault")
-            collected += IndexedFileEntity(
-                uriString = Uri.fromFile(file).toString(),
-                displayName = originalName,
-                parentPath = "Encrypted Vault",
-                sourceType = "VAULT",
-                sourceId = "vault",
-                mimeType = existing?.mimeType ?: "application/x-aether-vault",
-                category = FileCategory.VAULT.name,
-                sizeBytes = file.length(),
-                lastModified = file.lastModified(),
-                lastAccessedAt = existing?.lastAccessedAt ?: file.lastModified(),
-                sha256Hash = existing?.sha256Hash ?: "",
-                isEncrypted = true,
-                isStarred = existing?.isStarred ?: false,
-                isHiddenOrTemp = false
-            )
-        }
-
-        // 3. Scan mounted SAF external roots
-        // Note: We keep existing SAF permissions valid and scan top 2 levels to stay fast & low memory
-        val existingVisible = dao.getAllVisibleFilesSnapshot().associateBy { it.uriString }
-        val updated = collected.map { item ->
-            val prev = existingVisible[item.uriString]
-            if (prev != null) {
-                item.copy(
-                    isStarred = prev.isStarred,
-                    lastAccessedAt = maxOf(item.lastAccessedAt, prev.lastAccessedAt)
+        // 3. Scan encrypted vault incrementally (skip .meta sidecars)
+        vaultDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".aethervault") }
+            ?.forEach { file ->
+                val uriStr = Uri.fromFile(file).toString()
+                seenUris += uriStr
+                val existing = existingAll[uriStr]
+                if (existing != null && existing.lastModified > 0L) {
+                    return@forEach
+                }
+                val meta = readVaultMeta(file)
+                val originalName = meta?.displayName ?: existing?.displayName ?: file.name.removeSuffix(".aethervault")
+                toUpsert += IndexedFileEntity(
+                    uriString = uriStr,
+                    displayName = originalName,
+                    parentPath = "Encrypted Vault",
+                    sourceType = "VAULT",
+                    sourceId = "vault",
+                    mimeType = meta?.mimeType ?: existing?.mimeType ?: "application/x-aether-vault",
+                    category = FileCategory.VAULT.name,
+                    sizeBytes = existing?.sizeBytes ?: file.length(),
+                    lastModified = file.lastModified(),
+                    lastAccessedAt = existing?.lastAccessedAt ?: file.lastModified(),
+                    sha256Hash = meta?.sha256Hash ?: existing?.sha256Hash ?: "",
+                    isEncrypted = true,
+                    isStarred = existing?.isStarred ?: false,
+                    isHiddenOrTemp = false
                 )
-            } else item
-        }
-        dao.deleteFilesForSource("LOCAL_WORKSPACE", "internal")
-        dao.deleteFilesForSource("DEVICE_STORAGE", "external_primary")
-        dao.deleteFilesForSource("VAULT", "vault")
-        if (updated.isNotEmpty()) {
-            dao.upsertFiles(updated)
-        }
+                addedCount++
+            }
+
+        val targetSources = setOf(
+            "LOCAL_WORKSPACE:internal",
+            "DEVICE_STORAGE:external_primary",
+            "VAULT:vault"
+        )
+        val urisToDelete = existingAll.values
+            .filter { "${it.sourceType}:${it.sourceId}" in targetSources && it.uriString !in seenUris }
+            .map { it.uriString }
+
+        dao.syncSourceFiles(toUpsert = toUpsert, urisToDelete = urisToDelete)
+        IndexSyncStats(
+            added = addedCount,
+            updated = updatedCount,
+            removed = urisToDelete.size,
+            total = seenUris.size
+        )
     }
 
-    private fun scanDirectory(
+    private fun scanDirectoryIncremental(
         root: File,
         baseForRelative: File,
         defaultParentLabel: String,
         sourceType: String,
         sourceId: String,
-        out: MutableList<IndexedFileEntity>,
+        existingMap: Map<String, IndexedFileEntity>,
+        seenUris: MutableSet<String>,
+        toUpsert: MutableList<IndexedFileEntity>,
         skipAndroidAppDirs: Boolean = false,
         maxFiles: Int = 800
-    ) {
+    ): Pair<Int, Int> {
+        var scannedCount = 0
         var added = 0
+        var updated = 0
         root.walkTopDown()
             .onEnter { dir ->
                 if (!skipAndroidAppDirs) true
@@ -265,35 +304,52 @@ class FileRepository(
             .maxDepth(4)
             .filter { it.isFile }
             .forEach { file ->
-                if (added >= maxFiles) return@forEach
+                if (scannedCount >= maxFiles) return@forEach
+                val uriStr = Uri.fromFile(file).toString()
+                seenUris += uriStr
+                scannedCount++
+
+                val fileMod = file.lastModified()
+                val fileSize = file.length()
+                val prev = existingMap[uriStr]
+                if (prev != null &&
+                    prev.lastModified == fileMod &&
+                    prev.sizeBytes == fileSize &&
+                    prev.sourceType == sourceType &&
+                    (prev.sha256Hash.isNotEmpty() || prev.isHiddenOrTemp || fileSize == 0L || fileSize > 16L * 1024L * 1024L)
+                ) {
+                    return@forEach
+                }
+
                 val mime = MimeDetector.detectMime(file)
                 val hidden = MimeDetector.isHiddenOrTemp(file.name) ||
                     (file.relativeTo(baseForRelative).path.split(File.separatorChar).any { it.startsWith(".") })
                 val category = MimeDetector.categorize(mime, file.name, isEncrypted = false)
-                val hash = if (!hidden && file.length() in 1L..(16L * 1024L * 1024L)) {
+                val hash = if (!hidden && fileSize in 1L..(16L * 1024L * 1024L)) {
                     runCatching { file.inputStream().use { CryptoManager.sha256Hex(it) } }.getOrDefault("")
                 } else ""
                 val relParent = file.parentFile?.relativeToOrSelf(baseForRelative)?.path
                     ?.takeIf { it.isNotEmpty() && it != "." } ?: defaultParentLabel
 
-                out += IndexedFileEntity(
-                    uriString = Uri.fromFile(file).toString(),
+                toUpsert += IndexedFileEntity(
+                    uriString = uriStr,
                     displayName = file.name,
                     parentPath = relParent,
                     sourceType = sourceType,
                     sourceId = sourceId,
                     mimeType = mime,
                     category = category.name,
-                    sizeBytes = file.length(),
-                    lastModified = file.lastModified(),
-                    lastAccessedAt = file.lastModified(),
+                    sizeBytes = fileSize,
+                    lastModified = fileMod,
+                    lastAccessedAt = prev?.lastAccessedAt ?: fileMod,
                     sha256Hash = hash,
                     isEncrypted = false,
-                    isStarred = false,
+                    isStarred = prev?.isStarred ?: false,
                     isHiddenOrTemp = hidden
                 )
-                added++
+                if (prev == null) added++ else updated++
             }
+        return added to updated
     }
 
     suspend fun mountSafTree(treeUri: Uri): Int = withContext(Dispatchers.IO) {
@@ -323,17 +379,31 @@ class FileRepository(
     }
 
     private suspend fun scanSafRoot(root: DocumentFile, rootId: String, rootLabel: String): Int {
-        val items = mutableListOf<IndexedFileEntity>()
+        val existingMap = dao.getFilesForSourceSnapshot("SAF_EXTERNAL", rootId).associateBy { it.uriString }
+        val seenUris = HashSet<String>(existingMap.size + 32)
+        val toUpsert = mutableListOf<IndexedFileEntity>()
+        var totalScanned = 0
+
         fun walk(dir: DocumentFile, path: String, depth: Int) {
-            if (depth > 3 || items.size >= 400) return
+            if (depth > 3 || totalScanned >= 400) return
             dir.listFiles().forEach { child ->
+                if (totalScanned >= 400) return@forEach
                 val name = child.name ?: return@forEach
                 if (child.isDirectory) {
                     walk(child, "$path/$name", depth + 1)
                 } else if (child.isFile) {
+                    val uriStr = child.uri.toString()
+                    seenUris += uriStr
+                    totalScanned++
+                    val size = child.length()
+                    val mod = child.lastModified()
+                    val prev = existingMap[uriStr]
+                    if (prev != null && prev.lastModified == mod && prev.sizeBytes == size) {
+                        return@forEach
+                    }
+
                     val mime = MimeDetector.detectMime(context, child.uri, name)
                     val hidden = MimeDetector.isHiddenOrTemp(name)
-                    val size = child.length()
                     val hash = if (!hidden && size in 1L..(16L * 1024L * 1024L)) {
                         runCatching {
                             context.contentResolver.openInputStream(child.uri)?.use {
@@ -341,8 +411,8 @@ class FileRepository(
                             }
                         }.getOrNull().orEmpty()
                     } else ""
-                    items += IndexedFileEntity(
-                        uriString = child.uri.toString(),
+                    toUpsert += IndexedFileEntity(
+                        uriString = uriStr,
                         displayName = name,
                         parentPath = path,
                         sourceType = "SAF_EXTERNAL",
@@ -350,22 +420,20 @@ class FileRepository(
                         mimeType = mime,
                         category = MimeDetector.categorize(mime, name, false).name,
                         sizeBytes = size,
-                        lastModified = child.lastModified(),
-                        lastAccessedAt = child.lastModified(),
+                        lastModified = mod,
+                        lastAccessedAt = prev?.lastAccessedAt ?: mod,
                         sha256Hash = hash,
                         isEncrypted = false,
-                        isStarred = false,
+                        isStarred = prev?.isStarred ?: false,
                         isHiddenOrTemp = hidden
                     )
                 }
             }
         }
         walk(root, rootLabel, 0)
-        dao.deleteFilesForSource("SAF_EXTERNAL", rootId)
-        if (items.isNotEmpty()) {
-            dao.upsertFiles(items)
-        }
-        return items.size
+        val urisToDelete = existingMap.keys.filter { it !in seenUris }
+        dao.syncSourceFiles(toUpsert = toUpsert, urisToDelete = urisToDelete)
+        return totalScanned
     }
 
     suspend fun unmountSafRoot(treeUri: String) = withContext(Dispatchers.IO) {
@@ -468,51 +536,146 @@ class FileRepository(
         withContext(Dispatchers.IO) {
             var count = 0
             uris.forEach { uriStr ->
-                val item = dao.getFileByUri(uriStr) ?: return@forEach
-                if (item.isEncrypted) return@forEach
                 val uri = Uri.parse(uriStr)
+                val existingItem = dao.getFileByUri(uriStr)
+                if (existingItem?.isEncrypted == true) return@forEach
+
+                val localOrigFile = if (uri.scheme == "file" || uri.scheme == null) {
+                    uri.path?.let { File(it) }
+                } else null
+                if (localOrigFile?.isDirectory == true) return@forEach
+
+                val displayName = existingItem?.displayName
+                    ?: localOrigFile?.name
+                    ?: queryDisplayName(uri)
+                    ?: return@forEach
+                val mimeType = existingItem?.mimeType
+                    ?: localOrigFile?.let { MimeDetector.detectMime(it) }
+                    ?: MimeDetector.detectMime(context, uri, displayName)
+                val origHash = existingItem?.sha256Hash?.takeIf { it.isNotEmpty() }
+                    ?: openInputStreamForUri(uri)?.use { CryptoManager.sha256Hex(it) }.orEmpty()
+
                 val destFile = File(vaultDir, "${UUID.randomUUID()}.aethervault")
                 val plainSize = openInputStreamForUri(uri)?.use { input ->
                     CryptoManager.encryptStreamToFile(input, destFile)
                 }
-                if (plainSize != null) {
-                    val vaultEntity = item.copy(
-                        uriString = Uri.fromFile(destFile).toString(),
-                        parentPath = "Encrypted Vault",
-                        sourceType = "VAULT",
-                        sourceId = "vault",
-                        category = FileCategory.VAULT.name,
-                        sizeBytes = plainSize,
-                        isEncrypted = true,
-                        lastModified = System.currentTimeMillis()
-                    )
-                    dao.upsertFile(vaultEntity)
-                    if (deleteOriginal) {
-                        deletePhysicalUri(uri)
-                        dao.deleteFileByUri(uriStr)
-                    }
-                    count++
+                if (plainSize == null || !destFile.exists() || destFile.length() == 0L) {
+                    destFile.delete()
+                    return@forEach
                 }
+
+                if (deleteOriginal) {
+                    val deleted = deletePhysicalUri(uri)
+                    val stillExistsOnDisk = localOrigFile?.exists() == true
+                    if (!deleted || stillExistsOnDisk) {
+                        // Roll back encrypted copy so we never create duplicate copies
+                        destFile.delete()
+                        return@forEach
+                    }
+                }
+
+                val origDirPath = localOrigFile?.parentFile?.absolutePath
+                writeVaultMeta(
+                    vaultFile = destFile,
+                    meta = VaultMeta(
+                        displayName = displayName,
+                        mimeType = mimeType,
+                        origDirPath = origDirPath,
+                        sha256Hash = origHash
+                    )
+                )
+
+                val attachedTags = dao.getTagIdsForFile(uriStr)
+                val vaultUriStr = Uri.fromFile(destFile).toString()
+                val vaultEntity = IndexedFileEntity(
+                    uriString = vaultUriStr,
+                    displayName = displayName,
+                    parentPath = "Encrypted Vault",
+                    sourceType = "VAULT",
+                    sourceId = "vault",
+                    mimeType = mimeType,
+                    category = FileCategory.VAULT.name,
+                    sizeBytes = plainSize,
+                    lastModified = System.currentTimeMillis(),
+                    lastAccessedAt = System.currentTimeMillis(),
+                    sha256Hash = origHash,
+                    isEncrypted = true,
+                    isStarred = existingItem?.isStarred ?: false,
+                    isHiddenOrTemp = false
+                )
+
+                if (deleteOriginal) {
+                    dao.deleteFileByUri(uriStr)
+                }
+                dao.upsertFile(vaultEntity)
+                attachedTags.forEach { tagId ->
+                    dao.attachTag(FileTagCrossRef(vaultUriStr, tagId))
+                }
+                count++
             }
             count
         }
 
-    suspend fun decryptVaultFileToWorkspace(uriString: String, removeVaultCopy: Boolean = false): File? =
+    suspend fun decryptVaultFileToWorkspace(uriString: String, removeVaultCopy: Boolean = true): File? =
         withContext(Dispatchers.IO) {
             val item = dao.getFileByUri(uriString) ?: return@withContext null
             val vaultFile = Uri.parse(uriString).path?.let { File(it) } ?: return@withContext null
             if (!vaultFile.exists()) return@withContext null
 
-            val outDir = File(workspaceDir, "Documents").apply { mkdirs() }
-            val outFile = resolveUniqueFile(outDir, item.displayName)
-            outFile.outputStream().use { out ->
-                CryptoManager.decryptFileToStream(vaultFile, out)
+            val meta = readVaultMeta(vaultFile)
+            val fallbackDocs = File(workspaceDir, "Documents").apply { mkdirs() }
+            val restoredDir = meta?.origDirPath?.let { File(it) }
+                ?.takeIf { it.exists() && it.isDirectory && it.canWrite() }
+                ?: fallbackDocs
+
+            val targetName = meta?.displayName ?: item.displayName
+            val outFile = resolveUniqueFile(restoredDir, targetName)
+            val ok = runCatching {
+                outFile.outputStream().use { out ->
+                    CryptoManager.decryptFileToStream(vaultFile, out)
+                }
+            }.isSuccess
+            if (!ok || !outFile.exists()) {
+                outFile.delete()
+                return@withContext null
             }
+
+            val attachedTags = dao.getTagIdsForFile(uriString)
             if (removeVaultCopy) {
                 vaultFile.delete()
+                File(vaultDir, "${vaultFile.name}.meta").delete()
                 dao.deleteFileByUri(uriString)
             }
-            rescanAllSources()
+
+            val outUriStr = Uri.fromFile(outFile).toString()
+            val mime = MimeDetector.detectMime(outFile)
+            val inWorkspace = outFile.canonicalPath.startsWith(workspaceDir.canonicalPath)
+            val relParent = if (inWorkspace) {
+                outFile.parentFile?.relativeToOrSelf(workspaceDir)?.path?.ifBlank { "Workspace" } ?: "Workspace"
+            } else {
+                outFile.parentFile?.name ?: "Device Storage"
+            }
+            val restoredEntity = IndexedFileEntity(
+                uriString = outUriStr,
+                displayName = outFile.name,
+                parentPath = relParent,
+                sourceType = if (inWorkspace) "LOCAL_WORKSPACE" else "DEVICE_STORAGE",
+                sourceId = if (inWorkspace) "internal" else "external_primary",
+                mimeType = mime,
+                category = MimeDetector.categorize(mime, outFile.name, isEncrypted = false).name,
+                sizeBytes = outFile.length(),
+                lastModified = outFile.lastModified(),
+                lastAccessedAt = System.currentTimeMillis(),
+                sha256Hash = meta?.sha256Hash?.takeIf { it.isNotEmpty() }
+                    ?: runCatching { outFile.inputStream().use { CryptoManager.sha256Hex(it) } }.getOrDefault(""),
+                isEncrypted = false,
+                isStarred = item.isStarred,
+                isHiddenOrTemp = false
+            )
+            dao.upsertFile(restoredEntity)
+            attachedTags.forEach { tagId ->
+                dao.attachTag(FileTagCrossRef(outUriStr, tagId))
+            }
             outFile
         }
 
@@ -625,14 +788,16 @@ class FileRepository(
     }
 
     suspend fun deleteFiles(uris: List<String>): Int = withContext(Dispatchers.IO) {
-        var deleted = 0
+        val deletedUris = mutableListOf<String>()
         uris.forEach { uriStr ->
             if (deletePhysicalUri(Uri.parse(uriStr))) {
-                deleted++
+                deletedUris += uriStr
             }
         }
-        dao.deleteFilesByUris(uris)
-        deleted
+        if (deletedUris.isNotEmpty()) {
+            dao.deleteFilesByUris(deletedUris)
+        }
+        deletedUris.size
     }
 
     suspend fun toggleStar(uriString: String, currentlyStarred: Boolean) {
@@ -1046,12 +1211,63 @@ class FileRepository(
         }
     }.getOrNull()
 
+    private fun writeVaultMeta(vaultFile: File, meta: VaultMeta) {
+        runCatching {
+            val json = JSONObject().apply {
+                put("displayName", meta.displayName)
+                put("mimeType", meta.mimeType)
+                put("origDirPath", meta.origDirPath ?: "")
+                put("sha256Hash", meta.sha256Hash)
+            }.toString()
+            val metaFile = File(vaultDir, "${vaultFile.name}.meta")
+            metaFile.writeText(CryptoManager.encryptString(json))
+        }
+    }
+
+    private fun readVaultMeta(vaultFile: File): VaultMeta? {
+        return runCatching {
+            val metaFile = File(vaultDir, "${vaultFile.name}.meta")
+            if (!metaFile.exists()) return null
+            val decrypted = CryptoManager.decryptString(metaFile.readText())
+            val obj = JSONObject(decrypted)
+            VaultMeta(
+                displayName = obj.optString("displayName").ifBlank { vaultFile.name.removeSuffix(".aethervault") },
+                mimeType = obj.optString("mimeType").ifBlank { "application/octet-stream" },
+                origDirPath = obj.optString("origDirPath").takeIf { it.isNotBlank() },
+                sha256Hash = obj.optString("sha256Hash")
+            )
+        }.getOrNull()
+    }
+
     private fun deletePhysicalUri(uri: Uri): Boolean {
         return runCatching {
-            if (uri.scheme == "file") {
-                uri.path?.let { File(it).delete() } ?: false
+            if (uri.scheme == "file" || uri.scheme == null) {
+                val path = uri.path ?: return@runCatching false
+                val file = File(path)
+                if (!file.exists()) return@runCatching true
+                val deleted = if (file.isDirectory) file.deleteRecursively() else file.delete()
+                if (deleted || !file.exists()) {
+                    if (file.name.endsWith(".aethervault")) {
+                        File(file.parentFile, "${file.name}.meta").delete()
+                    }
+                    true
+                } else {
+                    false
+                }
             } else {
-                DocumentFile.fromSingleUri(context, uri)?.delete() ?: false
+                val docContractOk = runCatching {
+                    DocumentsContract.deleteDocument(context.contentResolver, uri)
+                }.getOrDefault(false)
+                if (docContractOk) return@runCatching true
+
+                val dfOk = runCatching {
+                    DocumentFile.fromSingleUri(context, uri)?.delete() ?: false
+                }.getOrDefault(false)
+                if (dfOk) return@runCatching true
+
+                runCatching {
+                    context.contentResolver.delete(uri, null, null) > 0
+                }.getOrDefault(false)
             }
         }.getOrDefault(false)
     }

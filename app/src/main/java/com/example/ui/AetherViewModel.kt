@@ -154,6 +154,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val _isScanning = MutableStateFlow(false)
+    val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
     private val _activeRemoteConn = MutableStateFlow<CloudConnectionEntity?>(null)
     val activeRemoteConn: StateFlow<CloudConnectionEntity?> = _activeRemoteConn.asStateFlow()
 
@@ -443,14 +446,20 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun rescanStorage() {
+        if (_isScanning.value) return
         viewModelScope.launch {
-            repo.rescanAllSources()
-            mountedRoots.value.forEach { repo.rescanSafRoot(it.treeUri) }
-            _existingDeviceFolders.value = repo.listExistingDeviceFolders()
-            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
-            refreshActiveDirectoryIfOpen()
-            refreshWidget()
-            _statusBanner.value = "Storage index refreshed"
+            _isScanning.value = true
+            try {
+                val stats = repo.rescanAllSources()
+                mountedRoots.value.forEach { repo.rescanSafRoot(it.treeUri) }
+                _existingDeviceFolders.value = repo.listExistingDeviceFolders()
+                _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+                refreshActiveDirectoryIfOpen()
+                refreshWidget()
+                _statusBanner.value = "Index synced: +${stats.added} new, ${stats.updated} updated (${stats.total} files)"
+            } finally {
+                _isScanning.value = false
+            }
         }
     }
 
@@ -541,17 +550,25 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             refreshActiveDirectoryIfOpen()
             _fragmentationMetrics.value = repo.computeFragmentationMetrics()
             refreshWidget()
-            _statusBanner.value = "Deleted $count item(s)"
+            _statusBanner.value = if (count > 0) {
+                "Deleted $count item(s)"
+            } else {
+                "Could not delete file — grant All Files Access or check permissions"
+            }
         }
     }
 
     fun deleteSingleFile(uriString: String) {
         viewModelScope.launch {
-            repo.deleteFiles(listOf(uriString))
+            val count = repo.deleteFiles(listOf(uriString))
             refreshActiveDirectoryIfOpen()
             _fragmentationMetrics.value = repo.computeFragmentationMetrics()
             refreshWidget()
-            _statusBanner.value = "File removed"
+            _statusBanner.value = if (count > 0) {
+                "Deleted $count item(s)"
+            } else {
+                "Could not delete file — grant All Files Access or check permissions"
+            }
         }
     }
 
@@ -563,7 +580,11 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             _selectedUris.value = emptySet()
             refreshActiveDirectoryIfOpen()
             refreshWidget()
-            _statusBanner.value = "AES-256 encrypted $count file(s) into Vault"
+            _statusBanner.value = if (count > 0) {
+                "Moved $count file(s) to AES-256 Encrypted Vault"
+            } else {
+                "Unable to move selected files to Vault (cannot remove original)"
+            }
         }
     }
 
@@ -574,17 +595,21 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 refreshActiveDirectoryIfOpen()
                 refreshWidget()
                 _statusBanner.value = "Moved to AES-256 Encrypted Vault"
+            } else {
+                _statusBanner.value = "Unable to move file to Vault (cannot remove original)"
             }
         }
     }
 
     fun decryptVaultItemToWorkspace(uriString: String) {
         viewModelScope.launch {
-            val out = repo.decryptVaultFileToWorkspace(uriString, removeVaultCopy = false)
+            val out = repo.decryptVaultFileToWorkspace(uriString, removeVaultCopy = true)
             if (out != null) {
                 refreshActiveDirectoryIfOpen()
                 refreshWidget()
-                _statusBanner.value = "Decrypted copy saved to Documents/${out.name}"
+                _statusBanner.value = "Decrypted ${out.name} to ${out.parentFile?.name ?: "Documents"}"
+            } else {
+                _statusBanner.value = "Unable to decrypt file from Vault"
             }
         }
     }

@@ -40,6 +40,15 @@ interface AetherDao {
     @Query("SELECT * FROM indexed_files WHERE isHiddenOrTemp = 0")
     suspend fun getAllVisibleFilesSnapshot(): List<IndexedFileEntity>
 
+    @Query("SELECT * FROM indexed_files")
+    suspend fun getAllFilesSnapshot(): List<IndexedFileEntity>
+
+    @Query("SELECT * FROM indexed_files WHERE sourceType = :sourceType AND sourceId = :sourceId")
+    suspend fun getFilesForSourceSnapshot(sourceType: String, sourceId: String): List<IndexedFileEntity>
+
+    @Query("SELECT tagId FROM file_tag_cross_ref WHERE uriString = :uriString")
+    suspend fun getTagIdsForFile(uriString: String): List<Long>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFiles(files: List<IndexedFileEntity>)
 
@@ -54,6 +63,23 @@ interface AetherDao {
 
     @Query("DELETE FROM indexed_files WHERE sourceType = :sourceType AND sourceId = :sourceId")
     suspend fun deleteFilesForSource(sourceType: String, sourceId: String)
+
+    @Transaction
+    suspend fun syncSourceFiles(
+        toUpsert: List<IndexedFileEntity>,
+        urisToDelete: List<String>
+    ) {
+        if (urisToDelete.isNotEmpty()) {
+            urisToDelete.chunked(450).forEach { batch ->
+                deleteFilesByUris(batch)
+            }
+        }
+        if (toUpsert.isNotEmpty()) {
+            toUpsert.chunked(450).forEach { batch ->
+                upsertFiles(batch)
+            }
+        }
+    }
 
     @Query("UPDATE indexed_files SET isStarred = :starred WHERE uriString = :uriString")
     suspend fun setStarred(uriString: String, starred: Boolean)

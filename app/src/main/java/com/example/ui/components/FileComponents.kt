@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -38,9 +42,11 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -64,10 +70,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -280,6 +288,8 @@ fun FileRowCard(
     val offsetX = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val threshold = 140f
+    val latestRightGesture by rememberUpdatedState(onRightGesture)
+    val latestLeftGesture by rememberUpdatedState(onLeftGesture)
 
     Box(
         modifier = modifier
@@ -290,6 +300,11 @@ fun FileRowCard(
             val isRight = offsetX.value > 0f
             val hintAction = if (isRight) rightAction else leftAction
             val hintColor = if (isRight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+            val hintLabel = if (hintAction == SwipeGestureAction.STAR && item.file.isStarred) {
+                "UNSTAR"
+            } else {
+                hintAction.label.uppercase()
+            }
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -299,7 +314,7 @@ fun FileRowCard(
                 contentAlignment = if (isRight) Alignment.CenterStart else Alignment.CenterEnd
             ) {
                 Text(
-                    text = hintAction.label.uppercase(),
+                    text = hintLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = hintColor
                 )
@@ -316,8 +331,8 @@ fun FileRowCard(
                         onDragEnd = {
                             scope.launch {
                                 when {
-                                    offsetX.value > threshold && rightAction != SwipeGestureAction.NONE -> onRightGesture()
-                                    offsetX.value < -threshold && leftAction != SwipeGestureAction.NONE -> onLeftGesture()
+                                    offsetX.value > threshold && rightAction != SwipeGestureAction.NONE -> latestRightGesture()
+                                    offsetX.value < -threshold && leftAction != SwipeGestureAction.NONE -> latestLeftGesture()
                                 }
                                 offsetX.animateTo(0f, animationSpec = spring())
                             }
@@ -655,11 +670,52 @@ fun FilePreviewDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (item.file.sha256Hash.isNotEmpty()) {
-                        Text(
-                            text = "SHA-256: ${item.file.sha256Hash.take(24)}...",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        var copiedHash by remember(item.file.sha256Hash) { mutableStateOf(false) }
+                        LaunchedEffect(copiedHash) {
+                            if (copiedHash) {
+                                kotlinx.coroutines.delay(1800)
+                                copiedHash = false
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SelectionContainer(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "SHA-256: ${item.file.sha256Hash}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("SHA-256", item.file.sha256Hash))
+                                    copiedHash = true
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("copy_sha256_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (copiedHash) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                    contentDescription = if (copiedHash) "Hash copied" else "Copy SHA-256 hash",
+                                    tint = if (copiedHash) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            if (copiedHash) {
+                                Text(
+                                    text = "Copied",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -740,27 +796,35 @@ fun FilePreviewDialog(
         },
         confirmButton = {
             PrimaryCtaButton(
-                onClick = onEncryptOrDecrypt,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                modifier = Modifier.testTag("preview_close_btn")
             ) {
-                Icon(
-                    imageVector = if (item.file.isEncrypted) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(if (item.file.isEncrypted) "Decrypt Copy" else "Vault", maxLines = 1)
+                Text("Close", maxLines = 1)
             }
         },
         dismissButton = {
-            Row {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 if (!confirmDelete) {
                     TextButton(onClick = { confirmDelete = true }) {
                         Text("Delete", color = MaterialTheme.colorScheme.error)
                     }
                 }
-                TextButton(onClick = onDismiss) {
-                    Text("Close", color = MaterialTheme.colorScheme.onSurface)
+                SecondaryOutlineButton(
+                    onClick = onEncryptOrDecrypt,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("preview_vault_btn")
+                ) {
+                    Icon(
+                        imageVector = if (item.file.isEncrypted) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (item.file.isEncrypted) "Decrypt" else "Vault", maxLines = 1)
                 }
             }
         }

@@ -254,6 +254,7 @@ private fun AetherRootShell(
     val duplicates by viewModel.duplicates.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val hasAllFilesPermission by viewModel.hasAllFilesPermission.collectAsStateWithLifecycle()
 
     val pickerFilteredFiles = remember(files, isPickerMode, pickerMimeFilter) {
@@ -382,6 +383,7 @@ private fun AetherRootShell(
                                 browseTrail = browseTrail,
                                 browserNodes = browserNodes,
                                 isDirectoryLoading = isDirectoryLoading,
+                                isScanning = isScanning,
                                 existingDeviceFolders = existingDeviceFolders,
                                 activeRemoteConn = activeRemoteConn,
                                 remoteEntries = remoteEntries,
@@ -433,7 +435,7 @@ private fun AetherRootShell(
                                 onCreateCustomFolder = viewModel::createCustomFolder,
                                 onLinkSafCustomFolder = viewModel::linkSafTreeAsCustomFolder,
                                 onCreateTag = viewModel::createTag,
-                                onAssignTagToFile = { uri, tagId -> viewModel.toggleTagOnFile(uri, tagId, attach = true) },
+                                onAssignTagToFile = { uri, tagId, attach -> viewModel.toggleTagOnFile(uri, tagId, attach) },
                                 onDownloadRemoteEntry = viewModel::downloadRemoteEntry,
                                 onSelectAll = viewModel::selectAllVisible,
                                 onClearSelection = viewModel::clearSelection,
