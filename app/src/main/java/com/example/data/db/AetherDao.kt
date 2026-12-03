@@ -137,6 +137,9 @@ interface AetherDao {
     @Query("SELECT * FROM mounted_roots ORDER BY addedAt DESC")
     fun observeMountedRoots(): Flow<List<MountedRootEntity>>
 
+    @Query("SELECT * FROM mounted_roots ORDER BY addedAt DESC")
+    suspend fun getMountedRootsSnapshot(): List<MountedRootEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMountedRoot(root: MountedRootEntity)
 

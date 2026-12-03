@@ -373,6 +373,7 @@ private fun AetherRootShell(
     val customFolders by viewModel.customFolders.collectAsStateWithLifecycle()
     val activeCustomFolderId by viewModel.activeCustomFolderId.collectAsStateWithLifecycle()
     val activeSource by viewModel.activeSource.collectAsStateWithLifecycle()
+    val externalDiskRoots by viewModel.externalDiskRoots.collectAsStateWithLifecycle()
     val mountedRoots by viewModel.mountedRoots.collectAsStateWithLifecycle()
     val browseTrail by viewModel.browseTrail.collectAsStateWithLifecycle()
     val browserNodes by viewModel.browserNodes.collectAsStateWithLifecycle()
@@ -525,6 +526,7 @@ private fun AetherRootShell(
                                 customFolders = customFolders,
                                 activeCustomFolderId = activeCustomFolderId,
                                 activeSource = activeSource,
+                                externalDiskRoots = externalDiskRoots,
                                 mountedRoots = mountedRoots,
                                 cloudConnections = cloudConnections,
                                 browseTrail = browseTrail,
@@ -565,7 +567,7 @@ private fun AetherRootShell(
                                         WorkspaceLayoutMode.GRID else WorkspaceLayoutMode.LIST
                                     viewModel.setLayoutMode(next)
                                 },
-                                onRescan = viewModel::rescanStorage,
+                                onRescan = { viewModel.rescanStorage() },
                                 onFileTap = { item ->
                                     when {
                                         pickerRequest.isActive && pickerRequest.allowMultiple -> {

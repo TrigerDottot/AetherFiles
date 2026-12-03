@@ -87,6 +87,13 @@ data class IndexSyncStats(
     val total: Int
 )
 
+data class ExternalRootDescriptor(
+    val sourceId: String,
+    val label: String,
+    val rootDir: File,
+    val isRemovable: Boolean
+)
+
 private data class VaultMeta(
     val displayName: String,
     val mimeType: String,
@@ -185,12 +192,111 @@ class FileRepository(
         }
     }
 
+    suspend fun getDiscoverableExternalRoots(): List<ExternalRootDescriptor> = withContext(Dispatchers.IO) {
+        if (!hasAllFilesAccess()) return@withContext emptyList()
+        discoverExternalStorageRoots()
+    }
+
+    private fun File.isBrowsableDirectory(): Boolean {
+        if (!exists() || !isDirectory) return false
+        return canRead() || runCatching { listFiles() != null }.getOrDefault(false)
+    }
+
+    private fun discoverExternalStorageRoots(): List<ExternalRootDescriptor> {
+        val result = mutableListOf<ExternalRootDescriptor>()
+        val seenCanonical = HashSet<String>()
+
+        fun addRoot(sourceId: String, label: String, dir: File?, isRemovable: Boolean) {
+            if (dir == null || !dir.isBrowsableDirectory()) return
+            val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (seenCanonical.add(canon)) {
+                result += ExternalRootDescriptor(
+                    sourceId = sourceId,
+                    label = label,
+                    rootDir = dir,
+                    isRemovable = isRemovable
+                )
+            }
+        }
+
+        // 1. Primary shared external storage (/storage/emulated/0)
+        val primaryExt = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+        addRoot(
+            sourceId = "external_primary",
+            label = "Internal Memory",
+            dir = primaryExt,
+            isRemovable = false
+        )
+
+        // 2. StorageManager volumes (includes SD cards & USB OTG on API 30+)
+        val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+        if (sm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            sm.storageVolumes.forEachIndexed { idx, vol ->
+                val dir = vol.directory ?: return@forEachIndexed
+                val desc = vol.getDescription(context)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: if (vol.isPrimary) "Internal Memory" else "SD Card"
+                val rawUuid = (vol.uuid ?: if (vol.isPrimary) "primary" else "vol_$idx")
+                    .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val sid = if (vol.isPrimary) "external_primary" else "external_$rawUuid"
+                addRoot(
+                    sourceId = sid,
+                    label = desc,
+                    dir = dir,
+                    isRemovable = vol.isRemovable || !vol.isPrimary
+                )
+            }
+        }
+
+        // 3. Fallback via getExternalFilesDirs(null) for API 24-29 & OTG/SD mounts
+        runCatching { context.getExternalFilesDirs(null) }.getOrNull()?.forEach { appExtDir ->
+            if (appExtDir == null) return@forEach
+            val path = appExtDir.absolutePath
+            val markerIdx = path.indexOf("/Android/data/")
+            if (markerIdx > 0) {
+                val mountRoot = File(path.substring(0, markerIdx))
+                val uuid = mountRoot.name.ifBlank { "mount" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                addRoot(
+                    sourceId = "external_$uuid",
+                    label = "External ($uuid)",
+                    dir = mountRoot,
+                    isRemovable = true
+                )
+            }
+        }
+
+        // 4. Direct /storage mount scan fallback for readable removable media
+        runCatching { File("/storage").listFiles() }.getOrNull()?.forEach { mount ->
+            val name = mount.name
+            if (mount.isDirectory &&
+                !name.startsWith(".") &&
+                !name.equals("emulated", ignoreCase = true) &&
+                !name.equals("self", ignoreCase = true)
+            ) {
+                val safeId = name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                addRoot(
+                    sourceId = "external_$safeId",
+                    label = "External ($name)",
+                    dir = mount,
+                    isRemovable = true
+                )
+            }
+        }
+
+        return result
+    }
+
     suspend fun rescanAllSources(): IndexSyncStats = withContext(Dispatchers.IO) {
         val existingAll = dao.getAllFilesSnapshot().associateBy { it.uriString }
-        val seenUris = HashSet<String>(existingAll.size + 64)
+        val seenUris = HashSet<String>(existingAll.size + 128)
         val toUpsert = mutableListOf<IndexedFileEntity>()
         var addedCount = 0
         var updatedCount = 0
+        val targetSources = mutableSetOf(
+            "LOCAL_WORKSPACE:internal",
+            "VAULT:vault"
+        )
+        val cappedDeviceSources = mutableSetOf<String>()
 
         // 1. Scan internal workspace incrementally
         val wsResult = scanDirectoryIncremental(
@@ -201,29 +307,37 @@ class FileRepository(
             sourceId = "internal",
             existingMap = existingAll,
             seenUris = seenUris,
-            toUpsert = toUpsert
+            toUpsert = toUpsert,
+            maxFiles = 4000
         )
-        addedCount += wsResult.first
-        updatedCount += wsResult.second
+        addedCount += wsResult.added
+        updatedCount += wsResult.updated
 
-        // 2. Scan device shared storage incrementally when All Files Access is granted
+        // 2. Scan primary & removable device external storage volumes when All Files Access is granted
+        val activeDeviceSourceIds = mutableSetOf<String>()
         if (hasAllFilesAccess()) {
-            val extRoot = Environment.getExternalStorageDirectory()
-            if (extRoot.exists() && extRoot.canRead()) {
+            val externalRoots = discoverExternalStorageRoots()
+            externalRoots.forEach { ext ->
+                activeDeviceSourceIds += ext.sourceId
                 val devResult = scanDirectoryIncremental(
-                    root = extRoot,
-                    baseForRelative = extRoot,
-                    defaultParentLabel = "Device Storage",
+                    root = ext.rootDir,
+                    baseForRelative = ext.rootDir,
+                    defaultParentLabel = ext.label,
                     sourceType = "DEVICE_STORAGE",
-                    sourceId = "external_primary",
+                    sourceId = ext.sourceId,
                     existingMap = existingAll,
                     seenUris = seenUris,
                     toUpsert = toUpsert,
                     skipAndroidAppDirs = true,
-                    maxFiles = 1500
+                    maxFiles = 6000
                 )
-                addedCount += devResult.first
-                updatedCount += devResult.second
+                addedCount += devResult.added
+                updatedCount += devResult.updated
+                val sourceKey = "DEVICE_STORAGE:${ext.sourceId}"
+                targetSources += sourceKey
+                if (devResult.hitCap) {
+                    cappedDeviceSources += sourceKey
+                }
             }
         }
 
@@ -258,23 +372,45 @@ class FileRepository(
                 addedCount++
             }
 
-        val targetSources = setOf(
-            "LOCAL_WORKSPACE:internal",
-            "DEVICE_STORAGE:external_primary",
-            "VAULT:vault"
-        )
         val urisToDelete = existingAll.values
-            .filter { "${it.sourceType}:${it.sourceId}" in targetSources && it.uriString !in seenUris }
+            .filter { item ->
+                val key = "${item.sourceType}:${item.sourceId}"
+                when {
+                    key in cappedDeviceSources -> {
+                        val path = Uri.parse(item.uriString).path
+                        path == null || !File(path).exists()
+                    }
+                    key in targetSources -> item.uriString !in seenUris
+                    hasAllFilesAccess() && item.sourceType == "DEVICE_STORAGE" && item.sourceId !in activeDeviceSourceIds -> true
+                    else -> false
+                }
+            }
             .map { it.uriString }
 
         dao.syncSourceFiles(toUpsert = toUpsert, urisToDelete = urisToDelete)
+
+        // 4. Scan all persisted SAF external trees directly from DAO snapshot (no cold StateFlow race)
+        var safTotal = 0
+        var safAdded = 0
+        var safUpdated = 0
+        var safRemoved = 0
+        dao.getMountedRootsSnapshot().forEach { root ->
+            val stats = scanSafRootDetailed(root.treeUri, root.label)
+            safAdded += stats.added
+            safUpdated += stats.updated
+            safRemoved += stats.removed
+            safTotal += stats.total
+        }
+
         IndexSyncStats(
-            added = addedCount,
-            updated = updatedCount,
-            removed = urisToDelete.size,
-            total = seenUris.size
+            added = addedCount + safAdded,
+            updated = updatedCount + safUpdated,
+            removed = urisToDelete.size + safRemoved,
+            total = seenUris.size + safTotal
         )
     }
+
+    private data class DirScanStats(val added: Int, val updated: Int, val hitCap: Boolean)
 
     private fun scanDirectoryIncremental(
         root: File,
@@ -286,70 +422,122 @@ class FileRepository(
         seenUris: MutableSet<String>,
         toUpsert: MutableList<IndexedFileEntity>,
         skipAndroidAppDirs: Boolean = false,
-        maxFiles: Int = 800
-    ): Pair<Int, Int> {
+        maxFiles: Int = 5000,
+        maxDepth: Int = 8
+    ): DirScanStats {
         var scannedCount = 0
         var added = 0
         var updated = 0
-        root.walkTopDown()
-            .onEnter { dir ->
-                if (!skipAndroidAppDirs) true
-                else {
-                    val rel = dir.relativeToOrSelf(baseForRelative).path
-                    !rel.equals("Android/data", ignoreCase = true) &&
-                        !rel.equals("Android/obb", ignoreCase = true) &&
-                        !dir.name.startsWith(".")
-                }
-            }
-            .maxDepth(4)
-            .filter { it.isFile }
-            .forEach { file ->
-                if (scannedCount >= maxFiles) return@forEach
-                val uriStr = Uri.fromFile(file).toString()
-                seenUris += uriStr
-                scannedCount++
+        var hitCap = false
+        val maxHashBytes = 4L * 1024L * 1024L
 
-                val fileMod = file.lastModified()
-                val fileSize = file.length()
-                val prev = existingMap[uriStr]
-                if (prev != null &&
-                    prev.lastModified == fileMod &&
-                    prev.sizeBytes == fileSize &&
-                    prev.sourceType == sourceType &&
-                    (prev.sha256Hash.isNotEmpty() || prev.isHiddenOrTemp || fileSize == 0L || fileSize > 16L * 1024L * 1024L)
-                ) {
-                    return@forEach
+        // Priority queues: scan all user folders (DCIM, Download, Documents, Pictures, etc.)
+        // thoroughly BEFORE descending into Android/media so app caches never starve user files.
+        val primaryQueue = ArrayDeque<Pair<File, Int>>()
+        val deferredAndroidQueue = ArrayDeque<Pair<File, Int>>()
+        primaryQueue.addLast(root to 0)
+
+        fun processQueue(queue: ArrayDeque<Pair<File, Int>>, isDeferredQueue: Boolean) {
+            while (queue.isNotEmpty()) {
+                if (scannedCount >= maxFiles) {
+                    hitCap = true
+                    break
+                }
+                val (dir, depth) = queue.removeFirst()
+                val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+
+                val files = mutableListOf<File>()
+                val subDirs = mutableListOf<File>()
+                children.forEach { child ->
+                    if (child.isDirectory) subDirs += child else if (child.isFile) files += child
                 }
 
-                val mime = MimeDetector.detectMime(file)
-                val hidden = MimeDetector.isHiddenOrTemp(file.name) ||
-                    (file.relativeTo(baseForRelative).path.split(File.separatorChar).any { it.startsWith(".") })
-                val category = MimeDetector.categorize(mime, file.name, isEncrypted = false)
-                val hash = if (!hidden && fileSize in 1L..(16L * 1024L * 1024L)) {
-                    runCatching { file.inputStream().use { CryptoManager.sha256Hex(it) } }.getOrDefault("")
-                } else ""
-                val relParent = file.parentFile?.relativeToOrSelf(baseForRelative)?.path
-                    ?.takeIf { it.isNotEmpty() && it != "." } ?: defaultParentLabel
+                // Process files in this directory first
+                files.forEach { file ->
+                    if (scannedCount >= maxFiles) {
+                        hitCap = true
+                        return@forEach
+                    }
+                    val uriStr = Uri.fromFile(file).toString()
+                    seenUris += uriStr
+                    scannedCount++
 
-                toUpsert += IndexedFileEntity(
-                    uriString = uriStr,
-                    displayName = file.name,
-                    parentPath = relParent,
-                    sourceType = sourceType,
-                    sourceId = sourceId,
-                    mimeType = mime,
-                    category = category.name,
-                    sizeBytes = fileSize,
-                    lastModified = fileMod,
-                    lastAccessedAt = prev?.lastAccessedAt ?: fileMod,
-                    sha256Hash = hash,
-                    isEncrypted = false,
-                    isStarred = prev?.isStarred ?: false,
-                    isHiddenOrTemp = hidden
-                )
-                if (prev == null) added++ else updated++
+                    val fileMod = file.lastModified()
+                    val fileSize = file.length()
+                    val prev = existingMap[uriStr]
+                    if (prev != null &&
+                        prev.lastModified == fileMod &&
+                        prev.sizeBytes == fileSize &&
+                        prev.sourceType == sourceType &&
+                        prev.sourceId == sourceId &&
+                        (prev.sha256Hash.isNotEmpty() || prev.isHiddenOrTemp || fileSize == 0L || fileSize > maxHashBytes)
+                    ) {
+                        return@forEach
+                    }
+
+                    val mime = MimeDetector.detectMime(file)
+                    val relPath = runCatching { file.relativeTo(baseForRelative).path }.getOrDefault(file.name)
+                    val hidden = MimeDetector.isHiddenOrTemp(file.name) ||
+                        relPath.split(File.separatorChar).any { it.startsWith(".") }
+                    val category = MimeDetector.categorize(mime, file.name, isEncrypted = false)
+                    val hash = if (!hidden && fileSize in 1L..maxHashBytes) {
+                        runCatching { file.inputStream().use { CryptoManager.sha256Hex(it) } }.getOrDefault("")
+                    } else ""
+                    val relParent = file.parentFile?.let { p ->
+                        runCatching { p.relativeToOrSelf(baseForRelative).path }.getOrNull()
+                    }?.takeIf { it.isNotEmpty() && it != "." } ?: defaultParentLabel
+
+                    toUpsert += IndexedFileEntity(
+                        uriString = uriStr,
+                        displayName = file.name,
+                        parentPath = relParent,
+                        sourceType = sourceType,
+                        sourceId = sourceId,
+                        mimeType = mime,
+                        category = category.name,
+                        sizeBytes = fileSize,
+                        lastModified = fileMod,
+                        lastAccessedAt = prev?.lastAccessedAt ?: fileMod,
+                        sha256Hash = hash,
+                        isEncrypted = false,
+                        isStarred = prev?.isStarred ?: false,
+                        isHiddenOrTemp = hidden
+                    )
+                    if (prev == null) added++ else updated++
+                }
+
+                if (depth < maxDepth && scannedCount < maxFiles) {
+                    subDirs.sortBy { it.name.lowercase() }
+                    subDirs.forEach { sub ->
+                        val name = sub.name
+                        if (skipAndroidAppDirs) {
+                            if (name.startsWith(".") || name.equals("LOST.DIR", ignoreCase = true)) {
+                                return@forEach
+                            }
+                            val rel = runCatching { sub.relativeToOrSelf(baseForRelative).path }.getOrDefault(name)
+                            if (rel.equals("Android/data", ignoreCase = true) ||
+                                rel.equals("Android/obb", ignoreCase = true)
+                            ) {
+                                return@forEach
+                            }
+                            if (!isDeferredQueue && (rel.equals("Android", ignoreCase = true) ||
+                                    rel.startsWith("Android/", ignoreCase = true))
+                            ) {
+                                deferredAndroidQueue.addLast(sub to (depth + 1))
+                                return@forEach
+                            }
+                        }
+                        queue.addLast(sub to (depth + 1))
+                    }
+                }
             }
-        return added to updated
+        }
+
+        processQueue(primaryQueue, isDeferredQueue = false)
+        if (scannedCount < maxFiles && deferredAndroidQueue.isNotEmpty()) {
+            processQueue(deferredAndroidQueue, isDeferredQueue = true)
+        }
+        return DirScanStats(added = added, updated = updated, hitCap = hitCap)
     }
 
     suspend fun mountSafTree(treeUri: Uri): Int = withContext(Dispatchers.IO) {
@@ -369,28 +557,42 @@ class FileRepository(
                 isRemovable = isRemovable
             )
         )
-        scanSafRoot(docTree, uriStr, label)
+        scanSafRoot(docTree, uriStr, label).total
     }
 
     suspend fun rescanSafRoot(treeUriString: String): Int = withContext(Dispatchers.IO) {
         val uri = Uri.parse(treeUriString)
         val docTree = DocumentFile.fromTreeUri(context, uri) ?: return@withContext 0
-        scanSafRoot(docTree, treeUriString, docTree.name ?: "External")
+        scanSafRoot(docTree, treeUriString, docTree.name ?: "External").total
     }
 
-    private suspend fun scanSafRoot(root: DocumentFile, rootId: String, rootLabel: String): Int {
+    private suspend fun scanSafRootDetailed(treeUriString: String, fallbackLabel: String): IndexSyncStats {
+        val uri = Uri.parse(treeUriString)
+        val docTree = DocumentFile.fromTreeUri(context, uri)
+            ?: return IndexSyncStats(0, 0, 0, 0)
+        return scanSafRoot(docTree, treeUriString, docTree.name ?: fallbackLabel)
+    }
+
+    private suspend fun scanSafRoot(root: DocumentFile, rootId: String, rootLabel: String): IndexSyncStats {
         val existingMap = dao.getFilesForSourceSnapshot("SAF_EXTERNAL", rootId).associateBy { it.uriString }
         val seenUris = HashSet<String>(existingMap.size + 32)
         val toUpsert = mutableListOf<IndexedFileEntity>()
         var totalScanned = 0
+        var added = 0
+        var updated = 0
+        val maxSafFiles = 2500
+        val maxHashBytes = 4L * 1024L * 1024L
 
         fun walk(dir: DocumentFile, path: String, depth: Int) {
-            if (depth > 3 || totalScanned >= 400) return
-            dir.listFiles().forEach { child ->
-                if (totalScanned >= 400) return@forEach
+            if (depth > 6 || totalScanned >= maxSafFiles) return
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            children.forEach { child ->
+                if (totalScanned >= maxSafFiles) return@forEach
                 val name = child.name ?: return@forEach
                 if (child.isDirectory) {
-                    walk(child, "$path/$name", depth + 1)
+                    if (!name.startsWith(".") && !name.equals("Android", ignoreCase = true)) {
+                        walk(child, "$path/$name", depth + 1)
+                    }
                 } else if (child.isFile) {
                     val uriStr = child.uri.toString()
                     seenUris += uriStr
@@ -404,7 +606,7 @@ class FileRepository(
 
                     val mime = MimeDetector.detectMime(context, child.uri, name)
                     val hidden = MimeDetector.isHiddenOrTemp(name)
-                    val hash = if (!hidden && size in 1L..(16L * 1024L * 1024L)) {
+                    val hash = if (!hidden && size in 1L..maxHashBytes) {
                         runCatching {
                             context.contentResolver.openInputStream(child.uri)?.use {
                                 CryptoManager.sha256Hex(it)
@@ -427,13 +629,23 @@ class FileRepository(
                         isStarred = prev?.isStarred ?: false,
                         isHiddenOrTemp = hidden
                     )
+                    if (prev == null) added++ else updated++
                 }
             }
         }
         walk(root, rootLabel, 0)
-        val urisToDelete = existingMap.keys.filter { it !in seenUris }
+        val urisToDelete = if (totalScanned < maxSafFiles) {
+            existingMap.keys.filter { it !in seenUris }
+        } else {
+            emptyList()
+        }
         dao.syncSourceFiles(toUpsert = toUpsert, urisToDelete = urisToDelete)
-        return totalScanned
+        return IndexSyncStats(
+            added = added,
+            updated = updated,
+            removed = urisToDelete.size,
+            total = totalScanned
+        )
     }
 
     suspend fun unmountSafRoot(treeUri: String) = withContext(Dispatchers.IO) {
@@ -916,6 +1128,7 @@ class FileRepository(
         val result = mutableListOf<StorageVolumeInfo>()
         val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
         val dataStat = StatFs(Environment.getDataDirectory().path)
+        val discoveredRoots = if (hasAllFilesAccess()) discoverExternalStorageRoots() else emptyList()
 
         if (sm != null) {
             sm.storageVolumes.forEachIndexed { index, vol ->
@@ -925,18 +1138,28 @@ class FileRepository(
                     it.volumeUuid.contains(uuid, ignoreCase = true) ||
                         (vol.isPrimary && it.treeUri.contains("primary", ignoreCase = true))
                 }
-                val dirPath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) vol.directory else null
+                val dirFromApi30 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) vol.directory else null
+                val fallbackRoot = discoveredRoots.firstOrNull { root ->
+                    if (vol.isPrimary) !root.isRemovable
+                    else root.isRemovable && (root.sourceId.contains(uuid, ignoreCase = true) || root.rootDir.name.equals(uuid, ignoreCase = true))
+                }?.rootDir
+                val dirPath = dirFromApi30?.takeIf { it.exists() }
+                    ?: fallbackRoot?.takeIf { it.exists() }
+                    ?: if (vol.isPrimary) Environment.getExternalStorageDirectory().takeIf { it.exists() } else null
+
                 val (total, avail) = if (dirPath != null && dirPath.exists()) {
-                    val s = StatFs(dirPath.path)
-                    s.totalBytes to s.availableBytes
+                    runCatching {
+                        val s = StatFs(dirPath.path)
+                        s.totalBytes to s.availableBytes
+                    }.getOrElse {
+                        if (vol.isPrimary) dataStat.totalBytes to dataStat.availableBytes else 0L to 0L
+                    }
                 } else if (vol.isPrimary) {
                     dataStat.totalBytes to dataStat.availableBytes
                 } else {
                     0L to 0L
                 }
-                val rootPath = if (dirPath != null && dirPath.exists()) dirPath.absolutePath
-                else if (vol.isPrimary) Environment.getExternalStorageDirectory().absolutePath
-                else null
+                val rootPath = dirPath?.absolutePath
                 result += StorageVolumeInfo(
                     id = uuid,
                     label = desc,
@@ -946,6 +1169,26 @@ class FileRepository(
                     isMountedInApp = mounted != null || rootPath != null,
                     treeUri = mounted?.treeUri,
                     rootPath = rootPath
+                )
+            }
+        }
+        // Include any physical external roots not returned by StorageManager
+        discoveredRoots.forEach { ext ->
+            val extPath = ext.rootDir.absolutePath
+            if (result.none { it.rootPath == extPath }) {
+                val (total, avail) = runCatching {
+                    val s = StatFs(extPath)
+                    s.totalBytes to s.availableBytes
+                }.getOrDefault(0L to 0L)
+                result += StorageVolumeInfo(
+                    id = ext.sourceId,
+                    label = ext.label,
+                    isRemovable = ext.isRemovable,
+                    totalBytes = total,
+                    availableBytes = avail,
+                    isMountedInApp = true,
+                    treeUri = null,
+                    rootPath = extPath
                 )
             }
         }
@@ -969,8 +1212,8 @@ class FileRepository(
 
     suspend fun browseLocalDirectory(dir: File, showHidden: Boolean): List<BrowserNode> =
         withContext(Dispatchers.IO) {
-            if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return@withContext emptyList()
-            val children = dir.listFiles()?.toList().orEmpty()
+            if (!dir.exists() || !dir.isDirectory) return@withContext emptyList()
+            val children = runCatching { dir.listFiles()?.toList() }.getOrNull() ?: return@withContext emptyList()
             val existingByUri = dao.getAllVisibleFilesSnapshot().associateBy { it.uriString }
             children.filter { file ->
                 showHidden || (!file.name.startsWith(".") && !MimeDetector.isHiddenOrTemp(file.name))
@@ -1083,10 +1326,14 @@ class FileRepository(
             dirs.addAll(it)
         }
         if (hasAllFilesAccess()) {
-            val extRoot = Environment.getExternalStorageDirectory()
-            if (extRoot.exists() && extRoot.canRead()) {
-                extRoot.listFiles()
-                    ?.filter { it.isDirectory && !it.name.startsWith(".") && it.name != "Android" }
+            discoverExternalStorageRoots().forEach { ext ->
+                runCatching { ext.rootDir.listFiles() }.getOrNull()
+                    ?.filter {
+                        it.isDirectory &&
+                            !it.name.startsWith(".") &&
+                            !it.name.equals("Android", ignoreCase = true) &&
+                            !it.name.equals("LOST.DIR", ignoreCase = true)
+                    }
                     ?.sortedBy { it.name.lowercase() }
                     ?.let { dirs.addAll(it) }
             }

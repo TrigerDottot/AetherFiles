@@ -20,6 +20,7 @@ import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import com.example.data.repo.BrowserNode
+import com.example.data.repo.ExternalRootDescriptor
 import com.example.data.repo.FragmentationMetrics
 import com.example.data.repo.IoBenchmarkResult
 import com.example.data.repo.StorageHealthSummary
@@ -43,6 +44,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.zip.Deflater
 
@@ -63,6 +66,10 @@ sealed interface StorageSource {
     data object InternalStorage : StorageSource {
         override val id: String = "internal_storage"
         override val label: String = "Internal Memory"
+    }
+
+    data class ExternalDisk(val rootPath: String, override val label: String) : StorageSource {
+        override val id: String = "disk:$rootPath"
     }
 
     data class SafVolume(val treeUri: String, override val label: String) : StorageSource {
@@ -132,6 +139,11 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _existingDeviceFolders = MutableStateFlow<List<File>>(emptyList())
     val existingDeviceFolders: StateFlow<List<File>> = _existingDeviceFolders.asStateFlow()
+
+    private val _externalDiskRoots = MutableStateFlow<List<ExternalRootDescriptor>>(emptyList())
+    val externalDiskRoots: StateFlow<List<ExternalRootDescriptor>> = _externalDiskRoots.asStateFlow()
+
+    private val scanMutex = Mutex()
 
     private val _ioBenchmarkHistory = MutableStateFlow<List<IoBenchmarkResult>>(emptyList())
     val ioBenchmarkHistory: StateFlow<List<IoBenchmarkResult>> = _ioBenchmarkHistory.asStateFlow()
@@ -235,10 +247,18 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            repo.initializeWorkspaceAndTags()
-            _hasAllFilesPermission.value = repo.hasAllFilesAccess()
-            _existingDeviceFolders.value = repo.listExistingDeviceFolders()
-            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+            scanMutex.withLock {
+                _isScanning.value = true
+                try {
+                    repo.initializeWorkspaceAndTags()
+                    _hasAllFilesPermission.value = repo.hasAllFilesAccess()
+                    _externalDiskRoots.value = repo.getDiscoverableExternalRoots().filter { it.isRemovable }
+                    _existingDeviceFolders.value = repo.listExistingDeviceFolders()
+                    _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+                } finally {
+                    _isScanning.value = false
+                }
+            }
             runIoBenchmarkInternal()
             refreshWidget()
         }
@@ -248,11 +268,14 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         val granted = repo.hasAllFilesAccess()
         val changed = granted != _hasAllFilesPermission.value
         _hasAllFilesPermission.value = granted
-        if (changed && granted) {
-            rescanStorage()
-        }
         viewModelScope.launch {
+            val newDisks = repo.getDiscoverableExternalRoots().filter { it.isRemovable }
+            val disksChanged = newDisks.map { it.sourceId } != _externalDiskRoots.value.map { it.sourceId }
+            _externalDiskRoots.value = newDisks
             _existingDeviceFolders.value = repo.listExistingDeviceFolders()
+            if ((changed && granted) || (granted && disksChanged)) {
+                rescanStorage(force = true)
+            }
         }
     }
 
@@ -315,6 +338,15 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 loadCrumbDirectory(root)
             }
 
+            is StorageSource.ExternalDisk -> {
+                closeRemoteBrowser()
+                val diskDir = File(source.rootPath)
+                val target = if (diskDir.exists() && diskDir.isDirectory) diskDir else repo.workspaceDir
+                val root = BrowseCrumb(target.absolutePath, source.label, isSafUri = false)
+                _browseTrail.value = listOf(root)
+                loadCrumbDirectory(root)
+            }
+
             is StorageSource.SafVolume -> {
                 closeRemoteBrowser()
                 val root = BrowseCrumb(source.treeUri, source.label, isSafUri = true)
@@ -333,13 +365,14 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun exploreVolume(vol: StorageVolumeInfo) {
         when {
             vol.treeUri != null -> selectSource(StorageSource.SafVolume(vol.treeUri, vol.label))
+            vol.rootPath != null && vol.isRemovable -> selectSource(StorageSource.ExternalDisk(vol.rootPath, vol.label))
             vol.rootPath != null -> {
                 _activeCustomFolderId.value = null
                 _selectedUris.value = emptySet()
                 _activeSource.value = StorageSource.InternalStorage
                 closeRemoteBrowser()
                 val rootFile = File(vol.rootPath)
-                val target = if (rootFile.exists() && rootFile.canRead()) rootFile else repo.workspaceDir
+                val target = if (rootFile.exists() && rootFile.isDirectory) rootFile else repo.workspaceDir
                 val root = BrowseCrumb(target.absolutePath, vol.label, isSafUri = false)
                 _browseTrail.value = listOf(root)
                 loadCrumbDirectory(root)
@@ -451,20 +484,23 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         _selectedUris.value = visible
     }
 
-    fun rescanStorage() {
-        if (_isScanning.value) return
+    fun rescanStorage(force: Boolean = false) {
+        if (!force && scanMutex.isLocked) return
         viewModelScope.launch {
-            _isScanning.value = true
-            try {
-                val stats = repo.rescanAllSources()
-                mountedRoots.value.forEach { repo.rescanSafRoot(it.treeUri) }
-                _existingDeviceFolders.value = repo.listExistingDeviceFolders()
-                _fragmentationMetrics.value = repo.computeFragmentationMetrics()
-                refreshActiveDirectoryIfOpen()
-                refreshWidget()
-                _statusBanner.value = "Index synced: +${stats.added} new, ${stats.updated} updated (${stats.total} files)"
-            } finally {
-                _isScanning.value = false
+            if (!force && scanMutex.isLocked) return@launch
+            scanMutex.withLock {
+                _isScanning.value = true
+                try {
+                    val stats = repo.rescanAllSources()
+                    _externalDiskRoots.value = repo.getDiscoverableExternalRoots().filter { it.isRemovable }
+                    _existingDeviceFolders.value = repo.listExistingDeviceFolders()
+                    _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+                    refreshActiveDirectoryIfOpen()
+                    refreshWidget()
+                    _statusBanner.value = "Index synced: +${stats.added} new, ${stats.updated} updated (${stats.total} files)"
+                } finally {
+                    _isScanning.value = false
+                }
             }
         }
     }

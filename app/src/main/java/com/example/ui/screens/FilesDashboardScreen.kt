@@ -95,6 +95,7 @@ import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import com.example.data.repo.BrowserNode
+import com.example.data.repo.ExternalRootDescriptor
 import com.example.data.repo.StorageHealthSummary
 import com.example.network.RemoteEntry
 import com.example.ui.BrowseCrumb
@@ -120,6 +121,7 @@ fun FilesDashboardScreen(
     customFolders: List<CustomFolderWithCount>,
     activeCustomFolderId: Long?,
     activeSource: StorageSource,
+    externalDiskRoots: List<ExternalRootDescriptor> = emptyList(),
     mountedRoots: List<MountedRootEntity>,
     cloudConnections: List<CloudConnectionEntity>,
     browseTrail: List<BrowseCrumb>,
@@ -440,6 +442,15 @@ fun FilesDashboardScreen(
                         leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("Internal") }
                     )
+                    externalDiskRoots.forEach { ext ->
+                        val diskSource = StorageSource.ExternalDisk(ext.rootDir.absolutePath, ext.label)
+                        FilterChip(
+                            selected = activeSource == diskSource,
+                            onClick = { onSelectSource(diskSource) },
+                            leadingIcon = { Icon(Icons.Filled.SdStorage, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(ext.label, maxLines = 1) }
+                        )
+                    }
                     mountedRoots.forEach { root ->
                         val safSource = StorageSource.SafVolume(root.treeUri, root.label)
                         FilterChip(
