@@ -16,13 +16,13 @@ A modern Jetpack Compose file manager blending **Liquid Glass** translucency, ha
   <img src="https://img.shields.io/badge/Storage-Room%20%2B%20SAF%20%2B%20Glance-171e19?style=for-the-badge" alt="Room + SAF + Glance" />
 </p>
 
-[Features](#-highlights) • [Design Language](#-design-philosophy) • [Architecture](#-architecture) • [Tech Stack](#-tech-stack) • [Getting Started](#-getting-started) • [Permissions](#-permissions--system-integration)
+[Features](#-highlights) | [Design Language](#-design-philosophy) | [Architecture](#-architecture) | [Tech Stack](#-tech-stack) | [Getting Started](#-getting-started) | [Permissions](#-permissions--system-integration)
 
 </div>
 
 ---
 
-## ✨ Highlights
+## Highlights
 
 <table>
   <tr>
@@ -78,7 +78,7 @@ AetherFiles pairs **Liquid Glass** translucent cards with a high-contrast **"Sop
 | **Charcoal** | `#171E19` | Primary ink & deep dark-mode canvas |
 | **Vibrant Red** | `#CA0013` | High-impact primary CTAs & active accents |
 | **Gray-Green** | `#B7C6C2` | Hairline 1px glass borders & metadata labels |
-| **Off-White** | `#EEEBE3` | Warm daylight surface background |
+| **Frost White** | `#F3F6FA` | Crisp frosted daylight surface background |
 | **Pure White** | `#FFFFFF` | Elevated cards & light-mode contrast surfaces |
 
 - **Geometry & Depth:** `40.dp` outer glass cards, `24.dp` nested tiles, subtle large-spread elevation shadows, and `250ms` ease-in/out screen transitions.
@@ -93,10 +93,10 @@ Built cleanly in **100% Kotlin** using **MVVM**, **Kotlin Coroutines & StateFlow
 
 ```mermaid
 flowchart LR
-    UI["Jetpack Compose UI<br/>(Files · Vault · Connect · Dashboard · Studio)"] --> VM["AetherViewModel<br/>(StateFlow &amp; Coroutines)"]
-    VM --> Repo["FileRepository<br/>(Incremental Diff · SAF · Archives)"]
-    VM --> Net["Connectivity Layer<br/>(SFTP · WebDAV · Cloud · LAN · DLNA)"]
-    Repo --> Room["Room + KSP<br/>(Indexed Files · Tags · Folders · Sync Logs)"]
+    UI["Jetpack Compose UI<br/>(Files / Vault / Connect / Dashboard / Studio)"] --> VM["AetherViewModel<br/>(StateFlow &amp; Coroutines)"]
+    VM --> Repo["FileRepository<br/>(Incremental Diff / SAF / Archives / Defrag)"]
+    VM --> Net["Connectivity Layer<br/>(SFTP / WebDAV / Cloud / LAN / DLNA)"]
+    Repo --> Room["Room + KSP<br/>(Indexed Files / Tags / Folders / Sync Logs)"]
     Repo --> Crypto["CryptoManager<br/>(Android Keystore AES-256-GCM)"]
     VM --> Prefs["DataStore Preferences<br/>&amp; Glance Home Widget"]
 ```
@@ -181,6 +181,6 @@ AetherFiles requests permissions transparently via an in-app onboarding rundown 
 
 <div align="center">
 
-Built with **Kotlin** &amp; **Jetpack Compose** · Crafted with **Liquid Glass**
+Built with **Kotlin** &amp; **Jetpack Compose** for **Liquid Glass** Android Storage
 
 </div>

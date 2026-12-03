@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +86,7 @@ fun VaultScreen(
 
     val bioCap = remember(context) { queryBiometricCapability(context) }
     val biometricAvailable = bioCap.anyAvailable
+    val authRequired = preferences.isVaultAuthRequired
 
     fun launchBiometric() {
         val act = activity ?: return
@@ -101,11 +101,9 @@ fun VaultScreen(
         )
     }
 
-    // Prompt biometrics strictly upon opening/entering the locked Vault tab (never on exit)
-    LaunchedEffect(isTabActive) {
-        if (isTabActive && !isUnlocked && activity != null && bioCap.anyAvailable &&
-            (preferences.biometricEnabled || !preferences.hasVaultPin)
-        ) {
+    // Prompt biometrics strictly upon opening/entering the locked Vault tab when auth is enabled
+    LaunchedEffect(isTabActive, authRequired) {
+        if (isTabActive && authRequired && !isUnlocked && activity != null && bioCap.anyAvailable && preferences.biometricEnabled) {
             launchBiometric()
         }
     }
@@ -115,43 +113,27 @@ fun VaultScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize()
     ) {
-        item(key = "vault_hero") {
-            GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Filled.Shield,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "AES-256-GCM HARDWARE KEYSTORE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Text(
-                        text = "Encrypted Vault",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${vaultFiles.size} PROTECTED FILE(S) · ${formatBytes(vaultFiles.sumOf { it.file.sizeBytes })}".uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+        item(key = "vault_header") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Encrypted Vault",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "${vaultFiles.size} protected files, ${formatBytes(vaultFiles.sumOf { it.file.sizeBytes })} in AES-256 keystore",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
-        if (!isUnlocked) {
+        if (authRequired && !isUnlocked) {
             item(key = "vault_gate") {
                 GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
                     Column(
@@ -280,7 +262,9 @@ fun VaultScreen(
                                 }
                             }
                             Row {
-                                TextButton(onClick = onLockVault) { Text("Lock") }
+                                if (authRequired) {
+                                    TextButton(onClick = onLockVault) { Text("Lock") }
+                                }
                                 if (preferences.hasVaultPin) {
                                     TextButton(onClick = onClearVaultPin) { Text("Clear PIN") }
                                 } else {

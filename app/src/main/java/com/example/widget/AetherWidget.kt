@@ -1,8 +1,11 @@
 package com.example.widget
 
+import android.app.usage.StorageStatsManager
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.storage.StorageManager
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,9 +80,18 @@ class AetherWidget : GlanceAppWidget() {
             .sortedByDescending { it.lastAccessedAt }
             .take(prefs.widgetRecentLimit)
 
-        val stat = StatFs(Environment.getDataDirectory().path)
-        val totalBytes = stat.totalBytes
-        val availBytes = stat.availableBytes
+        val (totalBytes, availBytes) = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val stats = context.getSystemService(Context.STORAGE_STATS_SERVICE) as StorageStatsManager
+                stats.getTotalBytes(StorageManager.UUID_DEFAULT) to stats.getFreeBytes(StorageManager.UUID_DEFAULT)
+            } else {
+                val stat = StatFs(Environment.getDataDirectory().path)
+                stat.totalBytes to stat.availableBytes
+            }
+        }.getOrElse {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            stat.totalBytes to stat.availableBytes
+        }
         val usedRatio = if (totalBytes > 0) ((totalBytes - availBytes).toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
 
         provideContent {
@@ -122,7 +134,7 @@ class AetherWidget : GlanceAppWidget() {
                         )
                     )
                     Text(
-                        text = "${prefs.widgetFolderSource} · ${prefs.widgetMimeFilter}",
+                        text = "${prefs.widgetFolderSource} / ${prefs.widgetMimeFilter}",
                         style = TextStyle(
                             color = GlanceTheme.colors.onSurfaceVariant,
                             fontSize = 11.sp

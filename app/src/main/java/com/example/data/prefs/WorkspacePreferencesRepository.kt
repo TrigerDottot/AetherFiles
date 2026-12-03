@@ -51,6 +51,7 @@ data class WorkspacePreferences(
     val permissionRundownDismissed: Boolean = false
 ) {
     val hasVaultPin: Boolean get() = vaultPasscodeHash.isNotEmpty()
+    val isVaultAuthRequired: Boolean get() = hasVaultPin || biometricEnabled
 }
 
 class WorkspacePreferencesRepository(private val context: Context) {

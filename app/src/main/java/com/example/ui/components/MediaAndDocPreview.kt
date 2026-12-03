@@ -32,8 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.NavigateBefore
-import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
@@ -49,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -445,12 +444,12 @@ fun LightweightDocsReader(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isDocx) "DOCX READER" else "DOCS READER",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = if (isDocx) "DOCX Reader" else "Docs Reader",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "$wordCount WORDS · $lineCount LINES",
+                        text = "$wordCount words / $lineCount lines",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -541,21 +540,21 @@ private fun PdfPageViewer(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("PDF DOCS READER", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text("PDF Reader", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 if (pageCount > 0) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
+                        TextButton(
                             onClick = { if (pageIndex > 0) pageIndex-- },
                             enabled = pageIndex > 0
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = "Previous page")
+                            Text("Prev")
                         }
                         Text("${pageIndex + 1} / $pageCount", style = MaterialTheme.typography.labelSmall)
-                        IconButton(
+                        TextButton(
                             onClick = { if (pageIndex < pageCount - 1) pageIndex++ },
                             enabled = pageIndex < pageCount - 1
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "Next page")
+                            Text("Next")
                         }
                     }
                 }

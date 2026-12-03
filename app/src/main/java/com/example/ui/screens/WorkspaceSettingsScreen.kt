@@ -116,16 +116,21 @@ fun WorkspaceSettingsScreen(
         modifier = modifier.fillMaxSize()
     ) {
         item(key = "settings_header") {
-            Column {
-                Text(
-                    text = "CUSTOMIZATION & STUDIO",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = "Workspace Studio",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Appearance, frosted glass translucency, gestures, and widgets",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -145,14 +150,14 @@ fun WorkspaceSettingsScreen(
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "ALL FILES ACCESS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "All Files Access",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (hasAllFilesPermission) "Granted · Full Device Scan" else "Restricted to Workspace",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = if (hasAllFilesPermission) "Granted for full device scanning" else "Restricted to Workspace",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -184,14 +189,14 @@ fun WorkspaceSettingsScreen(
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "SYSTEM FILE & MEDIA PICKER",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "System File & Media Picker",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Active for Photos, Videos, Audio & Docs",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = "Active for photos, videos, audio, and documents",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -219,7 +224,7 @@ fun WorkspaceSettingsScreen(
                         Text("Liquid Glass & Theme", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
 
-                    Text("APPEARANCE MODE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Appearance mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -235,7 +240,7 @@ fun WorkspaceSettingsScreen(
                         }
                     }
 
-                    Text("ACCENT PALETTE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Accent palette", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -251,7 +256,7 @@ fun WorkspaceSettingsScreen(
                         }
                     }
 
-                    Text("GLASS TRANSLUCENCY", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Glass translucency", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassIntensity.entries.forEach { intensity ->
                             FilterChip(
@@ -320,7 +325,7 @@ fun WorkspaceSettingsScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Custom Swipe Gestures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
-                    Text("SWIPE RIGHT ACTION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Swipe right action", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -335,7 +340,7 @@ fun WorkspaceSettingsScreen(
                             )
                         }
                     }
-                    Text("SWIPE LEFT ACTION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Swipe left action", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -367,7 +372,7 @@ fun WorkspaceSettingsScreen(
                         Text("Home Screen Widget Studio", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
 
-                    Text("FOLDER SOURCE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Folder source", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -383,7 +388,7 @@ fun WorkspaceSettingsScreen(
                         }
                     }
 
-                    Text("MIME CATEGORY FILTER", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("MIME category filter", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -400,8 +405,8 @@ fun WorkspaceSettingsScreen(
                     }
 
                     Text(
-                        text = "RECENT ITEMS SHOWN: ${widgetLimit.roundToInt()}",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Recent items shown: ${widgetLimit.roundToInt()}",
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Slider(

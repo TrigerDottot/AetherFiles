@@ -20,6 +20,8 @@ import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import com.example.data.repo.BrowserNode
+import com.example.data.repo.DefragmentationResult
+import com.example.data.repo.DestinationFolderEntry
 import com.example.data.repo.ExternalRootDescriptor
 import com.example.data.repo.FragmentationMetrics
 import com.example.data.repo.IoBenchmarkResult
@@ -144,6 +146,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     val externalDiskRoots: StateFlow<List<ExternalRootDescriptor>> = _externalDiskRoots.asStateFlow()
 
     private val scanMutex = Mutex()
+    private var isInitialBootComplete = false
 
     private val _ioBenchmarkHistory = MutableStateFlow<List<IoBenchmarkResult>>(emptyList())
     val ioBenchmarkHistory: StateFlow<List<IoBenchmarkResult>> = _ioBenchmarkHistory.asStateFlow()
@@ -153,6 +156,12 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _fragmentationMetrics = MutableStateFlow<FragmentationMetrics?>(null)
     val fragmentationMetrics: StateFlow<FragmentationMetrics?> = _fragmentationMetrics.asStateFlow()
+
+    private val _isDefragmenting = MutableStateFlow(false)
+    val isDefragmenting: StateFlow<Boolean> = _isDefragmenting.asStateFlow()
+
+    private val _lastDefragResult = MutableStateFlow<DefragmentationResult?>(null)
+    val lastDefragResult: StateFlow<DefragmentationResult?> = _lastDefragResult.asStateFlow()
 
     private val _selectedUris = MutableStateFlow<Set<String>>(emptySet())
     val selectedUris: StateFlow<Set<String>> = _selectedUris.asStateFlow()
@@ -257,6 +266,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                     _fragmentationMetrics.value = repo.computeFragmentationMetrics()
                 } finally {
                     _isScanning.value = false
+                    isInitialBootComplete = true
                 }
             }
             runIoBenchmarkInternal()
@@ -273,8 +283,8 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             val disksChanged = newDisks.map { it.sourceId } != _externalDiskRoots.value.map { it.sourceId }
             _externalDiskRoots.value = newDisks
             _existingDeviceFolders.value = repo.listExistingDeviceFolders()
-            if ((changed && granted) || (granted && disksChanged)) {
-                rescanStorage(force = true)
+            if ((changed && granted) || (isInitialBootComplete && granted && disksChanged && !scanMutex.isLocked)) {
+                rescanStorage(force = false)
             }
         }
     }
@@ -614,6 +624,78 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun renameFile(uriString: String, newName: String) {
+        viewModelScope.launch {
+            val res = repo.renameFile(uriString, newName)
+            res.onSuccess { updated ->
+                refreshActiveDirectoryIfOpen()
+                _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+                refreshWidget()
+                val prev = _previewState.value
+                if (prev != null && prev.file.file.uriString == uriString) {
+                    openPreview(FileWithTags(file = updated, tags = prev.file.tags))
+                }
+                _statusBanner.value = "Renamed to ${updated.displayName}"
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Unable to rename file"
+            }
+        }
+    }
+
+    fun makeFileCopy(uriString: String) {
+        viewModelScope.launch {
+            val res = repo.makeFileCopy(uriString)
+            res.onSuccess { copied ->
+                refreshActiveDirectoryIfOpen()
+                _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+                refreshWidget()
+                _statusBanner.value = "Created copy ${copied.displayName}"
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Unable to make copy"
+            }
+        }
+    }
+
+    fun copyOrMoveFiles(
+        uris: List<String>,
+        destPathOrUri: String,
+        isSafDest: Boolean,
+        move: Boolean
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val res = repo.copyOrMoveFiles(uris, destPathOrUri, isSafDest, move)
+            res.onSuccess { count ->
+                _selectedUris.value = emptySet()
+                val prev = _previewState.value
+                if (move && prev != null && prev.file.file.uriString in uris) {
+                    closePreview()
+                }
+                refreshActiveDirectoryIfOpen()
+                _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+                refreshWidget()
+                _statusBanner.value = if (count > 0) {
+                    "${if (move) "Moved" else "Copied"} $count item(s)"
+                } else {
+                    "No items ${if (move) "moved" else "copied"}"
+                }
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Transfer failed"
+            }
+        }
+    }
+
+    suspend fun loadDestinationRoots(): List<DestinationFolderEntry> = repo.listDestinationRoots()
+
+    suspend fun loadDestinationSubfolders(pathOrUri: String, isSaf: Boolean): List<DestinationFolderEntry> =
+        repo.listDestinationSubfolders(pathOrUri, isSaf)
+
+    suspend fun createDestinationSubfolder(
+        parentPathOrUri: String,
+        isSaf: Boolean,
+        name: String
+    ): DestinationFolderEntry? = repo.createDestinationSubfolder(parentPathOrUri, isSaf, name)
+
     fun batchEncryptSelected() {
         val targets = _selectedUris.value.toList()
         if (targets.isEmpty()) return
@@ -876,7 +958,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun lockVault() {
-        _isVaultUnlocked.value = false
+        if (preferences.value.isVaultAuthRequired) {
+            _isVaultUnlocked.value = false
+        }
         repo.clearDecryptedPreviews()
     }
 
@@ -891,20 +975,37 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun clearVaultPin() {
         viewModelScope.launch {
             prefsRepo.clearVaultPin()
+            if (!preferences.value.biometricEnabled) {
+                _isVaultUnlocked.value = true
+            }
             _statusBanner.value = "Vault PIN removed"
         }
     }
 
     fun setBiometricEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setBiometricEnabled(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setBiometricEnabled(enabled)
+            if (!enabled && !preferences.value.hasVaultPin) {
+                _isVaultUnlocked.value = true
+            }
+        }
     }
 
-    // Storage Optimization
-    fun cleanCacheAndTemp() {
+    // Storage Defragmentation & Duplicate Resolution
+    fun defragmentStorage() {
+        if (_isDefragmenting.value) return
         viewModelScope.launch {
-            val freed = repo.cleanTempAndCache()
-            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
-            _statusBanner.value = "Cleaned ${com.example.ui.components.formatBytes(freed)} of temp & cache files"
+            _isDefragmenting.value = true
+            try {
+                val result = repo.defragmentStorage()
+                _lastDefragResult.value = result
+                _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+                refreshActiveDirectoryIfOpen()
+                refreshWidget()
+                _statusBanner.value = "Defragmented: ${result.filesCompacted} file(s) compacted, ${result.dbPagesFreed} index pages freed"
+            } finally {
+                _isDefragmenting.value = false
+            }
         }
     }
 
@@ -913,9 +1014,24 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         val toDelete = items.drop(1).map { it.uriString }
         viewModelScope.launch {
             val deleted = repo.deleteFiles(toDelete)
+            refreshActiveDirectoryIfOpen()
             _fragmentationMetrics.value = repo.computeFragmentationMetrics()
             refreshWidget()
             _statusBanner.value = "Removed $deleted duplicate file(s)"
+        }
+    }
+
+    fun deleteSingleDuplicate(uriString: String) {
+        viewModelScope.launch {
+            val deleted = repo.deleteFiles(listOf(uriString))
+            refreshActiveDirectoryIfOpen()
+            _fragmentationMetrics.value = repo.computeFragmentationMetrics()
+            refreshWidget()
+            _statusBanner.value = if (deleted > 0) {
+                "Deleted duplicate copy"
+            } else {
+                "Could not delete file — check storage access permissions"
+            }
         }
     }
 

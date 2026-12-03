@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -41,8 +42,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
@@ -53,7 +52,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderCopy
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Label
@@ -68,9 +70,11 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -102,6 +106,7 @@ import com.example.data.media.ThumbnailRequest
 import com.example.data.mime.FileCategory
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.repo.BrowserNode
+import com.example.data.repo.DestinationFolderEntry
 import com.example.ui.FilePreviewState
 import com.example.ui.theme.CatArchives
 import com.example.ui.theme.CatAudio
@@ -252,21 +257,14 @@ fun BrowserNodeCard(
                 )
                 Text(
                     text = if (node.isDirectory) {
-                        "${node.childCount} ITEMS · ${formatTimestamp(node.lastModified)}".uppercase()
+                        "${node.childCount} items / ${formatTimestamp(node.lastModified)}"
                     } else {
-                        "${formatBytes(node.sizeBytes)} · ${node.mimeType} · ${formatTimestamp(node.lastModified)}".uppercase()
+                        "${formatBytes(node.sizeBytes)} / ${node.mimeType} / ${formatTimestamp(node.lastModified)}"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (node.isDirectory) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Open folder",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -389,7 +387,7 @@ fun FileRowCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${formatBytes(item.file.sizeBytes)} · ${item.file.parentPath} · ${formatTimestamp(item.file.lastModified)}".uppercase(),
+                        text = "${formatBytes(item.file.sizeBytes)} / ${item.file.parentPath} / ${formatTimestamp(item.file.lastModified)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -493,7 +491,7 @@ fun FileGridTile(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${formatBytes(item.file.sizeBytes)} · ${item.file.category}".uppercase(),
+                text = "${formatBytes(item.file.sizeBytes)} / ${item.file.category}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
@@ -613,6 +611,8 @@ fun BatchActionBar(
     onClear: () -> Unit,
     onTag: () -> Unit,
     onAddToFolder: () -> Unit,
+    onCopyTo: () -> Unit = {},
+    onMoveTo: () -> Unit = {},
     onZip: () -> Unit,
     onEncrypt: () -> Unit,
     onDelete: () -> Unit
@@ -656,6 +656,12 @@ fun BatchActionBar(
                     IconButton(onClick = onAddToFolder, modifier = Modifier.testTag("batch_folder")) {
                         Icon(Icons.Filled.CreateNewFolder, contentDescription = "Add to folder")
                     }
+                    IconButton(onClick = onCopyTo, modifier = Modifier.testTag("batch_copy_to")) {
+                        Icon(Icons.Filled.FolderCopy, contentDescription = "Copy to folder")
+                    }
+                    IconButton(onClick = onMoveTo, modifier = Modifier.testTag("batch_move_to")) {
+                        Icon(Icons.Filled.Folder, contentDescription = "Move to folder")
+                    }
                     IconButton(onClick = onZip, modifier = Modifier.testTag("batch_zip")) {
                         Icon(Icons.Filled.FolderZip, contentDescription = "Compress to ZIP")
                     }
@@ -684,6 +690,10 @@ fun FilePreviewDialog(
     onEncryptOrDecrypt: () -> Unit,
     onExtractArchive: () -> Unit,
     onCompressZip: () -> Unit,
+    onRename: () -> Unit = {},
+    onMakeCopy: () -> Unit = {},
+    onCopyTo: () -> Unit = {},
+    onMoveTo: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
@@ -706,7 +716,7 @@ fun FilePreviewDialog(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${item.file.mimeType} · ${formatBytes(item.file.sizeBytes)}".uppercase(),
+                    text = "${item.file.mimeType} / ${formatBytes(item.file.sizeBytes)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -773,7 +783,7 @@ fun FilePreviewDialog(
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "SOURCE: ${item.file.parentPath}".uppercase(),
+                        text = "Location: ${item.file.parentPath}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -827,18 +837,20 @@ fun FilePreviewDialog(
                     }
                 }
 
-                Text("TAGS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    allTags.forEach { tag ->
-                        val isAttached = tag.id in attachedIds
-                        FilterChip(
-                            selected = isAttached,
-                            onClick = { onToggleTag(tag.id, !isAttached) },
-                            label = { Text(tag.name) }
-                        )
+                if (allTags.isNotEmpty()) {
+                    Text("Tags", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        allTags.forEach { tag ->
+                            val isAttached = tag.id in attachedIds
+                            FilterChip(
+                                selected = isAttached,
+                                onClick = { onToggleTag(tag.id, !isAttached) },
+                                label = { Text(tag.name) }
+                            )
+                        }
                     }
                 }
 
@@ -846,7 +858,7 @@ fun FilePreviewDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (preview.localUri != null) {
+                    if (preview.localUri != null && preview.localUri.scheme != "file") {
                         SecondaryOutlineButton(
                             onClick = {
                                 val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -858,7 +870,7 @@ fun FilePreviewDialog(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Open", maxLines = 1)
                         }
@@ -888,6 +900,66 @@ fun FilePreviewDialog(
                             Icon(Icons.Filled.FolderZip, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Zip", maxLines = 1)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SecondaryOutlineButton(
+                        onClick = onRename,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("preview_rename_btn")
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Rename", maxLines = 1)
+                    }
+                    if (!item.file.isEncrypted) {
+                        SecondaryOutlineButton(
+                            onClick = onMakeCopy,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preview_make_copy_btn")
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Make Copy", maxLines = 1)
+                        }
+                    }
+                }
+
+                if (!item.file.isEncrypted) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SecondaryOutlineButton(
+                            onClick = onCopyTo,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preview_copy_to_btn")
+                        ) {
+                            Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy To", maxLines = 1)
+                        }
+                        SecondaryOutlineButton(
+                            onClick = onMoveTo,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preview_move_to_btn")
+                        ) {
+                            Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Move To", maxLines = 1)
                         }
                     }
                 }
@@ -933,6 +1005,273 @@ fun FilePreviewDialog(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(if (item.file.isEncrypted) "Decrypt" else "Vault", maxLines = 1)
+                }
+            }
+        }
+    )
+}
+
+@Composable
+fun RenameFileDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var text by remember(currentName) { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(40.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("Rename File") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Filename") },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rename_file_input")
+            )
+        },
+        confirmButton = {
+            PrimaryCtaButton(
+                onClick = { onConfirm(text.trim()) },
+                enabled = text.isNotBlank() && text.trim() != currentName,
+                modifier = Modifier.testTag("rename_file_confirm_btn")
+            ) {
+                Text("Rename")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun DestinationFolderPickerDialog(
+    title: String,
+    confirmLabel: String,
+    loadRoots: suspend () -> List<DestinationFolderEntry>,
+    loadSubfolders: suspend (String, Boolean) -> List<DestinationFolderEntry>,
+    createSubfolder: suspend (String, Boolean, String) -> DestinationFolderEntry?,
+    onDismiss: () -> Unit,
+    onSelectDestination: (String, Boolean) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var roots by remember { mutableStateOf<List<DestinationFolderEntry>>(emptyList()) }
+    var trail by remember { mutableStateOf<List<DestinationFolderEntry>>(emptyList()) }
+    var subfolders by remember { mutableStateOf<List<DestinationFolderEntry>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var showNewSubfolder by remember { mutableStateOf(false) }
+    var newSubfolderName by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        isLoading = true
+        val rootList = loadRoots()
+        roots = rootList
+        val first = rootList.firstOrNull()
+        if (first != null) {
+            trail = listOf(first)
+            subfolders = loadSubfolders(first.pathOrUri, first.isSafUri)
+        }
+        isLoading = false
+    }
+
+    val currentDest = trail.lastOrNull()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(40.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    roots.forEach { root ->
+                        FilterChip(
+                            selected = trail.firstOrNull()?.pathOrUri == root.pathOrUri,
+                            onClick = {
+                                scope.launch {
+                                    isLoading = true
+                                    trail = listOf(root)
+                                    subfolders = loadSubfolders(root.pathOrUri, root.isSafUri)
+                                    isLoading = false
+                                }
+                            },
+                            label = { Text(root.label, maxLines = 1) }
+                        )
+                    }
+                }
+
+                if (trail.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        trail.forEachIndexed { idx, crumb ->
+                            if (idx > 0) {
+                                Text(
+                                    text = " / ",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = crumb.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (idx == trail.lastIndex) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val nextTrail = trail.take(idx + 1)
+                                        scope.launch {
+                                            isLoading = true
+                                            trail = nextTrail
+                                            subfolders = loadSubfolders(crumb.pathOrUri, crumb.isSafUri)
+                                            isLoading = false
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (showNewSubfolder && currentDest != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newSubfolderName,
+                            onValueChange = { newSubfolderName = it },
+                            label = { Text("New folder name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                val trimmed = newSubfolderName.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    scope.launch {
+                                        val created = createSubfolder(currentDest.pathOrUri, currentDest.isSafUri, trimmed)
+                                        if (created != null) {
+                                            trail = trail + created
+                                            subfolders = loadSubfolders(created.pathOrUri, created.isSafUri)
+                                            newSubfolderName = ""
+                                            showNewSubfolder = false
+                                        }
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("Create")
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 240.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isLoading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+                    } else if (subfolders.isEmpty()) {
+                        Text(
+                            text = "Files will be placed directly inside ${currentDest?.label ?: "this folder"}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        subfolders.forEachIndexed { idx, sub ->
+                            if (idx > 0) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        scope.launch {
+                                            isLoading = true
+                                            trail = trail + sub
+                                            subfolders = loadSubfolders(sub.pathOrUri, sub.isSafUri)
+                                            isLoading = false
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Filled.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = sub.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            PrimaryCtaButton(
+                onClick = {
+                    val dest = currentDest ?: return@PrimaryCtaButton
+                    onSelectDestination(dest.pathOrUri, dest.isSafUri)
+                },
+                enabled = currentDest != null,
+                modifier = Modifier.testTag("dest_picker_confirm_btn")
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                if (currentDest != null) {
+                    TextButton(onClick = { showNewSubfolder = !showNewSubfolder }) {
+                        Text("New Folder")
+                    }
                 }
             }
         }

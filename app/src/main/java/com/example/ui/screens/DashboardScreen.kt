@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,23 +19,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,16 +59,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.db.IndexedFileEntity
+import com.example.data.repo.DefragmentationResult
 import com.example.data.repo.FragmentationMetrics
 import com.example.data.repo.IoBenchmarkResult
 import com.example.data.repo.StorageHealthSummary
 import com.example.data.repo.StorageVolumeInfo
 import com.example.ui.components.GlassCard
 import com.example.ui.components.PrimaryCtaButton
+import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.categoryVisual
 import com.example.ui.components.formatBytes
-import com.example.ui.theme.CatAudio
+import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.CatDocuments
 import com.example.ui.theme.CatImages
 import com.example.ui.theme.GrayGreen
@@ -72,10 +83,14 @@ fun DashboardScreen(
     ioHistory: List<IoBenchmarkResult>,
     isBenchmarkRunning: Boolean,
     fragmentation: FragmentationMetrics?,
+    isDefragmenting: Boolean = false,
+    lastDefragResult: DefragmentationResult? = null,
     duplicates: List<IndexedFileEntity>,
     onRunBenchmark: () -> Unit,
-    onCleanCacheAndTemp: () -> Unit,
+    onDefragment: () -> Unit = {},
     onDeduplicateGroup: (List<IndexedFileEntity>) -> Unit,
+    onDeleteDuplicate: (String) -> Unit = {},
+    onRenameDuplicate: (String, String) -> Unit = { _, _ -> },
     onExploreVolume: (StorageVolumeInfo) -> Unit,
     onExploreSafUri: (Uri) -> Unit,
     onUnmountExternalTree: (String) -> Unit,
@@ -87,6 +102,7 @@ fun DashboardScreen(
 
     val dupeGroups = duplicates.groupBy { it.sha256Hash }.filter { it.value.size > 1 }.values.toList()
     val latestIo = ioHistory.lastOrNull()
+    var renameTarget by remember { mutableStateOf<IndexedFileEntity?>(null) }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -94,16 +110,21 @@ fun DashboardScreen(
         modifier = modifier.fillMaxSize()
     ) {
         item(key = "dash_header") {
-            Column {
-                Text(
-                    text = "STORAGE TELEMETRY & DIAGNOSTICS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = "Dashboard",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Capacity telemetry, I/O throughput, storage defragmentation, and duplicates",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -157,12 +178,12 @@ fun DashboardScreen(
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = "${health.healthScore}%",
+                                    text = "${health.usedPercent}%",
                                     style = MaterialTheme.typography.headlineSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = health.healthStatus.uppercase(),
+                                    text = "Used",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -175,16 +196,16 @@ fun DashboardScreen(
                         ) {
                             Text("Storage Usage", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = "${formatBytes(health.usedDeviceBytes)} / ${formatBytes(health.totalDeviceBytes)}",
+                                text = "${formatBytes(health.usedDeviceBytes)} of ${formatBytes(health.totalDeviceBytes)}",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text(
-                                text = "${formatBytes(health.availableDeviceBytes)} AVAILABLE".uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "${formatBytes(health.availableDeviceBytes)} free",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "WORKSPACE ${formatBytes(health.workspaceBytes)} · VAULT ${formatBytes(health.vaultBytes)}".uppercase(),
+                                text = "Workspace ${formatBytes(health.workspaceBytes)} / Vault ${formatBytes(health.vaultBytes)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -200,26 +221,20 @@ fun DashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "READ / WRITE THROUGHPUT",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "I/O Speed Telemetry",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = "I/O Speed Telemetry",
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             Spacer(Modifier.width(8.dp))
                             SecondaryOutlineButton(
                                 onClick = onRunBenchmark,
@@ -234,24 +249,40 @@ fun DashboardScreen(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MetricPill(
-                                label = "SEQ READ",
-                                value = latestIo?.let { String.format(Locale.US, "%.0f MB/s", it.readSpeedMbPs) } ?: "—",
+                            TelemetryStatColumn(
+                                label = "Seq Read",
+                                value = latestIo?.let { String.format(Locale.US, "%.0f MB/s", it.readSpeedMbPs) } ?: "--",
                                 accent = CatImages,
                                 modifier = Modifier.weight(1f)
                             )
-                            MetricPill(
-                                label = "SEQ WRITE",
-                                value = latestIo?.let { String.format(Locale.US, "%.0f MB/s", it.writeSpeedMbPs) } ?: "—",
+                            VerticalDivider(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .padding(horizontal = 6.dp),
+                                color = GrayGreen.copy(alpha = 0.30f)
+                            )
+                            TelemetryStatColumn(
+                                label = "Seq Write",
+                                value = latestIo?.let { String.format(Locale.US, "%.0f MB/s", it.writeSpeedMbPs) } ?: "--",
                                 accent = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f)
                             )
-                            MetricPill(
-                                label = "SEEK LATENCY",
-                                value = latestIo?.let { String.format(Locale.US, "%.2f ms", it.randomAccessLatencyMs) } ?: "—",
+                            VerticalDivider(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .padding(horizontal = 6.dp),
+                                color = GrayGreen.copy(alpha = 0.30f)
+                            )
+                            TelemetryStatColumn(
+                                label = "Seek Latency",
+                                value = latestIo?.let { String.format(Locale.US, "%.2f ms", it.randomAccessLatencyMs) } ?: "--",
                                 accent = CatDocuments,
                                 modifier = Modifier.weight(1f)
                             )
@@ -269,7 +300,7 @@ fun DashboardScreen(
                 }
             }
 
-            // Fragmentation Gauge & Scatter Metrics Card
+            // Fragmentation Analysis & Real Storage Defragmentation Card
             if (fragmentation != null) {
                 item(key = "dash_fragmentation") {
                     val fragColor = when {
@@ -323,7 +354,7 @@ fun DashboardScreen(
                                             color = fragColor
                                         )
                                         Text(
-                                            text = "FRAG",
+                                            text = "Scatter",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -335,25 +366,61 @@ fun DashboardScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "FRAGMENTATION ANALYSIS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
                                         text = fragmentation.scatterStatus,
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "${fragmentation.smallFileRatioPercent}% small files (<16 KB) · Depth ${fragmentation.maxDirectoryDepth}",
+                                        text = "${fragmentation.dbFreelistPercent}% SQLite free pages / ${fragmentation.smallFileRatioPercent}% small objects",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = "AVG OBJECT ${formatBytes(fragmentation.avgFileSizeBytes)} · ${fragmentation.totalIndexedCount} FILES".uppercase(),
+                                        text = "Avg ${formatBytes(fragmentation.avgFileSizeBytes)} across ${fragmentation.totalIndexedCount} files (depth ${fragmentation.maxDirectoryDepth})",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = fragColor
                                     )
+                                }
+                            }
+
+                            if (isDefragmenting) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                )
+                            }
+
+                            lastDefragResult?.let { res ->
+                                Text(
+                                    text = "Last pass: compacted ${res.filesCompacted} files, freed ${res.dbPagesFreed} SQLite pages (${res.beforePercent}% to ${res.afterPercent}%)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Rewrites workspace files sequentially and vacuums the index database.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                PrimaryCtaButton(
+                                    onClick = onDefragment,
+                                    enabled = !isDefragmenting,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier.testTag("defragment_btn")
+                                ) {
+                                    Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isDefragmenting) "Running..." else "Defragment", maxLines = 1)
                                 }
                             }
                         }
@@ -377,19 +444,21 @@ fun DashboardScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
+                                                    .width(10.dp)
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
                                                     .background(color)
                                             )
                                             Spacer(Modifier.width(8.dp))
                                             Text("${stat.category} (${stat.fileCount})", style = MaterialTheme.typography.bodySmall)
                                         }
-                                        Text(formatBytes(stat.totalBytes).uppercase(), style = MaterialTheme.typography.labelSmall)
+                                        Text(formatBytes(stat.totalBytes), style = MaterialTheme.typography.labelSmall)
                                     }
                                     LinearProgressIndicator(
                                         progress = { (stat.totalBytes.toFloat() / maxBytes).coerceIn(0.03f, 1f) },
@@ -406,37 +475,6 @@ fun DashboardScreen(
                 }
             }
 
-            item(key = "dash_optimizer") {
-                GlassCard(shape = RoundedCornerShape(40.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(22.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Temp & Cache Optimizer", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                text = "${formatBytes(health.cacheReclaimableBytes)} reclaimable cache & temp artifacts",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        PrimaryCtaButton(
-                            onClick = onCleanCacheAndTemp,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            modifier = Modifier.testTag("clean_cache_btn")
-                        ) {
-                            Icon(Icons.Filled.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Optimize", maxLines = 1)
-                        }
-                    }
-                }
-            }
-
             item(key = "dash_volumes_explore") {
                 GlassCard(shape = RoundedCornerShape(40.dp)) {
                     Column(
@@ -448,19 +486,13 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "MEMORY EXAMINATION",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Volumes & Storage",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = "Volumes & Storage",
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             Spacer(Modifier.width(8.dp))
                             SecondaryOutlineButton(
                                 onClick = { treePicker.launch(null) },
@@ -473,7 +505,10 @@ fun DashboardScreen(
                             }
                         }
 
-                        health.volumes.forEach { vol ->
+                        health.volumes.forEachIndexed { idx, vol ->
+                            if (idx > 0) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                            }
                             val usedVolRatio = if (vol.totalBytes > 0) {
                                 ((vol.totalBytes - vol.availableBytes).toFloat() / vol.totalBytes).coerceIn(0f, 1f)
                             } else 0f
@@ -493,11 +528,11 @@ fun DashboardScreen(
                                         Column {
                                             Text(vol.label, style = MaterialTheme.typography.titleSmall)
                                             Text(
-                                                text = (if (vol.totalBytes > 0) {
+                                                text = if (vol.totalBytes > 0) {
                                                     "${formatBytes(vol.availableBytes)} free of ${formatBytes(vol.totalBytes)}"
                                                 } else {
-                                                    "External Memory Tree"
-                                                }).uppercase(),
+                                                    "External memory folder"
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -541,12 +576,20 @@ fun DashboardScreen(
         }
 
         item(key = "duplicates_header") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = "SHA-256 DUPLICATE FINDER (${dupeGroups.size} GROUP(S))",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Duplicate Finder",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "${dupeGroups.size} SHA-256 duplicate group(s) detected for side-by-side review",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -554,22 +597,20 @@ fun DashboardScreen(
 
         if (dupeGroups.isEmpty()) {
             item(key = "no_duplicates") {
-                GlassCard(shape = RoundedCornerShape(24.dp), shadowElevation = 10.dp) {
-                    Text(
-                        text = "No byte-identical duplicate files detected across your indexed storage.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(18.dp)
-                    )
-                }
+                Text(
+                    text = "No byte-identical duplicate files found across your indexed storage.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                )
             }
         } else {
             items(dupeGroups, key = { it.first().sha256Hash }) { group ->
                 val reclaimBytes = group.drop(1).sumOf { it.sizeBytes }
-                GlassCard(shape = RoundedCornerShape(24.dp), shadowElevation = 12.dp) {
+                GlassCard(shape = RoundedCornerShape(28.dp), shadowElevation = 12.dp) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -577,52 +618,152 @@ fun DashboardScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("${group.size} copies · Save ${formatBytes(reclaimBytes)}", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "SHA-256: ${group.first().sha256Hash.take(20)}...",
+                                    text = "${group.size} copies (${formatBytes(reclaimBytes)} reclaimable)",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "SHA-256 ${group.first().sha256Hash.take(18)}...",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            PrimaryCtaButton(
+                            SecondaryOutlineButton(
                                 onClick = { onDeduplicateGroup(group) },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("Deduplicate", maxLines = 1)
+                                Text("Keep First", maxLines = 1)
                             }
                         }
-                        group.forEach { copy ->
-                            Text(
-                                text = "• ${copy.displayName} (${copy.parentPath})",
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+
+                        if (group.size == 2) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                group.forEachIndexed { idx, copy ->
+                                    DuplicateCopySideCard(
+                                        copy = copy,
+                                        indexLabel = "Copy ${idx + 1}",
+                                        onRename = { renameTarget = copy },
+                                        onDelete = { onDeleteDuplicate(copy.uriString) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(group.size, key = { idx -> group[idx].uriString }) { idx ->
+                                    val copy = group[idx]
+                                    DuplicateCopySideCard(
+                                        copy = copy,
+                                        indexLabel = "Copy ${idx + 1}",
+                                        onRename = { renameTarget = copy },
+                                        onDelete = { onDeleteDuplicate(copy.uriString) },
+                                        modifier = Modifier.width(184.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+
+    renameTarget?.let { target ->
+        RenameFileDialog(
+            currentName = target.displayName,
+            onDismiss = { renameTarget = null },
+            onConfirm = { newName ->
+                onRenameDuplicate(target.uriString, newName)
+                renameTarget = null
+            }
+        )
+    }
 }
 
 @Composable
-private fun MetricPill(
+private fun DuplicateCopySideCard(
+    copy: IndexedFileEntity,
+    indexLabel: String,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .border(1.dp, GrayGreen.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = indexLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = copy.displayName,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = copy.parentPath,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${formatBytes(copy.sizeBytes)} / ${formatTimestamp(copy.lastModified)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(
+                onClick = onRename,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier.testTag("dupe_rename_${copy.displayName}")
+            ) {
+                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Rename", style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(
+                onClick = onDelete,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier.testTag("dupe_delete_${copy.displayName}")
+            ) {
+                Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Delete", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryStatColumn(
     label: String,
     value: String,
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(accent.copy(alpha = 0.12f))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+    Column(
+        modifier = modifier.padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleSmall, color = accent, maxLines = 1)
-        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleSmall, color = accent, maxLines = 1)
     }
 }
 
@@ -644,7 +785,6 @@ private fun IoThroughputChart(
             val padH = 8.dp.toPx()
             val chartH = (h - padH * 2).coerceAtLeast(10f)
 
-            // Horizontal reference lines
             listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
                 val y = padH + chartH * frac
                 drawLine(
@@ -707,17 +847,29 @@ private fun IoThroughputChart(
 
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(readColor))
-                Spacer(Modifier.width(4.dp))
-                Text("READ MB/S", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(
+                    modifier = Modifier
+                        .width(12.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(readColor)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Read MB/s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(writeColor))
-                Spacer(Modifier.width(4.dp))
-                Text("WRITE MB/S", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(
+                    modifier = Modifier
+                        .width(12.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(writeColor)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Write MB/s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.weight(1f))
-            Text("${history.size} SAMPLE(S)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${history.size} sample(s)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

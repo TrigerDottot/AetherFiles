@@ -150,9 +150,9 @@ fun VaultAuthDialog(
         )
     }
 
-    // Automatically launch biometrics if enabled (or if no custom PIN exists yet & device lock/bio is set up)
+    // Automatically launch biometrics only when biometric unlock is explicitly enabled
     LaunchedEffect(Unit) {
-        if (activity != null && bioCap.anyAvailable && (preferences.biometricEnabled || !preferences.hasVaultPin)) {
+        if (activity != null && bioCap.anyAvailable && preferences.biometricEnabled) {
             triggerBiometrics()
         }
     }
@@ -202,7 +202,7 @@ fun VaultAuthDialog(
                         .testTag("vault_auth_dialog_pin_input")
                 )
 
-                if (bioCap.anyAvailable && (preferences.biometricEnabled || !preferences.hasVaultPin)) {
+                if (bioCap.anyAvailable && preferences.biometricEnabled) {
                     SecondaryOutlineButton(
                         onClick = { triggerBiometrics() },
                         modifier = Modifier

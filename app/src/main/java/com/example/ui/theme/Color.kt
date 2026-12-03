@@ -2,13 +2,14 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Sophisticated Playful Palette
+// Sophisticated Palette (Crisp Charcoal & Cool Frost Glass)
 val Charcoal = Color(0xFF171E19)
-val CharcoalElevated = Color(0xFF212B24)
-val CharcoalCard = Color(0xFF26312A)
+val CharcoalElevated = Color(0xFF1E2721)
+val CharcoalCard = Color(0xFF253029)
 val GrayGreen = Color(0xFFB7C6C2)
 val VibrantRed = Color(0xFFCA0013)
-val OffWhite = Color(0xFFEEEBE3)
+val FrostWhite = Color(0xFFF3F6FA)
+val FrostSurfaceTint = Color(0xFFE5ECF3)
 val PureWhite = Color(0xFFFFFFFF)
 
 // Secondary Editorial Accents (for user customization presets)

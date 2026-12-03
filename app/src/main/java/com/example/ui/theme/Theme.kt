@@ -27,13 +27,13 @@ enum class AccentPreset(val label: String) {
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     DARK("Charcoal Dark"),
-    LIGHT("Off-White Light")
+    LIGHT("Frost Light")
 }
 
 enum class GlassIntensity(val label: String, val fillAlpha: Float, val borderAlpha: Float) {
-    SUBTLE("Subtle", 0.72f, 0.20f),
-    FROSTED("Frosted", 0.85f, 0.26f),
-    CRYSTAL("Crystal", 0.94f, 0.30f)
+    SUBTLE("Subtle", 0.48f, 0.24f),
+    FROSTED("Frosted", 0.66f, 0.34f),
+    CRYSTAL("Crystal", 0.84f, 0.44f)
 }
 
 @Immutable
@@ -41,6 +41,7 @@ data class LiquidGlassTokens(
     val isDark: Boolean,
     val glassSurface: Color,
     val glassSurfaceElevated: Color,
+    val glassHighlight: Color,
     val glassBorder: Color,
     val secondaryText: Color,
     val shadowColor: Color,
@@ -50,9 +51,10 @@ data class LiquidGlassTokens(
 val LocalLiquidGlass = staticCompositionLocalOf {
     LiquidGlassTokens(
         isDark = false,
-        glassSurface = PureWhite.copy(alpha = 0.85f),
-        glassSurfaceElevated = PureWhite.copy(alpha = 0.95f),
-        glassBorder = GrayGreen.copy(alpha = 0.28f),
+        glassSurface = PureWhite.copy(alpha = 0.66f),
+        glassSurfaceElevated = PureWhite.copy(alpha = 0.80f),
+        glassHighlight = PureWhite.copy(alpha = 0.55f),
+        glassBorder = GrayGreen.copy(alpha = 0.36f),
         secondaryText = Color(0xFF4F5E57),
         shadowColor = Color.Black.copy(alpha = 0.08f),
         intensity = GlassIntensity.FROSTED
@@ -101,15 +103,15 @@ fun AetherFilesTheme(
             primary = primaryColor,
             onPrimary = PureWhite,
             primaryContainer = primaryColor.copy(alpha = 0.22f),
-            onPrimaryContainer = OffWhite,
+            onPrimaryContainer = FrostWhite,
             secondary = secondaryColor,
             onSecondary = Charcoal,
             secondaryContainer = CharcoalCard,
-            onSecondaryContainer = OffWhite,
+            onSecondaryContainer = FrostWhite,
             tertiary = GrayGreen,
             onTertiary = Charcoal,
             background = Charcoal,
-            onBackground = OffWhite,
+            onBackground = FrostWhite,
             surface = CharcoalElevated,
             onSurface = PureWhite,
             surfaceVariant = CharcoalCard,
@@ -129,12 +131,12 @@ fun AetherFilesTheme(
             onSecondaryContainer = Charcoal,
             tertiary = SagePrimary,
             onTertiary = PureWhite,
-            background = OffWhite,
+            background = FrostWhite,
             onBackground = Charcoal,
             surface = PureWhite,
             onSurface = Charcoal,
-            surfaceVariant = Color(0xFFE4E0D6),
-            onSurfaceVariant = Color(0xFF53635C),
+            surfaceVariant = FrostSurfaceTint,
+            onSurfaceVariant = Color(0xFF4F5E58),
             outline = GrayGreen.copy(alpha = 0.45f),
             error = VibrantRed,
             onError = PureWhite
@@ -145,7 +147,8 @@ fun AetherFilesTheme(
         LiquidGlassTokens(
             isDark = true,
             glassSurface = CharcoalElevated.copy(alpha = glassIntensity.fillAlpha),
-            glassSurfaceElevated = CharcoalCard.copy(alpha = (glassIntensity.fillAlpha + 0.08f).coerceAtMost(0.98f)),
+            glassSurfaceElevated = CharcoalCard.copy(alpha = (glassIntensity.fillAlpha + 0.12f).coerceAtMost(0.94f)),
+            glassHighlight = GrayGreen.copy(alpha = 0.16f),
             glassBorder = GrayGreen.copy(alpha = glassIntensity.borderAlpha),
             secondaryText = GrayGreen,
             shadowColor = Color.Black.copy(alpha = 0.28f),
@@ -155,9 +158,10 @@ fun AetherFilesTheme(
         LiquidGlassTokens(
             isDark = false,
             glassSurface = PureWhite.copy(alpha = glassIntensity.fillAlpha),
-            glassSurfaceElevated = PureWhite.copy(alpha = (glassIntensity.fillAlpha + 0.08f).coerceAtMost(0.98f)),
+            glassSurfaceElevated = PureWhite.copy(alpha = (glassIntensity.fillAlpha + 0.14f).coerceAtMost(0.95f)),
+            glassHighlight = PureWhite.copy(alpha = 0.72f),
             glassBorder = GrayGreen.copy(alpha = glassIntensity.borderAlpha),
-            secondaryText = Color(0xFF53635C),
+            secondaryText = Color(0xFF4F5E58),
             shadowColor = Color.Black.copy(alpha = 0.08f),
             intensity = glassIntensity
         )

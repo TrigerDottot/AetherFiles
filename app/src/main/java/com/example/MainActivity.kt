@@ -12,6 +12,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -77,8 +78,10 @@ import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.ui.AetherViewModel
+import com.example.ui.components.DestinationFolderPickerDialog
 import com.example.ui.components.FilePreviewDialog
 import com.example.ui.components.LiquidGlassBackground
+import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.VaultAuthDialog
 import com.example.ui.screens.ConnectSyncScreen
 import com.example.ui.screens.DashboardScreen
@@ -396,11 +399,16 @@ private fun AetherRootShell(
     val ioHistory by viewModel.ioBenchmarkHistory.collectAsStateWithLifecycle()
     val isBenchmarkRunning by viewModel.isBenchmarkRunning.collectAsStateWithLifecycle()
     val fragmentation by viewModel.fragmentationMetrics.collectAsStateWithLifecycle()
+    val isDefragmenting by viewModel.isDefragmenting.collectAsStateWithLifecycle()
+    val lastDefragResult by viewModel.lastDefragResult.collectAsStateWithLifecycle()
     val duplicates by viewModel.duplicates.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val hasAllFilesPermission by viewModel.hasAllFilesPermission.collectAsStateWithLifecycle()
+
+    var renameTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var destPickerRequest by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
 
     val pickerFilteredFiles = remember(files, pickerRequest) {
         if (!pickerRequest.isActive) {
@@ -457,7 +465,9 @@ private fun AetherRootShell(
                 if (!useNavRail) {
                     NavigationBar(
                         containerColor = glass.glassSurfaceElevated,
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        modifier = Modifier
+                            .border(0.5.dp, glass.glassBorder)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
                     ) {
                         TopTabs.forEach { tab ->
                             val selected = currentDest?.hasRoute(tab.route::class) == true
@@ -490,6 +500,7 @@ private fun AetherRootShell(
                         modifier = Modifier
                             .fillMaxHeight()
                             .width(84.dp)
+                            .border(0.5.dp, glass.glassBorder)
                     ) {
                         TopTabs.forEach { tab ->
                             val selected = currentDest?.hasRoute(tab.route::class) == true
@@ -601,6 +612,14 @@ private fun AetherRootShell(
                                 onClearSelection = viewModel::clearSelection,
                                 onBatchTag = viewModel::batchAssignTag,
                                 onBatchAddToFolder = viewModel::addSelectedToCustomFolder,
+                                onBatchCopyTo = {
+                                    val uris = selectedUris.toList()
+                                    if (uris.isNotEmpty()) destPickerRequest = uris to false
+                                },
+                                onBatchMoveTo = {
+                                    val uris = selectedUris.toList()
+                                    if (uris.isNotEmpty()) destPickerRequest = uris to true
+                                },
                                 onBatchZip = viewModel::batchCreateZip,
                                 onBatchEncrypt = viewModel::batchEncryptSelected,
                                 onBatchDelete = viewModel::batchDeleteSelected
@@ -628,7 +647,11 @@ private fun AetherRootShell(
                                     }
                                 },
                                 onDecryptToWorkspace = { uriString ->
-                                    pendingVaultAction = ProtectedVaultAction.DecryptToWorkspace(uriString)
+                                    if (prefs.isVaultAuthRequired) {
+                                        pendingVaultAction = ProtectedVaultAction.DecryptToWorkspace(uriString)
+                                    } else {
+                                        viewModel.decryptVaultItemToWorkspace(uriString)
+                                    }
                                 }
                             )
                         }
@@ -661,10 +684,14 @@ private fun AetherRootShell(
                                 ioHistory = ioHistory,
                                 isBenchmarkRunning = isBenchmarkRunning,
                                 fragmentation = fragmentation,
+                                isDefragmenting = isDefragmenting,
+                                lastDefragResult = lastDefragResult,
                                 duplicates = duplicates,
                                 onRunBenchmark = viewModel::runIoBenchmark,
-                                onCleanCacheAndTemp = viewModel::cleanCacheAndTemp,
+                                onDefragment = viewModel::defragmentStorage,
                                 onDeduplicateGroup = viewModel::deduplicateGroup,
+                                onDeleteDuplicate = viewModel::deleteSingleDuplicate,
+                                onRenameDuplicate = viewModel::renameFile,
                                 onExploreVolume = { vol ->
                                     viewModel.exploreVolume(vol)
                                     navigateToTab(FilesRoute)
@@ -713,7 +740,11 @@ private fun AetherRootShell(
                 if (preview.file.file.isEncrypted) {
                     val uriStr = preview.file.file.uriString
                     viewModel.closePreview()
-                    pendingVaultAction = ProtectedVaultAction.DecryptToWorkspace(uriStr)
+                    if (prefs.isVaultAuthRequired) {
+                        pendingVaultAction = ProtectedVaultAction.DecryptToWorkspace(uriStr)
+                    } else {
+                        viewModel.decryptVaultItemToWorkspace(uriStr)
+                    }
                 } else {
                     viewModel.encryptSingleFile(preview.file.file.uriString)
                     viewModel.closePreview()
@@ -725,9 +756,52 @@ private fun AetherRootShell(
                 viewModel.compressSingleOrFolder(preview.file.file.uriString, "$baseName.zip")
                 viewModel.closePreview()
             },
+            onRename = {
+                renameTarget = preview.file.file.uriString to preview.file.file.displayName
+            },
+            onMakeCopy = {
+                viewModel.makeFileCopy(preview.file.file.uriString)
+            },
+            onCopyTo = {
+                destPickerRequest = listOf(preview.file.file.uriString) to false
+            },
+            onMoveTo = {
+                destPickerRequest = listOf(preview.file.file.uriString) to true
+            },
             onDelete = {
                 viewModel.deleteSingleFile(preview.file.file.uriString)
                 viewModel.closePreview()
+            }
+        )
+    }
+
+    renameTarget?.let { (uriStr, currentName) ->
+        RenameFileDialog(
+            currentName = currentName,
+            onDismiss = { renameTarget = null },
+            onConfirm = { newName ->
+                viewModel.renameFile(uriStr, newName)
+                renameTarget = null
+            }
+        )
+    }
+
+    destPickerRequest?.let { (targetUris, isMove) ->
+        DestinationFolderPickerDialog(
+            title = if (isMove) "Move ${targetUris.size} item(s) to" else "Copy ${targetUris.size} item(s) to",
+            confirmLabel = if (isMove) "Move Here" else "Copy Here",
+            loadRoots = viewModel::loadDestinationRoots,
+            loadSubfolders = viewModel::loadDestinationSubfolders,
+            createSubfolder = viewModel::createDestinationSubfolder,
+            onDismiss = { destPickerRequest = null },
+            onSelectDestination = { destPathOrUri, isSaf ->
+                viewModel.copyOrMoveFiles(
+                    uris = targetUris,
+                    destPathOrUri = destPathOrUri,
+                    isSafDest = isSaf,
+                    move = isMove
+                )
+                destPickerRequest = null
             }
         )
     }

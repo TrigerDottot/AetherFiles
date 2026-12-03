@@ -40,6 +40,10 @@ interface AetherDao {
     @Query("SELECT * FROM indexed_files WHERE isHiddenOrTemp = 0")
     suspend fun getAllVisibleFilesSnapshot(): List<IndexedFileEntity>
 
+    @Transaction
+    @Query("SELECT * FROM indexed_files WHERE isHiddenOrTemp = 0")
+    suspend fun getAllVisibleFilesWithTagsSnapshot(): List<FileWithTags>
+
     @Query("SELECT * FROM indexed_files")
     suspend fun getAllFilesSnapshot(): List<IndexedFileEntity>
 
@@ -126,6 +130,9 @@ interface AetherDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addFileToCustomFolder(ref: CustomFolderItemCrossRef)
+
+    @Query("UPDATE custom_folder_items SET uriString = :newUri WHERE uriString = :oldUri")
+    suspend fun updateCustomFolderItemUri(oldUri: String, newUri: String)
 
     @Query("DELETE FROM custom_folder_items WHERE folderId = :folderId AND uriString = :uriString")
     suspend fun removeFileFromCustomFolder(folderId: Long, uriString: String)

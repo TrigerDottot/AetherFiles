@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">AetherFiles</string>
-    <string name="widget_description">Real-time storage health, customizable folder &amp; MIME filter, and one-tap recent file access.</string>
+    <string name="widget_description">Live storage health, customizable folder &amp; MIME filter, and one-tap recent file access.</string>
     <string name="nav_files">Files</string>
     <string name="nav_vault">Vault</string>
     <string name="nav_sync">Connect</string>

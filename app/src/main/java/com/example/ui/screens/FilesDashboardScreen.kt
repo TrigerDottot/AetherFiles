@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AllInbox
@@ -91,6 +90,7 @@ import com.example.data.db.IndexedFileEntity
 import com.example.data.db.MountedRootEntity
 import com.example.data.db.TagEntity
 import com.example.data.mime.FileCategory
+import com.example.data.mime.MimeDetector
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
@@ -177,6 +177,8 @@ fun FilesDashboardScreen(
     onClearSelection: () -> Unit,
     onBatchTag: (Long) -> Unit,
     onBatchAddToFolder: (Long) -> Unit,
+    onBatchCopyTo: () -> Unit = {},
+    onBatchMoveTo: () -> Unit = {},
     onBatchZip: (String, Int) -> Unit,
     onBatchEncrypt: () -> Unit,
     onBatchDelete: () -> Unit,
@@ -356,16 +358,6 @@ fun FilesDashboardScreen(
                         }
                         Column {
                             Text(
-                                text = when {
-                                    activeFolder != null -> "CUSTOM FOLDER"
-                                    isCloudMode -> "CLOUD SOURCE"
-                                    isDirectoryMode -> "STORAGE BROWSER"
-                                    else -> "ALL STORAGE SOURCES"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
                                 text = activeFolder?.folder?.name
                                     ?: browseTrail.lastOrNull()?.label
                                     ?: activeSource.label,
@@ -374,6 +366,19 @@ fun FilesDashboardScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val subtitleText = when {
+                                activeFolder != null -> "Custom folder"
+                                isCloudMode -> "Cloud source"
+                                isDirectoryMode -> "Folder browser"
+                                else -> null
+                            }
+                            if (subtitleText != null) {
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
 
@@ -492,11 +497,10 @@ fun FilesDashboardScreen(
                     ) {
                         browseTrail.forEachIndexed { idx, crumb ->
                             if (idx > 0) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                Text(
+                                    text = " / ",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Text(
@@ -723,60 +727,68 @@ fun FilesDashboardScreen(
                                 val nodeUri = node.fileItem?.file?.uriString
                                     ?: node.localPath?.let { Uri.fromFile(File(it)).toString() }
                                     ?: node.id
-                                BrowserNodeCard(
-                                    node = node,
-                                    isSelected = nodeUri in selectedUris,
-                                    onTap = {
-                                        when {
-                                            node.isDirectory && selectedUris.isEmpty() -> onNavigateIntoFolder(node)
-                                            node.isDirectory -> onToggleFolderOrFileSelection(nodeUri, onFileLongPress, node)
-                                            else -> {
-                                                val item = node.fileItem ?: FileWithTags(
-                                                    IndexedFileEntity(
-                                                        uriString = nodeUri,
-                                                        displayName = node.name,
-                                                        parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
-                                                        sourceType = "DEVICE_STORAGE",
-                                                        sourceId = "browse",
-                                                        mimeType = node.mimeType,
-                                                        category = FileCategory.OTHER.name,
-                                                        sizeBytes = node.sizeBytes,
-                                                        lastModified = node.lastModified,
-                                                        lastAccessedAt = node.lastModified,
-                                                        sha256Hash = "",
-                                                        isEncrypted = false,
-                                                        isStarred = false,
-                                                        isHiddenOrTemp = false
-                                                    ),
-                                                    emptyList()
-                                                )
-                                                onFileTap(item)
+                                if (node.isDirectory) {
+                                    BrowserNodeCard(
+                                        node = node,
+                                        isSelected = nodeUri in selectedUris,
+                                        onTap = {
+                                            if (selectedUris.isEmpty()) {
+                                                onNavigateIntoFolder(node)
+                                            } else {
+                                                onToggleFolderOrFileSelection(nodeUri, onFileLongPress, node)
+                                            }
+                                        },
+                                        onLongPress = {
+                                            onToggleFolderOrFileSelection(nodeUri, onFileLongPress, node)
+                                        }
+                                    )
+                                } else {
+                                    val resolvedItem = node.fileItem ?: FileWithTags(
+                                        IndexedFileEntity(
+                                            uriString = nodeUri,
+                                            displayName = node.name,
+                                            parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
+                                            sourceType = "DEVICE_STORAGE",
+                                            sourceId = "browse",
+                                            mimeType = node.mimeType,
+                                            category = MimeDetector.categorize(node.mimeType, node.name, false).name,
+                                            sizeBytes = node.sizeBytes,
+                                            lastModified = node.lastModified,
+                                            lastAccessedAt = node.lastModified,
+                                            sha256Hash = "",
+                                            isEncrypted = false,
+                                            isStarred = false,
+                                            isHiddenOrTemp = false
+                                        ),
+                                        emptyList()
+                                    )
+                                    FileRowCard(
+                                        item = resolvedItem,
+                                        isSelected = resolvedItem.file.uriString in selectedUris,
+                                        isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
+                                        rightAction = preferences.rightSwipeAction,
+                                        leftAction = preferences.leftSwipeAction,
+                                        onTap = { onFileTap(resolvedItem) },
+                                        onLongPress = { onFileLongPress(resolvedItem) },
+                                        onStarToggle = { onToggleStar(resolvedItem) },
+                                        onRightGesture = {
+                                            when (preferences.rightSwipeAction) {
+                                                SwipeGestureAction.STAR -> onToggleStar(resolvedItem)
+                                                SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(resolvedItem.file.uriString)
+                                                SwipeGestureAction.TAG_QUICK -> quickTagTargetUri = resolvedItem.file.uriString
+                                                SwipeGestureAction.NONE -> {}
+                                            }
+                                        },
+                                        onLeftGesture = {
+                                            when (preferences.leftSwipeAction) {
+                                                SwipeGestureAction.STAR -> onToggleStar(resolvedItem)
+                                                SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(resolvedItem.file.uriString)
+                                                SwipeGestureAction.TAG_QUICK -> quickTagTargetUri = resolvedItem.file.uriString
+                                                SwipeGestureAction.NONE -> {}
                                             }
                                         }
-                                    },
-                                    onLongPress = {
-                                        val targetItem = node.fileItem ?: FileWithTags(
-                                            IndexedFileEntity(
-                                                uriString = nodeUri,
-                                                displayName = node.name,
-                                                parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
-                                                sourceType = "DEVICE_STORAGE",
-                                                sourceId = "browse",
-                                                mimeType = node.mimeType,
-                                                category = FileCategory.OTHER.name,
-                                                sizeBytes = node.sizeBytes,
-                                                lastModified = node.lastModified,
-                                                lastAccessedAt = node.lastModified,
-                                                sha256Hash = "",
-                                                isEncrypted = false,
-                                                isStarred = false,
-                                                isHiddenOrTemp = false
-                                            ),
-                                            emptyList()
-                                        )
-                                        onFileLongPress(targetItem)
-                                    }
-                                )
+                                    )
+                                }
                             }
                         }
                     }
@@ -876,15 +888,6 @@ fun FilesDashboardScreen(
                                         modifier = Modifier.padding(22.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = "STORAGE ACCESS RUNDOWN",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
                                         Text("See all your device files", style = MaterialTheme.typography.titleLarge)
                                         Text(
                                             text = "Grant All Files Access to browse device folders, detect duplicates, compress ZIP/extract RAR, and pick any file from other apps.",
@@ -932,11 +935,11 @@ fun FilesDashboardScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column {
-                                                    Text("STORAGE HEALTH", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    Text("${storageHealth.healthScore}% · ${storageHealth.healthStatus}", style = MaterialTheme.typography.titleLarge)
+                                                    Text("Device Storage", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text("${storageHealth.usedPercent}% used — ${storageHealth.healthStatus}", style = MaterialTheme.typography.titleLarge)
                                                 }
                                                 Text(
-                                                    text = "${formatBytes(storageHealth.availableDeviceBytes)} FREE",
+                                                    text = "${formatBytes(storageHealth.availableDeviceBytes)} free",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
@@ -951,7 +954,7 @@ fun FilesDashboardScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "${storageHealth.volumes.size} VOLUME(S) · VAULT ${formatBytes(storageHealth.vaultBytes)}".uppercase(),
+                                                    text = "${storageHealth.volumes.size} volumes / Vault ${formatBytes(storageHealth.vaultBytes)}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.weight(1f)
@@ -976,8 +979,8 @@ fun FilesDashboardScreen(
                                 item(key = "recent_module") {
                                     Column(modifier = Modifier.padding(bottom = 14.dp)) {
                                         Text(
-                                            text = "RECENT FILES",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "Recent Files",
+                                            style = MaterialTheme.typography.titleSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(bottom = 8.dp)
                                         )
@@ -1022,7 +1025,7 @@ fun FilesDashboardScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("CUSTOM FOLDERS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("Custom Folders", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             TextButton(onClick = { showNewFolderDialog = true }) {
                                                 Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
@@ -1119,8 +1122,8 @@ fun FilesDashboardScreen(
                         } else {
                             item(key = "files_section_header") {
                                 Text(
-                                    text = if (activeFolder != null) "FOLDER CONTENTS" else "INDEXED FILES (${files.size})",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = if (activeFolder != null) "Folder Contents" else "Indexed Files (${files.size})",
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(bottom = 6.dp)
                                 )
@@ -1171,6 +1174,8 @@ fun FilesDashboardScreen(
                     onClear = onClearSelection,
                     onTag = { showBatchTagPicker = true },
                     onAddToFolder = { showBatchFolderPicker = true },
+                    onCopyTo = onBatchCopyTo,
+                    onMoveTo = onBatchMoveTo,
                     onZip = { showZipDialog = true },
                     onEncrypt = onBatchEncrypt,
                     onDelete = onBatchDelete

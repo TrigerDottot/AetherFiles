@@ -688,9 +688,9 @@ class DlnaMediaService : Service() {
         }.joinToString("")
         return """<!doctype html>
 <html><head><meta charset="utf-8"><title>AetherFiles DLNA Media Server</title></head>
-<body style="font-family:sans-serif;background:#171e19;color:#eeebe3;padding:24px;">
+<body style="font-family:sans-serif;background:#131916;color:#f3f6fa;padding:24px;">
 <h2>AetherFiles Media Server</h2>
-<p>Sharing ${catalog.size} media item(s) · <a href="$baseUrl/device.xml" style="color:#ca0013;">device.xml</a></p>
+<p>Sharing ${catalog.size} media item(s) — <a href="$baseUrl/device.xml" style="color:#ca0013;">device.xml</a></p>
 <ul>$rows</ul>
 </body></html>"""
     }
