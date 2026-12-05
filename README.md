@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/src/main/res/drawable/ic_aether_logo_1796207876310.jpg" alt="AetherFiles Logo" width="112" style="border-radius: 24px;" />
+<img src="app/src/main/res/drawable/aether_peach_monogram.png" alt="AetherFiles Logo" width="112" style="border-radius: 24px;" />
 
 # AetherFiles
 
