@@ -8,17 +8,20 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -74,10 +77,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.ads.AnchoredAdaptiveBannerSlot
+import com.example.ads.NativeAdPlacement
 import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.ui.AetherViewModel
+import com.example.ui.components.AetherMotion
 import com.example.ui.components.DestinationFolderPickerDialog
 import com.example.ui.components.FilePreviewDialog
 import com.example.ui.components.LiquidGlassBackground
@@ -86,9 +92,11 @@ import com.example.ui.components.VaultAuthDialog
 import com.example.ui.screens.ConnectSyncScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FilesDashboardScreen
+import com.example.ui.screens.ThemeCustomizerOverlay
 import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.WorkspaceSettingsScreen
 import com.example.ui.theme.AetherFilesTheme
+import com.example.ui.theme.CustomThemeOverrides
 import com.example.ui.theme.LocalLiquidGlass
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -195,10 +203,10 @@ private data class NavTab(
 )
 
 private val TopTabs = listOf(
+    NavTab(DashboardRoute, "Dashboard", Icons.Filled.Analytics, Icons.Outlined.Analytics, "nav_dashboard"),
+    NavTab(ConnectRoute, "Connect", Icons.Filled.CloudSync, Icons.Outlined.CloudSync, "nav_connect"),
     NavTab(FilesRoute, "Files", Icons.Filled.Folder, Icons.Outlined.Folder, "nav_files"),
     NavTab(VaultRoute, "Vault", Icons.Filled.Lock, Icons.Outlined.Lock, "nav_vault"),
-    NavTab(ConnectRoute, "Connect", Icons.Filled.CloudSync, Icons.Outlined.CloudSync, "nav_connect"),
-    NavTab(DashboardRoute, "Dashboard", Icons.Filled.Analytics, Icons.Outlined.Analytics, "nav_dashboard"),
     NavTab(SettingsRoute, "Studio", Icons.Filled.Tune, Icons.Outlined.Tune, "nav_settings")
 )
 
@@ -241,10 +249,22 @@ class MainActivity : FragmentActivity() {
             val scope = rememberCoroutineScope()
             val currentPicker = pickerRequestState
 
+            val customOverrides = remember(prefs) {
+                CustomThemeOverrides(
+                    backgroundColor = prefs.customBackgroundColor?.let { Color(it) },
+                    cardColor = prefs.customCardColor?.let { Color(it) },
+                    primaryColor = prefs.customPrimaryColor?.let { Color(it) },
+                    textColor = prefs.customTextColor?.let { Color(it) },
+                    iconColor = prefs.customIconColor?.let { Color(it) },
+                    borderColor = prefs.customBorderColor?.let { Color(it) }
+                )
+            }
+
             AetherFilesTheme(
                 themeMode = prefs.themeMode,
                 accentPreset = prefs.accentPreset,
-                glassIntensity = prefs.glassIntensity
+                glassIntensity = prefs.glassIntensity,
+                customOverrides = customOverrides
             ) {
                 AetherRootShell(
                     viewModel = viewModel,
@@ -371,6 +391,8 @@ private fun AetherRootShell(
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val files by viewModel.activeFolderFiles.collectAsStateWithLifecycle()
+    val totalFilteredCount by viewModel.totalFilteredCount.collectAsStateWithLifecycle()
+    val hasMoreFiles by viewModel.hasMoreFiles.collectAsStateWithLifecycle()
     val recentFiles by viewModel.recentFiles.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
     val customFolders by viewModel.customFolders.collectAsStateWithLifecycle()
@@ -403,12 +425,24 @@ private fun AetherRootShell(
     val lastDefragResult by viewModel.lastDefragResult.collectAsStateWithLifecycle()
     val duplicates by viewModel.duplicates.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
+    val previewSiblings by viewModel.previewSiblings.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val hasAllFilesPermission by viewModel.hasAllFilesPermission.collectAsStateWithLifecycle()
+    val adsConsentState by viewModel.adsConsentState.collectAsStateWithLifecycle()
+    val dashboardNativeAd by viewModel.dashboardNativeAd.collectAsStateWithLifecycle()
+    val connectNativeAd by viewModel.connectNativeAd.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        val activity = context as? Activity
+        if (activity != null) {
+            viewModel.gatherAdConsentAndInit(activity)
+        }
+    }
 
     var renameTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var destPickerRequest by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
+    var showThemeCustomizer by remember { mutableStateOf(false) }
 
     val pickerFilteredFiles = remember(files, pickerRequest) {
         if (!pickerRequest.isActive) {
@@ -443,6 +477,11 @@ private fun AetherRootShell(
         wasOnVaultTab = isOnVaultTab
     }
     val useNavRail = widthSizeClass != WindowWidthSizeClass.Compact
+    val isProtectedAdFreeFlow = isOnVaultTab ||
+        pickerRequest.isActive ||
+        previewState != null ||
+        showThemeCustomizer
+    val showAnchoredBanner = !isProtectedAdFreeFlow && selectedUris.isEmpty()
 
     fun navigateToTab(route: Any) {
         navController.navigate(route) {
@@ -463,26 +502,44 @@ private fun AetherRootShell(
             contentWindowInsets = WindowInsets.navigationBars,
             bottomBar = {
                 if (!useNavRail) {
-                    NavigationBar(
-                        containerColor = glass.glassSurfaceElevated,
-                        modifier = Modifier
-                            .border(0.5.dp, glass.glassBorder)
-                            .windowInsetsPadding(WindowInsets.navigationBars)
-                    ) {
-                        TopTabs.forEach { tab ->
-                            val selected = currentDest?.hasRoute(tab.route::class) == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label, maxLines = 1) },
-                                modifier = Modifier.testTag(tab.tag)
-                            )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        AnchoredAdaptiveBannerSlot(
+                            adUnitId = viewModel.admobBannerUnitId,
+                            isVisible = showAnchoredBanner,
+                            canRequestAds = adsConsentState.canRequestAds,
+                            isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
+                        )
+                        NavigationBar(
+                            containerColor = glass.glassSurfaceElevated,
+                            modifier = Modifier
+                                .border(0.5.dp, glass.glassBorder)
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                        ) {
+                            TopTabs.forEach { tab ->
+                                val selected = currentDest?.hasRoute(tab.route::class) == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        AnimatedContent(
+                                            targetState = selected,
+                                            transitionSpec = {
+                                                fadeIn(tween(180, easing = AetherMotion.EaseOut)) togetherWith
+                                                    fadeOut(tween(140, easing = AetherMotion.EaseOut))
+                                            },
+                                            label = "nav_icon_${tab.tag}"
+                                        ) { isSel ->
+                                            Icon(
+                                                imageVector = if (isSel) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label,
+                                                tint = if (isSel) MaterialTheme.colorScheme.primary else (glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                                            )
+                                        }
+                                    },
+                                    label = { Text(tab.label, maxLines = 1) },
+                                    modifier = Modifier.testTag(tab.tag)
+                                )
+                            }
                         }
                     }
                 }
@@ -508,10 +565,20 @@ private fun AetherRootShell(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
+                                    AnimatedContent(
+                                        targetState = selected,
+                                        transitionSpec = {
+                                            fadeIn(tween(180, easing = AetherMotion.EaseOut)) togetherWith
+                                                fadeOut(tween(140, easing = AetherMotion.EaseOut))
+                                        },
+                                        label = "rail_icon_${tab.tag}"
+                                    ) { isSel ->
+                                        Icon(
+                                            imageVector = if (isSel) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label,
+                                            tint = if (isSel) MaterialTheme.colorScheme.primary else (glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                                        )
+                                    }
                                 },
                                 label = { Text(tab.label) },
                                 modifier = Modifier.testTag(tab.tag)
@@ -520,18 +587,21 @@ private fun AetherRootShell(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = FilesRoute,
-                        enterTransition = { fadeIn(animationSpec = tween(250, easing = FastOutSlowInEasing)) },
-                        exitTransition = { fadeOut(animationSpec = tween(250, easing = FastOutSlowInEasing)) },
-                        popEnterTransition = { fadeIn(animationSpec = tween(250, easing = FastOutSlowInEasing)) },
-                        popExitTransition = { fadeOut(animationSpec = tween(250, easing = FastOutSlowInEasing)) }
-                    ) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = FilesRoute,
+                            enterTransition = { fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) },
+                            exitTransition = { fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) },
+                            popEnterTransition = { fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) },
+                            popExitTransition = { fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) }
+                        ) {
                         composable<FilesRoute> {
                             FilesDashboardScreen(
                                 files = pickerFilteredFiles,
+                                totalFilteredCount = totalFilteredCount,
+                                hasMoreFiles = hasMoreFiles,
                                 recentFiles = recentFiles,
                                 tags = tags,
                                 customFolders = customFolders,
@@ -579,14 +649,15 @@ private fun AetherRootShell(
                                     viewModel.setLayoutMode(next)
                                 },
                                 onRescan = { viewModel.rescanStorage() },
-                                onFileTap = { item ->
+                                onLoadMoreFiles = viewModel::loadMoreFiles,
+                                onFileTap = { item, siblings ->
                                     when {
                                         pickerRequest.isActive && pickerRequest.allowMultiple -> {
                                             viewModel.toggleSelection(item.file.uriString, pickerRequest.maxPickCount)
                                         }
                                         pickerRequest.isActive -> onPickSingle(item.file)
                                         selectedUris.isNotEmpty() -> viewModel.toggleSelection(item.file.uriString)
-                                        else -> viewModel.openPreview(item)
+                                        else -> viewModel.openPreview(item, siblings)
                                     }
                                 },
                                 onFileLongPress = { item ->
@@ -643,7 +714,7 @@ private fun AetherRootShell(
                                     if (pickerRequest.isActive) {
                                         onPickSingle(item.file)
                                     } else {
-                                        viewModel.openPreview(item)
+                                        viewModel.openPreview(item, vaultFiles)
                                     }
                                 },
                                 onDecryptToWorkspace = { uriString ->
@@ -665,6 +736,8 @@ private fun AetherRootShell(
                                 lanState = lanState,
                                 dlnaStatus = dlnaStatus,
                                 transferRecords = transferRecords,
+                                nativeAd = if (!isProtectedAdFreeFlow && adsConsentState.canRequestAds) connectNativeAd else null,
+                                onRequestNativeAd = { viewModel.preloadNativeAd(NativeAdPlacement.CONNECT) },
                                 onSaveConnection = viewModel::saveCloudConnection,
                                 onDeleteConnection = viewModel::deleteCloudConnection,
                                 onBrowseConnection = viewModel::browseCloudConnection,
@@ -687,11 +760,14 @@ private fun AetherRootShell(
                                 isDefragmenting = isDefragmenting,
                                 lastDefragResult = lastDefragResult,
                                 duplicates = duplicates,
+                                nativeAd = if (!isProtectedAdFreeFlow && adsConsentState.canRequestAds) dashboardNativeAd else null,
+                                onRequestNativeAd = { viewModel.preloadNativeAd(NativeAdPlacement.DASHBOARD) },
                                 onRunBenchmark = viewModel::runIoBenchmark,
                                 onDefragment = viewModel::defragmentStorage,
                                 onDeduplicateGroup = viewModel::deduplicateGroup,
                                 onDeleteDuplicate = viewModel::deleteSingleDuplicate,
                                 onRenameDuplicate = viewModel::renameFile,
+                                onPreviewDuplicate = viewModel::openPreviewEntity,
                                 onExploreVolume = { vol ->
                                     viewModel.exploreVolume(vol)
                                     navigateToTab(FilesRoute)
@@ -716,12 +792,30 @@ private fun AetherRootShell(
                                 onUpdateModules = viewModel::updateModules,
                                 onSetGestures = viewModel::setGestureActions,
                                 onUpdateWidgetConfig = viewModel::updateWidgetConfig,
+                                onSetItemsPerPage = viewModel::setItemsPerPage,
+                                onOpenColorCustomizer = { showThemeCustomizer = true },
                                 onOpenMediaPicker = {
                                     onOpenInAppMediaPicker()
                                     navigateToTab(FilesRoute)
+                                },
+                                adsConsentState = adsConsentState,
+                                onManageAdPrivacy = {
+                                    val activity = context as? Activity
+                                    if (activity != null) {
+                                        viewModel.showAdPrivacyOptions(activity)
+                                    }
                                 }
                             )
                         }
+                    }
+                    }
+                    if (useNavRail) {
+                        AnchoredAdaptiveBannerSlot(
+                            adUnitId = viewModel.admobBannerUnitId,
+                            isVisible = showAnchoredBanner,
+                            canRequestAds = adsConsentState.canRequestAds,
+                            isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
+                        )
                     }
                 }
             }
@@ -731,7 +825,11 @@ private fun AetherRootShell(
     previewState?.let { preview ->
         FilePreviewDialog(
             preview = preview,
+            siblings = previewSiblings,
             allTags = tags,
+            onSelectSibling = { sibling ->
+                viewModel.openPreview(sibling, previewSiblings)
+            },
             onDismiss = viewModel::closePreview,
             onToggleTag = { tagId, attach ->
                 viewModel.toggleTagOnFile(preview.file.file.uriString, tagId, attach)
@@ -772,6 +870,15 @@ private fun AetherRootShell(
                 viewModel.deleteSingleFile(preview.file.file.uriString)
                 viewModel.closePreview()
             }
+        )
+    }
+
+    if (showThemeCustomizer) {
+        ThemeCustomizerOverlay(
+            preferences = prefs,
+            onSetCustomColor = viewModel::setCustomColor,
+            onResetAllColors = viewModel::resetCustomColors,
+            onDismiss = { showThemeCustomizer = false }
         )
     }
 

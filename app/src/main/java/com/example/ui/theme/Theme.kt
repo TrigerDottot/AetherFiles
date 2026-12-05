@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
@@ -37,6 +38,16 @@ enum class GlassIntensity(val label: String, val fillAlpha: Float, val borderAlp
 }
 
 @Immutable
+data class CustomThemeOverrides(
+    val backgroundColor: Color? = null,
+    val cardColor: Color? = null,
+    val primaryColor: Color? = null,
+    val textColor: Color? = null,
+    val iconColor: Color? = null,
+    val borderColor: Color? = null
+)
+
+@Immutable
 data class LiquidGlassTokens(
     val isDark: Boolean,
     val glassSurface: Color,
@@ -45,7 +56,9 @@ data class LiquidGlassTokens(
     val glassBorder: Color,
     val secondaryText: Color,
     val shadowColor: Color,
-    val intensity: GlassIntensity
+    val intensity: GlassIntensity,
+    val customIconTint: Color? = null,
+    val hasCustomBackground: Boolean = false
 )
 
 val LocalLiquidGlass = staticCompositionLocalOf {
@@ -69,11 +82,15 @@ val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(40.dp)
 )
 
+private fun autoContrastOn(bg: Color): Color =
+    if (bg.luminance() < 0.45f) PureWhite else Charcoal
+
 @Composable
 fun AetherFilesTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     accentPreset: AccentPreset = AccentPreset.EDITORIAL_RED,
     glassIntensity: GlassIntensity = GlassIntensity.FROSTED,
+    customOverrides: CustomThemeOverrides = CustomThemeOverrides(),
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -84,24 +101,27 @@ fun AetherFilesTheme(
     }
 
     val context = LocalContext.current
-    val primaryColor = when (accentPreset) {
+    val basePrimary = when (accentPreset) {
         AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> VibrantRed
         AccentPreset.SAGE_CHARCOAL -> SagePrimary
         AccentPreset.SLATE_COBALT -> CobaltPrimary
     }
+    val primaryColor = customOverrides.primaryColor ?: basePrimary
+    val onPrimaryColor = if (customOverrides.primaryColor != null) autoContrastOn(primaryColor) else PureWhite
+
     val secondaryColor = when (accentPreset) {
         AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> if (darkTheme) GrayGreen else Charcoal
         AccentPreset.SAGE_CHARCOAL -> SageSecondary
         AccentPreset.SLATE_COBALT -> CobaltSecondary
     }
 
-    val colorScheme = when {
+    val baseScheme = when {
         accentPreset == AccentPreset.DYNAMIC_SYSTEM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         darkTheme -> darkColorScheme(
             primary = primaryColor,
-            onPrimary = PureWhite,
+            onPrimary = onPrimaryColor,
             primaryContainer = primaryColor.copy(alpha = 0.22f),
             onPrimaryContainer = FrostWhite,
             secondary = secondaryColor,
@@ -122,7 +142,7 @@ fun AetherFilesTheme(
         )
         else -> lightColorScheme(
             primary = primaryColor,
-            onPrimary = PureWhite,
+            onPrimary = onPrimaryColor,
             primaryContainer = primaryColor.copy(alpha = 0.10f),
             onPrimaryContainer = primaryColor,
             secondary = secondaryColor,
@@ -143,29 +163,43 @@ fun AetherFilesTheme(
         )
     }
 
-    val glassTokens = if (darkTheme) {
-        LiquidGlassTokens(
-            isDark = true,
-            glassSurface = CharcoalElevated.copy(alpha = glassIntensity.fillAlpha),
-            glassSurfaceElevated = CharcoalCard.copy(alpha = (glassIntensity.fillAlpha + 0.12f).coerceAtMost(0.94f)),
-            glassHighlight = GrayGreen.copy(alpha = 0.16f),
-            glassBorder = GrayGreen.copy(alpha = glassIntensity.borderAlpha),
-            secondaryText = GrayGreen,
-            shadowColor = Color.Black.copy(alpha = 0.28f),
-            intensity = glassIntensity
-        )
-    } else {
-        LiquidGlassTokens(
-            isDark = false,
-            glassSurface = PureWhite.copy(alpha = glassIntensity.fillAlpha),
-            glassSurfaceElevated = PureWhite.copy(alpha = (glassIntensity.fillAlpha + 0.14f).coerceAtMost(0.95f)),
-            glassHighlight = PureWhite.copy(alpha = 0.72f),
-            glassBorder = GrayGreen.copy(alpha = glassIntensity.borderAlpha),
-            secondaryText = Color(0xFF4F5E58),
-            shadowColor = Color.Black.copy(alpha = 0.08f),
-            intensity = glassIntensity
-        )
-    }
+    val finalBg = customOverrides.backgroundColor ?: baseScheme.background
+    val finalSurface = customOverrides.cardColor ?: baseScheme.surface
+    val finalOnBg = customOverrides.textColor ?: if (customOverrides.backgroundColor != null) autoContrastOn(finalBg) else baseScheme.onBackground
+    val finalOnSurface = customOverrides.textColor ?: if (customOverrides.cardColor != null) autoContrastOn(finalSurface) else baseScheme.onSurface
+    val finalOnSurfaceVar = (customOverrides.textColor ?: finalOnSurface).copy(alpha = 0.72f)
+    val finalOutline = customOverrides.borderColor?.copy(alpha = 0.48f) ?: baseScheme.outline
+
+    val colorScheme = baseScheme.copy(
+        primary = primaryColor,
+        onPrimary = onPrimaryColor,
+        primaryContainer = primaryColor.copy(alpha = if (darkTheme) 0.22f else 0.12f),
+        onPrimaryContainer = if (darkTheme) FrostWhite else primaryColor,
+        background = finalBg,
+        onBackground = finalOnBg,
+        surface = finalSurface,
+        onSurface = finalOnSurface,
+        onSurfaceVariant = finalOnSurfaceVar,
+        outline = finalOutline
+    )
+
+    val effectiveDark = finalBg.luminance() < 0.42f
+    val glassBase = customOverrides.cardColor ?: if (effectiveDark) CharcoalElevated else PureWhite
+    val elevatedBase = customOverrides.cardColor ?: if (effectiveDark) CharcoalCard else PureWhite
+    val borderBase = customOverrides.borderColor ?: GrayGreen
+
+    val glassTokens = LiquidGlassTokens(
+        isDark = effectiveDark,
+        glassSurface = glassBase.copy(alpha = glassIntensity.fillAlpha),
+        glassSurfaceElevated = elevatedBase.copy(alpha = (glassIntensity.fillAlpha + 0.14f).coerceAtMost(0.95f)),
+        glassHighlight = if (effectiveDark) borderBase.copy(alpha = 0.20f) else PureWhite.copy(alpha = 0.72f),
+        glassBorder = borderBase.copy(alpha = glassIntensity.borderAlpha),
+        secondaryText = finalOnSurfaceVar,
+        shadowColor = Color.Black.copy(alpha = if (effectiveDark) 0.28f else 0.08f),
+        intensity = glassIntensity,
+        customIconTint = customOverrides.iconColor,
+        hasCustomBackground = customOverrides.backgroundColor != null
+    )
 
     CompositionLocalProvider(LocalLiquidGlass provides glassTokens) {
         MaterialTheme(

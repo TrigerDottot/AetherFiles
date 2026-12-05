@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.ViewModule
@@ -34,7 +35,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,14 +47,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.ads.AdsConsentUiState
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
+import com.example.ui.components.AetherSwitch
 import com.example.ui.components.GlassCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.GlassIntensity
+import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.ThemeMode
 import com.example.widget.AetherWidgetReceiver
 import kotlin.math.roundToInt
@@ -72,10 +75,15 @@ fun WorkspaceSettingsScreen(
     onUpdateModules: (Boolean, Boolean, Boolean) -> Unit,
     onSetGestures: (SwipeGestureAction, SwipeGestureAction) -> Unit,
     onUpdateWidgetConfig: (String, String, Int, Boolean) -> Unit,
+    onSetItemsPerPage: (Int) -> Unit = {},
+    onOpenColorCustomizer: () -> Unit = {},
     onOpenMediaPicker: () -> Unit = {},
+    adsConsentState: AdsConsentUiState = AdsConsentUiState(),
+    onManageAdPrivacy: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val iconTint = LocalLiquidGlass.current.customIconTint ?: MaterialTheme.colorScheme.primary
     var widgetSource by remember(preferences.widgetFolderSource) { mutableStateOf(preferences.widgetFolderSource) }
     var widgetMime by remember(preferences.widgetMimeFilter) { mutableStateOf(preferences.widgetMimeFilter) }
     var widgetLimit by remember(preferences.widgetRecentLimit) { mutableFloatStateOf(preferences.widgetRecentLimit.toFloat()) }
@@ -146,7 +154,7 @@ fun WorkspaceSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = iconTint)
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
@@ -185,7 +193,7 @@ fun WorkspaceSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = iconTint)
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
@@ -219,7 +227,7 @@ fun WorkspaceSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Palette, contentDescription = null, tint = iconTint)
                         Spacer(Modifier.width(8.dp))
                         Text("Liquid Glass & Theme", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
@@ -268,6 +276,20 @@ fun WorkspaceSettingsScreen(
                             )
                         }
                     }
+
+                    PrimaryCtaButton(
+                        onClick = onOpenColorCustomizer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_color_customizer_btn")
+                    ) {
+                        Icon(Icons.Filled.Palette, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (preferences.hasCustomColors) "Customize Colors Live (Custom Active)"
+                            else "Customize Colors Live"
+                        )
+                    }
                 }
             }
         }
@@ -280,7 +302,7 @@ fun WorkspaceSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.ViewModule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.ViewModule, contentDescription = null, tint = iconTint)
                         Spacer(Modifier.width(8.dp))
                         Text("Workspace Modules", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
@@ -293,6 +315,23 @@ fun WorkspaceSettingsScreen(
                                 colors = chipColors,
                                 shape = RoundedCornerShape(24.dp),
                                 label = { Text(mode.label) }
+                            )
+                        }
+                    }
+
+                    Text("Initial page size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(25, 50, 100, 200, 500).forEach { count ->
+                            FilterChip(
+                                selected = preferences.itemsPerPage == count,
+                                onClick = { onSetItemsPerPage(count) },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(24.dp),
+                                label = { Text("$count") },
+                                modifier = Modifier.testTag("page_size_$count")
                             )
                         }
                     }
@@ -321,7 +360,7 @@ fun WorkspaceSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Swipe, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Swipe, contentDescription = null, tint = iconTint)
                         Spacer(Modifier.width(8.dp))
                         Text("Custom Swipe Gestures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
@@ -367,7 +406,7 @@ fun WorkspaceSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Widgets, contentDescription = null, tint = iconTint)
                         Spacer(Modifier.width(8.dp))
                         Text("Home Screen Widget Studio", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
@@ -446,6 +485,49 @@ fun WorkspaceSettingsScreen(
                 }
             }
         }
+
+        // Privacy & Ad Consent (UMP)
+        item(key = "privacy_consent_section") {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.PrivacyTip, contentDescription = null, tint = iconTint)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Privacy & Ad Consent",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (adsConsentState.isUsingTestIds) {
+                                    "${adsConsentState.consentStatusLabel} (Google test ad units)"
+                                } else {
+                                    adsConsentState.consentStatusLabel
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (adsConsentState.isPrivacyOptionsRequired) {
+                        Spacer(Modifier.width(8.dp))
+                        SecondaryOutlineButton(
+                            onClick = onManageAdPrivacy,
+                            modifier = Modifier.testTag("manage_ad_privacy_btn")
+                        ) {
+                            Text("Consent")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -466,6 +548,6 @@ private fun ToggleRow(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f)
         )
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        AetherSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

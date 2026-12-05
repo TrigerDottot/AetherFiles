@@ -15,4 +15,7 @@
     <string name="vault_locked_title">Encrypted Vault Locked</string>
     <string name="vault_locked_subtitle">Protected with Android Keystore AES-256-GCM hardware-backed keys.</string>
     <string name="vault_unlock">Unlock Vault</string>
+    <string name="ad_badge_label">Ad</string>
+    <string name="ad_icon_desc">Sponsored app icon</string>
+    <string name="ad_privacy_title">Privacy &amp; Ad Consent</string>
 </resources>

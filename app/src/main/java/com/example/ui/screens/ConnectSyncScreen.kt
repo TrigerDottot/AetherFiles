@@ -46,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.ads.LiquidGlassNativeAdCard
 import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
@@ -71,6 +73,7 @@ import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
 import com.example.ui.components.formatTimestamp
+import com.google.android.gms.ads.nativead.NativeAd
 
 @Composable
 fun ConnectSyncScreen(
@@ -82,6 +85,8 @@ fun ConnectSyncScreen(
     lanState: LanTransferState,
     dlnaStatus: DlnaServerStatus,
     transferRecords: List<TransferRecordEntity>,
+    nativeAd: NativeAd? = null,
+    onRequestNativeAd: () -> Unit = {},
     onSaveConnection: (CloudProvider, String, String, Int, String, String, String, Boolean) -> Unit,
     onDeleteConnection: (Long) -> Unit,
     onBrowseConnection: (CloudConnectionEntity) -> Unit,
@@ -95,6 +100,7 @@ fun ConnectSyncScreen(
     onToggleDlna: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    LaunchedEffect(Unit) { onRequestNativeAd() }
     val context = LocalContext.current
     var showAddCloudDialog by remember { mutableStateOf(false) }
     var uploadTargetConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
@@ -439,6 +445,12 @@ fun ConnectSyncScreen(
                         )
                     }
                 }
+            }
+        }
+
+        if (nativeAd != null) {
+            item(key = "connect_native_ad") {
+                LiquidGlassNativeAdCard(nativeAd = nativeAd)
             }
         }
 

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.security.CryptoManager
@@ -29,6 +30,15 @@ enum class SwipeGestureAction(val label: String) {
     NONE("Disabled")
 }
 
+enum class CustomColorSlot(val label: String, val description: String) {
+    BACKGROUND("Background", "App canvas & ambient gradient"),
+    CARD_SURFACE("Glass Cards", "Frosted surfaces & containers"),
+    PRIMARY_ACCENT("Accent & CTAs", "Primary buttons, tabs & highlights"),
+    TEXT("Text & Ink", "Headlines, filenames & labels"),
+    ICONS("Icons & Glyphs", "Toolbar, navigation & file icons"),
+    BORDERS("Borders", "Card hairlines & dividers")
+}
+
 data class WorkspacePreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.EDITORIAL_RED,
@@ -48,10 +58,26 @@ data class WorkspacePreferences(
     val widgetMimeFilter: String = "ALL", // ALL, DOCUMENTS, IMAGES, VIDEO, AUDIO, ARCHIVES
     val widgetRecentLimit: Int = 4,
     val widgetShowStorageHealth: Boolean = true,
-    val permissionRundownDismissed: Boolean = false
+    val permissionRundownDismissed: Boolean = false,
+    // Pagination & Instant Cold Start
+    val itemsPerPage: Int = 50,
+    // Live Custom Theme Colors (ARGB Long? overrides)
+    val customBackgroundColor: Long? = null,
+    val customCardColor: Long? = null,
+    val customPrimaryColor: Long? = null,
+    val customTextColor: Long? = null,
+    val customIconColor: Long? = null,
+    val customBorderColor: Long? = null
 ) {
     val hasVaultPin: Boolean get() = vaultPasscodeHash.isNotEmpty()
     val isVaultAuthRequired: Boolean get() = hasVaultPin || biometricEnabled
+    val hasCustomColors: Boolean
+        get() = customBackgroundColor != null ||
+            customCardColor != null ||
+            customPrimaryColor != null ||
+            customTextColor != null ||
+            customIconColor != null ||
+            customBorderColor != null
 }
 
 class WorkspacePreferencesRepository(private val context: Context) {
@@ -75,6 +101,13 @@ class WorkspacePreferencesRepository(private val context: Context) {
         val WIDGET_LIMIT = intPreferencesKey("widget_limit")
         val WIDGET_HEALTH = booleanPreferencesKey("widget_health")
         val PERMISSION_RUNDOWN_DISMISSED = booleanPreferencesKey("permission_rundown_dismissed")
+        val ITEMS_PER_PAGE = intPreferencesKey("items_per_page")
+        val CUSTOM_BG_COLOR = longPreferencesKey("custom_bg_color")
+        val CUSTOM_CARD_COLOR = longPreferencesKey("custom_card_color")
+        val CUSTOM_PRIMARY_COLOR = longPreferencesKey("custom_primary_color")
+        val CUSTOM_TEXT_COLOR = longPreferencesKey("custom_text_color")
+        val CUSTOM_ICON_COLOR = longPreferencesKey("custom_icon_color")
+        val CUSTOM_BORDER_COLOR = longPreferencesKey("custom_border_color")
     }
 
     val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
@@ -96,7 +129,14 @@ class WorkspacePreferencesRepository(private val context: Context) {
             widgetMimeFilter = prefs[Keys.WIDGET_MIME] ?: "ALL",
             widgetRecentLimit = prefs[Keys.WIDGET_LIMIT] ?: 4,
             widgetShowStorageHealth = prefs[Keys.WIDGET_HEALTH] ?: true,
-            permissionRundownDismissed = prefs[Keys.PERMISSION_RUNDOWN_DISMISSED] ?: false
+            permissionRundownDismissed = prefs[Keys.PERMISSION_RUNDOWN_DISMISSED] ?: false,
+            itemsPerPage = (prefs[Keys.ITEMS_PER_PAGE] ?: 50).coerceIn(20, 500),
+            customBackgroundColor = prefs[Keys.CUSTOM_BG_COLOR],
+            customCardColor = prefs[Keys.CUSTOM_CARD_COLOR],
+            customPrimaryColor = prefs[Keys.CUSTOM_PRIMARY_COLOR],
+            customTextColor = prefs[Keys.CUSTOM_TEXT_COLOR],
+            customIconColor = prefs[Keys.CUSTOM_ICON_COLOR],
+            customBorderColor = prefs[Keys.CUSTOM_BORDER_COLOR]
         )
     }
 
@@ -118,6 +158,35 @@ class WorkspacePreferencesRepository(private val context: Context) {
 
     suspend fun setShowHiddenFiles(show: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_HIDDEN] = show }
+    }
+
+    suspend fun setItemsPerPage(count: Int) {
+        context.dataStore.edit { it[Keys.ITEMS_PER_PAGE] = count.coerceIn(20, 500) }
+    }
+
+    suspend fun setCustomColor(slot: CustomColorSlot, argb: Long?) {
+        val key = when (slot) {
+            CustomColorSlot.BACKGROUND -> Keys.CUSTOM_BG_COLOR
+            CustomColorSlot.CARD_SURFACE -> Keys.CUSTOM_CARD_COLOR
+            CustomColorSlot.PRIMARY_ACCENT -> Keys.CUSTOM_PRIMARY_COLOR
+            CustomColorSlot.TEXT -> Keys.CUSTOM_TEXT_COLOR
+            CustomColorSlot.ICONS -> Keys.CUSTOM_ICON_COLOR
+            CustomColorSlot.BORDERS -> Keys.CUSTOM_BORDER_COLOR
+        }
+        context.dataStore.edit { prefs ->
+            if (argb == null) prefs.remove(key) else prefs[key] = argb
+        }
+    }
+
+    suspend fun resetCustomColors() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.CUSTOM_BG_COLOR)
+            prefs.remove(Keys.CUSTOM_CARD_COLOR)
+            prefs.remove(Keys.CUSTOM_PRIMARY_COLOR)
+            prefs.remove(Keys.CUSTOM_TEXT_COLOR)
+            prefs.remove(Keys.CUSTOM_ICON_COLOR)
+            prefs.remove(Keys.CUSTOM_BORDER_COLOR)
+        }
     }
 
     suspend fun updateModuleVisibility(recent: Boolean, folders: Boolean, storageBanner: Boolean) {

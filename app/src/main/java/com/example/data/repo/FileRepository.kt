@@ -143,6 +143,37 @@ class FileRepository(
     fun observeAllFiles(includeHidden: Boolean): Flow<List<FileWithTags>> =
         dao.observeAllFilesWithTags(includeHidden)
 
+    fun observePagedFiles(
+        includeHidden: Boolean,
+        category: FileCategory?,
+        tagId: Long?,
+        query: String,
+        limit: Int
+    ): Flow<List<FileWithTags>> {
+        val catName = category?.name
+        val cleanQuery = query.trim()
+        return if (tagId == null) {
+            dao.observeFilteredPagedFilesWithTags(includeHidden, catName, cleanQuery, limit)
+        } else {
+            dao.observeTagFilteredPagedFiles(includeHidden, tagId, catName, cleanQuery, limit)
+        }
+    }
+
+    fun observeFilteredFileCount(
+        includeHidden: Boolean,
+        category: FileCategory?,
+        tagId: Long?,
+        query: String
+    ): Flow<Int> {
+        val catName = category?.name
+        val cleanQuery = query.trim()
+        return if (tagId == null) {
+            dao.observeFilteredFileCount(includeHidden, catName, cleanQuery)
+        } else {
+            dao.observeTagFilteredFileCount(includeHidden, tagId, catName, cleanQuery)
+        }
+    }
+
     fun observeRecentFiles(limit: Int = 12): Flow<List<FileWithTags>> =
         dao.observeRecentFiles(limit)
 
@@ -166,7 +197,7 @@ class FileRepository(
 
     fun observeDuplicates(): Flow<List<IndexedFileEntity>> = dao.observeDuplicateFiles()
 
-    suspend fun initializeWorkspaceAndTags() = withContext(Dispatchers.IO) {
+    suspend fun ensureWorkspaceReadyFast() = withContext(Dispatchers.IO) {
         if (dao.countTags() == 0) {
             dao.insertTags(
                 listOf(
@@ -182,7 +213,7 @@ class FileRepository(
         File(workspaceDir, "Media").mkdirs()
         File(workspaceDir, "Archives").mkdirs()
         val guideFile = File(docsDir, "AetherFiles_QuickStart.md")
-        if (!guideFile.exists() && workspaceDir.walkTopDown().none { it.isFile }) {
+        if (!guideFile.exists() && workspaceDir.listFiles()?.all { it.isDirectory && it.list()?.isEmpty() == true } == true) {
             guideFile.writeText(
                 """
                 # Welcome to AetherFiles
@@ -194,6 +225,22 @@ class FileRepository(
                 """.trimIndent()
             )
         }
+        repairMisclassifiedOfficeRows()
+    }
+
+    suspend fun repairMisclassifiedOfficeRows() = withContext(Dispatchers.IO) {
+        val wrong = dao.getMisclassifiedZipOfficeFiles()
+        if (wrong.isEmpty()) return@withContext
+        val fixed = wrong.map { row ->
+            val fixedMime = MimeDetector.detectByExtension(row.displayName)
+            val fixedCategory = MimeDetector.categorize(fixedMime, row.displayName, row.isEncrypted)
+            row.copy(mimeType = fixedMime, category = fixedCategory.name)
+        }
+        dao.upsertFiles(fixed)
+    }
+
+    suspend fun initializeWorkspaceAndTags() = withContext(Dispatchers.IO) {
+        ensureWorkspaceReadyFast()
         rescanAllSources()
     }
 
@@ -1736,7 +1783,10 @@ class FileRepository(
         withContext(Dispatchers.IO) {
             if (!dir.exists() || !dir.isDirectory) return@withContext emptyList()
             val children = runCatching { dir.listFiles()?.toList() }.getOrNull() ?: return@withContext emptyList()
-            val existingWithTagsByUri = dao.getAllVisibleFilesWithTagsSnapshot().associateBy { it.file.uriString }
+            val childUris = children.filter { it.isFile }.map { Uri.fromFile(it).toString() }
+            val existingWithTagsByUri = childUris.chunked(400)
+                .flatMap { dao.getFilesWithTagsByUris(it) }
+                .associateBy { it.file.uriString }
             children.filter { file ->
                 showHidden || (!file.name.startsWith(".") && !MimeDetector.isHiddenOrTemp(file.name))
             }.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
@@ -1795,7 +1845,10 @@ class FileRepository(
                 ?: DocumentFile.fromSingleUri(context, docOrTreeUri)
                 ?: return@withContext emptyList()
             val children = doc.listFiles().toList()
-            val existingWithTagsByUri = dao.getAllVisibleFilesWithTagsSnapshot().associateBy { it.file.uriString }
+            val childUris = children.filter { it.isFile }.map { it.uri.toString() }
+            val existingWithTagsByUri = childUris.chunked(400)
+                .flatMap { dao.getFilesWithTagsByUris(it) }
+                .associateBy { it.file.uriString }
             children.filter { child ->
                 val name = child.name ?: return@filter false
                 showHidden || (!name.startsWith(".") && !MimeDetector.isHiddenOrTemp(name))

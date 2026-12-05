@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,14 +57,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ads.LiquidGlassNativeAdCard
 import com.example.data.db.IndexedFileEntity
 import com.example.data.repo.DefragmentationResult
 import com.example.data.repo.FragmentationMetrics
 import com.example.data.repo.IoBenchmarkResult
 import com.example.data.repo.StorageHealthSummary
 import com.example.data.repo.StorageVolumeInfo
+import com.example.ui.components.FileThumbnailBox
+import com.google.android.gms.ads.nativead.NativeAd
 import com.example.ui.components.GlassCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.RenameFileDialog
@@ -71,6 +76,7 @@ import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.categoryVisual
 import com.example.ui.components.formatBytes
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.pressScale
 import com.example.ui.theme.CatDocuments
 import com.example.ui.theme.CatImages
 import com.example.ui.theme.GrayGreen
@@ -86,16 +92,20 @@ fun DashboardScreen(
     isDefragmenting: Boolean = false,
     lastDefragResult: DefragmentationResult? = null,
     duplicates: List<IndexedFileEntity>,
+    nativeAd: NativeAd? = null,
+    onRequestNativeAd: () -> Unit = {},
     onRunBenchmark: () -> Unit,
     onDefragment: () -> Unit = {},
     onDeduplicateGroup: (List<IndexedFileEntity>) -> Unit,
     onDeleteDuplicate: (String) -> Unit = {},
     onRenameDuplicate: (String, String) -> Unit = { _, _ -> },
+    onPreviewDuplicate: (IndexedFileEntity, List<IndexedFileEntity>) -> Unit = { _, _ -> },
     onExploreVolume: (StorageVolumeInfo) -> Unit,
     onExploreSafUri: (Uri) -> Unit,
     onUnmountExternalTree: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    LaunchedEffect(Unit) { onRequestNativeAd() }
     val treePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri -> uri?.let(onExploreSafUri) }
@@ -428,6 +438,12 @@ fun DashboardScreen(
                 }
             }
 
+            if (nativeAd != null) {
+                item(key = "dash_native_ad") {
+                    LiquidGlassNativeAdCard(nativeAd = nativeAd)
+                }
+            }
+
             item(key = "dash_cat_breakdown") {
                 GlassCard(shape = RoundedCornerShape(40.dp)) {
                     Column(
@@ -645,6 +661,7 @@ fun DashboardScreen(
                                     DuplicateCopySideCard(
                                         copy = copy,
                                         indexLabel = "Copy ${idx + 1}",
+                                        onPreview = { onPreviewDuplicate(copy, group) },
                                         onRename = { renameTarget = copy },
                                         onDelete = { onDeleteDuplicate(copy.uriString) },
                                         modifier = Modifier.weight(1f)
@@ -658,9 +675,10 @@ fun DashboardScreen(
                                     DuplicateCopySideCard(
                                         copy = copy,
                                         indexLabel = "Copy ${idx + 1}",
+                                        onPreview = { onPreviewDuplicate(copy, group) },
                                         onRename = { renameTarget = copy },
                                         onDelete = { onDeleteDuplicate(copy.uriString) },
-                                        modifier = Modifier.width(184.dp)
+                                        modifier = Modifier.width(196.dp)
                                     )
                                 }
                             }
@@ -687,29 +705,51 @@ fun DashboardScreen(
 private fun DuplicateCopySideCard(
     copy: IndexedFileEntity,
     indexLabel: String,
+    onPreview: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val (catIcon, catTint) = categoryVisual(copy.category)
     Column(
         modifier = modifier
+            .pressScale()
             .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
             .border(1.dp, GrayGreen.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onPreview)
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = indexLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = copy.displayName,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FileThumbnailBox(
+                uriString = copy.uriString,
+                mimeType = copy.mimeType,
+                categoryIcon = catIcon,
+                tint = catTint,
+                isSelected = false,
+                isEncrypted = copy.isEncrypted,
+                boxSize = 52.dp,
+                cornerRadius = 14.dp
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = indexLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = copy.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         Text(
             text = copy.parentPath,
             style = MaterialTheme.typography.labelSmall,

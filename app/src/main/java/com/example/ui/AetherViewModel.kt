@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.net.Uri
 import android.os.Environment
@@ -7,7 +8,10 @@ import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AetherFilesApp
+import com.example.ads.AdsConsentUiState
+import com.example.ads.NativeAdPlacement
 import com.example.data.archive.ArchiveEntryInfo
+import com.google.android.gms.ads.nativead.NativeAd
 import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.CustomFolderWithCount
 import com.example.data.db.FileWithTags
@@ -16,6 +20,7 @@ import com.example.data.db.MountedRootEntity
 import com.example.data.db.TagEntity
 import com.example.data.db.TransferRecordEntity
 import com.example.data.mime.FileCategory
+import com.example.data.prefs.CustomColorSlot
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
@@ -38,6 +43,8 @@ import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.GlassIntensity
 import com.example.ui.theme.ThemeMode
 import com.example.widget.AetherWidget
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -172,6 +179,13 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     private val _previewState = MutableStateFlow<FilePreviewState?>(null)
     val previewState: StateFlow<FilePreviewState?> = _previewState.asStateFlow()
 
+    private val _previewSiblings = MutableStateFlow<List<FileWithTags>>(emptyList())
+    val previewSiblings: StateFlow<List<FileWithTags>> = _previewSiblings.asStateFlow()
+
+    private var previewLoadJob: Job? = null
+
+    private val _pageMultiplier = MutableStateFlow(1)
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -217,34 +231,54 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     val lanState: StateFlow<LanTransferState> = lanManager.state
     val dlnaStatus: StateFlow<DlnaServerStatus> = DlnaMediaService.status
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val rawFilesFlow = preferences.flatMapLatest { pref ->
-        repo.observeAllFiles(pref.showHiddenFiles)
-    }
+    val adsConsentState: StateFlow<AdsConsentUiState> = app.adMobCoordinator.uiState
+    val dashboardNativeAd: StateFlow<NativeAd?> = app.adMobCoordinator.dashboardNativeAd
+    val connectNativeAd: StateFlow<NativeAd?> = app.adMobCoordinator.connectNativeAd
+    val admobBannerUnitId: String get() = app.adMobCoordinator.bannerUnitId
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val filteredFiles: StateFlow<List<FileWithTags>> = combine(
-        rawFilesFlow,
+        preferences,
         _searchQuery,
         _selectedCategory,
         _selectedTagId,
+        _pageMultiplier
+    ) { pref, query, cat, tagId, mult ->
+        PagedQueryParams(
+            includeHidden = pref.showHiddenFiles,
+            category = cat,
+            tagId = tagId,
+            query = query,
+            limit = (pref.itemsPerPage * mult).coerceAtLeast(20)
+        )
+    }.flatMapLatest { p ->
+        repo.observePagedFiles(p.includeHidden, p.category, p.tagId, p.query, p.limit)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val totalFilteredCount: StateFlow<Int> = combine(
+        preferences,
+        _searchQuery,
+        _selectedCategory,
+        _selectedTagId
+    ) { pref, query, cat, tagId ->
+        PagedQueryParams(pref.showHiddenFiles, cat, tagId, query, pref.itemsPerPage)
+    }.flatMapLatest { p ->
+        repo.observeFilteredFileCount(p.includeHidden, p.category, p.tagId, p.query)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val hasMoreFiles: StateFlow<Boolean> = combine(
+        filteredFiles,
+        totalFilteredCount,
         _activeCustomFolderId
-    ) { files, query, cat, tagId, _ ->
-        files.filter { item ->
-            if (item.file.isEncrypted) return@filter false
-            val matchesQuery = query.isBlank() ||
-                item.file.displayName.contains(query, ignoreCase = true) ||
-                item.file.mimeType.contains(query, ignoreCase = true) ||
-                item.tags.any { it.name.contains(query, ignoreCase = true) }
-            val matchesCat = cat == null || item.file.category == cat.name
-            val matchesTag = tagId == null || item.tags.any { it.id == tagId }
-            matchesQuery && matchesCat && matchesTag
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    ) { list, total, customFolderId ->
+        customFolderId == null && list.size < total
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val activeFolderFiles: StateFlow<List<FileWithTags>> = _activeCustomFolderId.flatMapLatest { folderId ->
         if (folderId == null) filteredFiles else repo.observeFilesInCustomFolder(folderId)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val storageHealth: StateFlow<StorageHealthSummary?> = combine(
         repo.observeCategoryStats(),
@@ -255,18 +289,24 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     init {
+        // Fast cold-start path: initialize tags/folders & repair OOXML rows immediately without blocking UI on storage walk
         viewModelScope.launch {
+            repo.ensureWorkspaceReadyFast()
+            _hasAllFilesPermission.value = repo.hasAllFilesAccess()
+            isInitialBootComplete = true
+        }
+        // Delay heavy indexing, external root discovery, and I/O benchmark until after initial frame + cached rows render
+        viewModelScope.launch {
+            delay(1600L)
             scanMutex.withLock {
                 _isScanning.value = true
                 try {
-                    repo.initializeWorkspaceAndTags()
-                    _hasAllFilesPermission.value = repo.hasAllFilesAccess()
+                    repo.rescanAllSources()
                     _externalDiskRoots.value = repo.getDiscoverableExternalRoots().filter { it.isRemovable }
                     _existingDeviceFolders.value = repo.listExistingDeviceFolders()
                     _fragmentationMetrics.value = repo.computeFragmentationMetrics()
                 } finally {
                     _isScanning.value = false
-                    isInitialBootComplete = true
                 }
             }
             runIoBenchmarkInternal()
@@ -274,10 +314,17 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun loadMoreFiles() {
+        if (hasMoreFiles.value) {
+            _pageMultiplier.value += 1
+        }
+    }
+
     fun refreshPermissionState() {
         val granted = repo.hasAllFilesAccess()
         val changed = granted != _hasAllFilesPermission.value
         _hasAllFilesPermission.value = granted
+        if (!isInitialBootComplete && !changed) return
         viewModelScope.launch {
             val newDisks = repo.getDiscoverableExternalRoots().filter { it.isRemovable }
             val disksChanged = newDisks.map { it.sourceId } != _externalDiskRoots.value.map { it.sourceId }
@@ -305,14 +352,17 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSearchQuery(q: String) {
         _searchQuery.value = q
+        _pageMultiplier.value = 1
     }
 
     fun selectCategory(cat: FileCategory?) {
         _selectedCategory.value = if (_selectedCategory.value == cat) null else cat
+        _pageMultiplier.value = 1
     }
 
     fun selectTagFilter(tagId: Long?) {
         _selectedTagId.value = if (_selectedTagId.value == tagId) null else tagId
+        _pageMultiplier.value = 1
     }
 
     // Source Picker & Hierarchical Folder Navigation
@@ -858,16 +908,35 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun openPreview(item: FileWithTags) {
-        viewModelScope.launch {
+    fun openPreviewEntity(entity: IndexedFileEntity, siblings: List<IndexedFileEntity> = emptyList()) {
+        val wrapped = FileWithTags(entity, emptyList())
+        val wrappedSiblings = siblings.map { FileWithTags(it, emptyList()) }
+        openPreview(wrapped, wrappedSiblings)
+    }
+
+    fun openPreview(item: FileWithTags, siblings: List<FileWithTags> = emptyList()) {
+        val orderedSiblings = when {
+            siblings.isEmpty() -> _previewSiblings.value.takeIf { list ->
+                list.any { it.file.uriString == item.file.uriString }
+            } ?: listOf(item)
+            siblings.any { it.file.uriString == item.file.uriString } -> siblings
+            else -> listOf(item) + siblings
+        }
+        _previewSiblings.value = orderedSiblings
+
+        previewLoadJob?.cancel()
+        previewLoadJob = viewModelScope.launch {
             val mime = item.file.mimeType.lowercase()
             val name = item.file.displayName.lowercase()
             val isPdf = mime == "application/pdf" || name.endsWith(".pdf")
-            val isDocx = name.endsWith(".docx") || mime.contains("wordprocessingml")
+            val isDocx = name.endsWith(".docx") || name.endsWith(".odt") ||
+                mime.contains("wordprocessingml") || mime.contains("opendocument.text")
             val isAudio = mime.startsWith("audio/")
             val isVideo = mime.startsWith("video/")
-            val isArchive = name.endsWith(".zip") || name.endsWith(".rar") ||
-                mime == "application/zip" || mime.contains("rar")
+            val isArchive = !isDocx && (
+                name.endsWith(".zip") || name.endsWith(".rar") || name.endsWith(".7z") ||
+                    mime == "application/zip" || mime.contains("rar")
+                )
             val isText = mime.startsWith("text/") ||
                 mime == "application/json" ||
                 item.file.category == FileCategory.CODE.name ||
@@ -916,7 +985,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closePreview() {
+        previewLoadJob?.cancel()
         _previewState.value = null
+        _previewSiblings.value = emptyList()
         repo.clearDecryptedPreviews()
     }
 
@@ -1204,6 +1275,14 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch { prefsRepo.setAccentPreset(preset) }
     fun setGlassIntensity(intensity: GlassIntensity) = viewModelScope.launch { prefsRepo.setGlassIntensity(intensity) }
     fun setLayoutMode(mode: WorkspaceLayoutMode) = viewModelScope.launch { prefsRepo.setLayoutMode(mode) }
+    fun setItemsPerPage(count: Int) = viewModelScope.launch {
+        prefsRepo.setItemsPerPage(count)
+        _pageMultiplier.value = 1
+    }
+    fun setCustomColor(slot: CustomColorSlot, argb: Long?) = viewModelScope.launch {
+        prefsRepo.setCustomColor(slot, argb)
+    }
+    fun resetCustomColors() = viewModelScope.launch { prefsRepo.resetCustomColors() }
     fun setShowHiddenFiles(show: Boolean) = viewModelScope.launch {
         prefsRepo.setShowHiddenFiles(show)
         refreshActiveDirectoryIfOpen()
@@ -1221,7 +1300,38 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun gatherAdConsentAndInit(activity: Activity) {
+        app.adMobCoordinator.gatherConsentAndInitialize(activity)
+    }
+
+    fun preloadNativeAd(placement: NativeAdPlacement) {
+        app.adMobCoordinator.preloadNativeAdIfNeeded(placement)
+    }
+
+    fun showAdPrivacyOptions(activity: Activity) {
+        app.adMobCoordinator.showPrivacyOptionsForm(activity) { err ->
+            if (err != null) {
+                _statusBanner.value = "Privacy form error: $err"
+            } else {
+                _statusBanner.value = "Ad privacy preferences updated"
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        app.adMobCoordinator.clearCachedAds()
+    }
+
     private suspend fun refreshWidget() {
         runCatching { AetherWidget().updateAll(app) }
     }
 }
+
+private data class PagedQueryParams(
+    val includeHidden: Boolean,
+    val category: FileCategory?,
+    val tagId: Long?,
+    val query: String,
+    val limit: Int
+)

@@ -1,9 +1,16 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,23 +22,98 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.GrayGreen
 import com.example.ui.theme.LocalLiquidGlass
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.log10
 import kotlin.math.pow
+
+object AetherMotion {
+    val EaseOut = CubicBezierEasing(0f, 0f, 0.2f, 1f)
+    val EaseInOut = FastOutSlowInEasing
+    const val EnterDurationMs = 220
+    const val ExitDurationMs = 176 // 20% shorter exits
+    const val DropdownDurationMs = 180 // within 150-250ms
+    const val MoveDurationMs = 240
+    const val StaggerStepMs = 30L
+}
+
+fun Modifier.pressScale(
+    enabled: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
+    targetScale: Float = 0.97f
+): Modifier = composed {
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && pressed) targetScale else 1f,
+        animationSpec = tween(durationMillis = 100, easing = AetherMotion.EaseOut),
+        label = "press_scale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+fun Modifier.staggeredEntrance(index: Int): Modifier = composed {
+    val alpha = remember { Animatable(0f) }
+    val translateY = remember { Animatable(18f) }
+    LaunchedEffect(Unit) {
+        val delayMs = (index.coerceIn(0, 10) * AetherMotion.StaggerStepMs)
+        if (delayMs > 0L) delay(delayMs)
+        alpha.animateTo(1f, animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut))
+    }
+    LaunchedEffect(Unit) {
+        val delayMs = (index.coerceIn(0, 10) * AetherMotion.StaggerStepMs)
+        if (delayMs > 0L) delay(delayMs)
+        translateY.animateTo(0f, animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut))
+    }
+    this.graphicsLayer {
+        this.alpha = alpha.value
+        this.translationY = translateY.value
+    }
+}
+
+@Composable
+fun AetherSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val stretchX = remember { Animatable(1f) }
+    LaunchedEffect(checked) {
+        stretchX.snapTo(1.12f)
+        stretchX.animateTo(1f, animationSpec = tween(180, easing = AetherMotion.EaseOut))
+    }
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        modifier = modifier.graphicsLayer { scaleX = stretchX.value }
+    )
+}
 
 @Composable
 fun LiquidGlassBackground(
@@ -40,8 +122,18 @@ fun LiquidGlassBackground(
 ) {
     val glass = LocalLiquidGlass.current
     val bgColor = MaterialTheme.colorScheme.background
-    val midTone = if (glass.isDark) Color(0xFF1B2520) else Color(0xFFE6EEF6)
-    val lowerTone = if (glass.isDark) Color(0xFF141B17) else Color(0xFFEDF2F7)
+    val midTone = when {
+        glass.hasCustomBackground && glass.isDark -> lerp(bgColor, Color.White, 0.05f)
+        glass.hasCustomBackground -> lerp(bgColor, Color.Black, 0.04f)
+        glass.isDark -> Color(0xFF1B2520)
+        else -> Color(0xFFE6EEF6)
+    }
+    val lowerTone = when {
+        glass.hasCustomBackground && glass.isDark -> lerp(bgColor, Color.Black, 0.14f)
+        glass.hasCustomBackground -> lerp(bgColor, MaterialTheme.colorScheme.primary, 0.05f)
+        glass.isDark -> Color(0xFF141B17)
+        else -> Color(0xFFEDF2F7)
+    }
 
     Box(
         modifier = modifier
@@ -91,7 +183,9 @@ fun GlassCard(
         )
     )
 
+    val interactionSource = remember { MutableInteractionSource() }
     val baseModifier = modifier
+        .then(if (onClick != null) Modifier.pressScale(interactionSource = interactionSource) else Modifier)
         .shadow(
             elevation = shadowElevation,
             shape = shape,
@@ -103,7 +197,11 @@ fun GlassCard(
         .border(width = borderWidth, brush = rimBrush, shape = shape)
 
     val finalModifier = if (onClick != null) {
-        baseModifier.clickable(onClick = onClick)
+        baseModifier.clickable(
+            interactionSource = interactionSource,
+            indication = androidx.compose.foundation.LocalIndication.current,
+            onClick = onClick
+        )
     } else {
         baseModifier
     }
@@ -123,16 +221,18 @@ fun PrimaryCtaButton(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(24.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
         ),
         contentPadding = contentPadding,
-        modifier = modifier,
+        modifier = modifier.pressScale(enabled = enabled, interactionSource = interactionSource),
         content = content
     )
 }
@@ -146,17 +246,19 @@ fun SecondaryOutlineButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val glass = LocalLiquidGlass.current
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(24.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = glass.glassSurfaceElevated,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
-        border = BorderStroke(1.dp, GrayGreen.copy(alpha = if (glass.isDark) 0.35f else 0.65f)),
+        border = BorderStroke(1.dp, glass.glassBorder.copy(alpha = if (glass.isDark) 0.45f else 0.75f)),
         contentPadding = contentPadding,
-        modifier = modifier,
+        modifier = modifier.pressScale(enabled = enabled, interactionSource = interactionSource),
         content = content
     )
 }

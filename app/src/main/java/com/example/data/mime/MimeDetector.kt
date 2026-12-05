@@ -27,7 +27,8 @@ object MimeDetector {
         "c", "cpp", "h", "hpp", "json", "xml", "yaml", "yml", "toml", "md", "sh", "sql"
     )
     private val archiveExtensions = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "apk")
-    private val docExtensions = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf", "odt")
+    private val docExtensions = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf", "odt", "ods", "odp", "epub")
+    private val zipContainerNonArchiveExtensions = setOf("docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "apk", "jar")
 
     fun isHiddenOrTemp(fileName: String): Boolean {
         val lower = fileName.lowercase(Locale.US)
@@ -38,14 +39,23 @@ object MimeDetector {
     }
 
     fun detectMime(context: Context, uri: Uri, displayName: String): String {
+        val ext = displayName.substringAfterLast('.', "").lowercase(Locale.US)
         val resolverType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-        if (!resolverType.isNullOrBlank() && resolverType != "application/octet-stream") {
+        if (!resolverType.isNullOrBlank() &&
+            resolverType != "application/octet-stream" &&
+            !(resolverType == "application/zip" && ext in zipContainerNonArchiveExtensions)
+        ) {
             return resolverType
         }
         val headerMime = runCatching {
             context.contentResolver.openInputStream(uri)?.use { sniffMagicBytes(it) }
         }.getOrNull()
-        if (!headerMime.isNullOrBlank()) return headerMime
+        if (!headerMime.isNullOrBlank()) {
+            if (headerMime == "application/zip" && ext in zipContainerNonArchiveExtensions) {
+                return detectByExtension(displayName)
+            }
+            return headerMime
+        }
 
         return detectByExtension(displayName)
     }
@@ -53,10 +63,16 @@ object MimeDetector {
     fun detectMime(file: File): String {
         if (file.isDirectory) return "inode/directory"
         if (file.name.endsWith(".aethervault", ignoreCase = true)) return "application/x-aether-vault"
+        val ext = file.name.substringAfterLast('.', "").lowercase(Locale.US)
         val headerMime = runCatching {
             file.inputStream().use { sniffMagicBytes(it) }
         }.getOrNull()
-        if (!headerMime.isNullOrBlank()) return headerMime
+        if (!headerMime.isNullOrBlank()) {
+            if (headerMime == "application/zip" && ext in zipContainerNonArchiveExtensions) {
+                return detectByExtension(file.name)
+            }
+            return headerMime
+        }
         return detectByExtension(file.name)
     }
 
@@ -65,7 +81,22 @@ object MimeDetector {
         if (ext.isEmpty()) return "application/octet-stream"
         return when (ext) {
             "md" -> "text/markdown"
+            "txt" -> "text/plain"
+            "csv" -> "text/csv"
             "json" -> "application/json"
+            "pdf" -> "application/pdf"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "ppt" -> "application/vnd.ms-powerpoint"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "odt" -> "application/vnd.oasis.opendocument.text"
+            "ods" -> "application/vnd.oasis.opendocument.spreadsheet"
+            "odp" -> "application/vnd.oasis.opendocument.presentation"
+            "rtf" -> "application/rtf"
+            "epub" -> "application/epub+zip"
+            "zip" -> "application/zip"
             "kt", "kts", "rs", "py", "ts", "tsx", "js", "yaml", "yml", "toml" -> "text/x-$ext"
             "7z" -> "application/x-7z-compressed"
             "rar" -> "application/vnd.rar"
@@ -141,11 +172,12 @@ object MimeDetector {
             mimeType.startsWith("image/") -> FileCategory.IMAGES
             mimeType.startsWith("video/") -> FileCategory.VIDEO
             mimeType.startsWith("audio/") -> FileCategory.AUDIO
-            mimeType == "application/zip" || mimeType.contains("compressed") || ext in archiveExtensions -> FileCategory.ARCHIVES
             ext in codeExtensions || mimeType.startsWith("text/x-") || mimeType == "application/json" -> FileCategory.CODE
-            mimeType == "application/pdf" || mimeType.startsWith("text/") ||
+            ext in docExtensions || mimeType == "application/pdf" || mimeType.startsWith("text/") ||
                 mimeType.contains("document") || mimeType.contains("spreadsheet") ||
-                mimeType.contains("presentation") || ext in docExtensions -> FileCategory.DOCUMENTS
+                mimeType.contains("presentation") || mimeType.contains("wordprocessingml") ||
+                mimeType.contains("spreadsheetml") || mimeType.contains("presentationml") -> FileCategory.DOCUMENTS
+            mimeType == "application/zip" || mimeType.contains("compressed") || ext in archiveExtensions -> FileCategory.ARCHIVES
             else -> FileCategory.OTHER
         }
     }

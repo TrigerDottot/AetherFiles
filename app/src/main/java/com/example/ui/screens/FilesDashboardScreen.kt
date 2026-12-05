@@ -28,9 +28,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,7 +58,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,11 +73,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,12 +115,17 @@ import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.categoryVisual
 import com.example.ui.components.formatBytes
+import com.example.ui.components.staggeredEntrance
+import com.example.ui.theme.LocalLiquidGlass
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 import java.util.zip.Deflater
 
 @Composable
 fun FilesDashboardScreen(
     files: List<FileWithTags>,
+    totalFilteredCount: Int = files.size,
+    hasMoreFiles: Boolean = false,
     recentFiles: List<FileWithTags>,
     tags: List<TagEntity>,
     customFolders: List<CustomFolderWithCount>,
@@ -159,7 +169,8 @@ fun FilesDashboardScreen(
     onOpenCustomFolder: (Long?) -> Unit,
     onToggleLayoutMode: () -> Unit,
     onRescan: () -> Unit,
-    onFileTap: (FileWithTags) -> Unit,
+    onLoadMoreFiles: () -> Unit = {},
+    onFileTap: (FileWithTags, List<FileWithTags>) -> Unit,
     onFileLongPress: (FileWithTags) -> Unit,
     onToggleStar: (FileWithTags) -> Unit,
     onEncryptFile: (String) -> Unit,
@@ -185,6 +196,30 @@ fun FilesDashboardScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val glass = LocalLiquidGlass.current
+    val headerIconTint = glass.customIconTint ?: MaterialTheme.colorScheme.onBackground
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(listState, hasMoreFiles) {
+        if (!hasMoreFiles) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 5
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd && hasMoreFiles) onLoadMoreFiles()
+        }
+    }
+    LaunchedEffect(gridState, hasMoreFiles) {
+        if (!hasMoreFiles) return@LaunchedEffect
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd && hasMoreFiles) onLoadMoreFiles()
+        }
+    }
     var fabMenuOpen by remember { mutableStateOf(false) }
     var showNewDocDialog by remember { mutableStateOf(false) }
     var showNewDirDialog by remember { mutableStateOf(false) }
@@ -249,6 +284,33 @@ fun FilesDashboardScreen(
             val catOk = selectedCategory == null || node.isDirectory ||
                 node.fileItem?.file?.category == selectedCategory.name
             qOk && catOk
+        }
+    }
+
+    val dirFileSiblings = remember(displayedNodes, browseTrail) {
+        displayedNodes.filter { !it.isDirectory }.map { n ->
+            val nUri = n.fileItem?.file?.uriString
+                ?: n.localPath?.let { Uri.fromFile(File(it)).toString() }
+                ?: n.id
+            n.fileItem ?: FileWithTags(
+                IndexedFileEntity(
+                    uriString = nUri,
+                    displayName = n.name,
+                    parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
+                    sourceType = "DEVICE_STORAGE",
+                    sourceId = "browse",
+                    mimeType = n.mimeType,
+                    category = MimeDetector.categorize(n.mimeType, n.name, false).name,
+                    sizeBytes = n.sizeBytes,
+                    lastModified = n.lastModified,
+                    lastAccessedAt = n.lastModified,
+                    sha256Hash = "",
+                    isEncrypted = false,
+                    isStarred = false,
+                    isHiddenOrTemp = false
+                ),
+                emptyList()
+            )
         }
     }
 
@@ -388,7 +450,7 @@ fun FilesDashboardScreen(
                                 imageVector = if (preferences.layoutMode == WorkspaceLayoutMode.LIST)
                                     Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
                                 contentDescription = "Switch layout mode",
-                                tint = MaterialTheme.colorScheme.onBackground
+                                tint = headerIconTint
                             )
                         }
                         IconButton(
@@ -406,7 +468,7 @@ fun FilesDashboardScreen(
                                 Icon(
                                     Icons.Filled.Refresh,
                                     contentDescription = "Refresh index",
-                                    tint = MaterialTheme.colorScheme.onBackground
+                                    tint = headerIconTint
                                 )
                             }
                         }
@@ -523,7 +585,7 @@ fun FilesDashboardScreen(
                     placeholder = {
                         Text(
                             if (isDirectoryMode) "Filter ${displayedNodes.size} folder items..."
-                            else "Search ${files.size} files, MIME types, or tags..."
+                            else "Search $totalFilteredCount files, MIME types, or tags..."
                         )
                     },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
@@ -768,7 +830,7 @@ fun FilesDashboardScreen(
                                         isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
                                         rightAction = preferences.rightSwipeAction,
                                         leftAction = preferences.leftSwipeAction,
-                                        onTap = { onFileTap(resolvedItem) },
+                                        onTap = { onFileTap(resolvedItem, dirFileSiblings) },
                                         onLongPress = { onFileLongPress(resolvedItem) },
                                         onStarToggle = { onToggleStar(resolvedItem) },
                                         onRightGesture = {
@@ -831,6 +893,7 @@ fun FilesDashboardScreen(
                         }
                     } else {
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Adaptive(minSize = 112.dp),
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -839,13 +902,24 @@ fun FilesDashboardScreen(
                                 .weight(1f)
                                 .testTag("media_picker_grid")
                         ) {
-                            items(files, key = { it.file.uriString }) { item ->
+                            itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
                                 MediaPickerTile(
                                     item = item,
                                     isSelected = item.file.uriString in selectedUris,
-                                    onTap = { onFileTap(item) },
-                                    onLongPress = { onFileLongPress(item) }
+                                    onTap = { onFileTap(item, files) },
+                                    onLongPress = { onFileLongPress(item) },
+                                    modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
                                 )
+                            }
+                            if (hasMoreFiles) {
+                                item(key = "media_load_more", span = { GridItemSpan(maxLineSpan) }) {
+                                    SecondaryOutlineButton(
+                                        onClick = onLoadMoreFiles,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                                    ) {
+                                        Text("Load More (${files.size} / $totalFilteredCount)")
+                                    }
+                                }
                             }
                         }
                     }
@@ -853,25 +927,38 @@ fun FilesDashboardScreen(
 
                 preferences.layoutMode == WorkspaceLayoutMode.GRID -> {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Adaptive(minSize = 160.dp),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        items(files, key = { it.file.uriString }) { item ->
+                        itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
                             FileGridTile(
                                 item = item,
                                 isSelected = item.file.uriString in selectedUris,
-                                onTap = { onFileTap(item) },
-                                onLongPress = { onFileLongPress(item) }
+                                onTap = { onFileTap(item, files) },
+                                onLongPress = { onFileLongPress(item) },
+                                modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
                             )
+                        }
+                        if (hasMoreFiles) {
+                            item(key = "grid_load_more", span = { GridItemSpan(maxLineSpan) }) {
+                                SecondaryOutlineButton(
+                                    onClick = onLoadMoreFiles,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                                ) {
+                                    Text("Load More (${files.size} / $totalFilteredCount)")
+                                }
+                            }
                         }
                     }
                 }
 
                 else -> {
                     LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -991,7 +1078,7 @@ fun FilesDashboardScreen(
                                                     modifier = Modifier.width(154.dp),
                                                     shape = RoundedCornerShape(24.dp),
                                                     shadowElevation = 12.dp,
-                                                    onClick = { onFileTap(rec) }
+                                                    onClick = { onFileTap(rec, recentFiles) }
                                                 ) {
                                                     Column(
                                                         modifier = Modifier.padding(14.dp),
@@ -1121,21 +1208,22 @@ fun FilesDashboardScreen(
                             }
                         } else {
                             item(key = "files_section_header") {
+                                val countLabel = if (hasMoreFiles) "${files.size} of $totalFilteredCount" else "${files.size}"
                                 Text(
-                                    text = if (activeFolder != null) "Folder Contents" else "Indexed Files (${files.size})",
+                                    text = if (activeFolder != null) "Folder Contents" else "Indexed Files ($countLabel)",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(bottom = 6.dp)
                                 )
                             }
-                            items(files, key = { it.file.uriString }) { item ->
+                            itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
                                 FileRowCard(
                                     item = item,
                                     isSelected = item.file.uriString in selectedUris,
                                     isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
                                     rightAction = preferences.rightSwipeAction,
                                     leftAction = preferences.leftSwipeAction,
-                                    onTap = { onFileTap(item) },
+                                    onTap = { onFileTap(item, files) },
                                     onLongPress = { onFileLongPress(item) },
                                     onStarToggle = { onToggleStar(item) },
                                     onRightGesture = {
@@ -1153,8 +1241,22 @@ fun FilesDashboardScreen(
                                             SwipeGestureAction.TAG_QUICK -> quickTagTargetUri = item.file.uriString
                                             SwipeGestureAction.NONE -> {}
                                         }
-                                    }
+                                    },
+                                    modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
                                 )
+                            }
+                            if (hasMoreFiles) {
+                                item(key = "list_load_more") {
+                                    SecondaryOutlineButton(
+                                        onClick = onLoadMoreFiles,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp)
+                                            .testTag("load_more_files_btn")
+                                    ) {
+                                        Text("Load Next ${preferences.itemsPerPage} (${files.size} / $totalFilteredCount)")
+                                    }
+                                }
                             }
                         }
                     }

@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import com.example.ads.AdMobCoordinator
 import com.example.data.db.AetherDatabase
 import com.example.data.prefs.WorkspacePreferencesRepository
 import com.example.data.repo.FileRepository
@@ -20,6 +21,8 @@ class AetherFilesApp : Application() {
         private set
     lateinit var lanTransferManager: LanTransferManager
         private set
+    lateinit var adMobCoordinator: AdMobCoordinator
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -32,6 +35,7 @@ class AetherFilesApp : Application() {
             dao = database.aetherDao(),
             inboxDir = File(fileRepository.workspaceDir, "LAN_Inbox")
         )
+        adMobCoordinator = AdMobCoordinator(this)
         CloudSyncWorker.schedulePeriodicSync(this)
     }
 }

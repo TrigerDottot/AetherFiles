@@ -16,6 +16,98 @@ interface AetherDao {
     fun observeAllFilesWithTags(includeHidden: Boolean): Flow<List<FileWithTags>>
 
     @Transaction
+    @Query(
+        """
+        SELECT * FROM indexed_files
+        WHERE (:includeHidden = 1 OR isHiddenOrTemp = 0)
+          AND isEncrypted = 0
+          AND (:category IS NULL OR category = :category)
+          AND (:query = '' OR displayName LIKE '%' || :query || '%' OR mimeType LIKE '%' || :query || '%')
+        ORDER BY lastModified DESC
+        LIMIT :limit
+        """
+    )
+    fun observeFilteredPagedFilesWithTags(
+        includeHidden: Boolean,
+        category: String?,
+        query: String,
+        limit: Int
+    ): Flow<List<FileWithTags>>
+
+    @Transaction
+    @Query(
+        """
+        SELECT f.* FROM indexed_files f
+        INNER JOIN file_tag_cross_ref ft ON f.uriString = ft.uriString
+        WHERE ft.tagId = :tagId
+          AND (:includeHidden = 1 OR f.isHiddenOrTemp = 0)
+          AND f.isEncrypted = 0
+          AND (:category IS NULL OR f.category = :category)
+          AND (:query = '' OR f.displayName LIKE '%' || :query || '%' OR f.mimeType LIKE '%' || :query || '%')
+        ORDER BY f.lastModified DESC
+        LIMIT :limit
+        """
+    )
+    fun observeTagFilteredPagedFiles(
+        includeHidden: Boolean,
+        tagId: Long,
+        category: String?,
+        query: String,
+        limit: Int
+    ): Flow<List<FileWithTags>>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM indexed_files
+        WHERE (:includeHidden = 1 OR isHiddenOrTemp = 0)
+          AND isEncrypted = 0
+          AND (:category IS NULL OR category = :category)
+          AND (:query = '' OR displayName LIKE '%' || :query || '%' OR mimeType LIKE '%' || :query || '%')
+        """
+    )
+    fun observeFilteredFileCount(
+        includeHidden: Boolean,
+        category: String?,
+        query: String
+    ): Flow<Int>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM indexed_files f
+        INNER JOIN file_tag_cross_ref ft ON f.uriString = ft.uriString
+        WHERE ft.tagId = :tagId
+          AND (:includeHidden = 1 OR f.isHiddenOrTemp = 0)
+          AND f.isEncrypted = 0
+          AND (:category IS NULL OR f.category = :category)
+          AND (:query = '' OR f.displayName LIKE '%' || :query || '%' OR f.mimeType LIKE '%' || :query || '%')
+        """
+    )
+    fun observeTagFilteredFileCount(
+        includeHidden: Boolean,
+        tagId: Long,
+        category: String?,
+        query: String
+    ): Flow<Int>
+
+    @Transaction
+    @Query("SELECT * FROM indexed_files WHERE uriString IN (:uris)")
+    suspend fun getFilesWithTagsByUris(uris: List<String>): List<FileWithTags>
+
+    @Query(
+        """
+        SELECT * FROM indexed_files
+        WHERE isEncrypted = 0
+          AND (
+            displayName LIKE '%.docx' OR displayName LIKE '%.xlsx' OR
+            displayName LIKE '%.pptx' OR displayName LIKE '%.odt' OR
+            displayName LIKE '%.ods' OR displayName LIKE '%.odp'
+          )
+          AND (mimeType = 'application/zip' OR category = 'ARCHIVES')
+        """
+    )
+    suspend fun getMisclassifiedZipOfficeFiles(): List<IndexedFileEntity>
+
+    @Transaction
     @Query("SELECT * FROM indexed_files WHERE isHiddenOrTemp = 0 AND isEncrypted = 0 ORDER BY lastAccessedAt DESC LIMIT :limit")
     fun observeRecentFiles(limit: Int): Flow<List<FileWithTags>>
 

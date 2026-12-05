@@ -27,7 +27,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,6 +46,7 @@ import androidx.fragment.app.FragmentActivity
 import com.example.data.db.FileWithTags
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspacePreferences
+import com.example.ui.components.AetherSwitch
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.PrimaryCtaButton
@@ -287,7 +287,7 @@ fun VaultScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Switch(
+                                AetherSwitch(
                                     checked = preferences.biometricEnabled,
                                     onCheckedChange = onSetBiometricEnabled
                                 )
