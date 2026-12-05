@@ -51,6 +51,7 @@ import com.example.ads.AdsConsentUiState
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
+import com.example.ui.components.AetherBrandBadge
 import com.example.ui.components.AetherSwitch
 import com.example.ui.components.GlassCard
 import com.example.ui.components.PrimaryCtaButton
@@ -124,22 +125,26 @@ fun WorkspaceSettingsScreen(
         modifier = modifier.fillMaxSize()
     ) {
         item(key = "settings_header") {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "Workspace Studio",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Appearance, frosted glass translucency, gestures, and widgets",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                AetherBrandBadge(size = 44.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Workspace Studio",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Appearance, frosted glass translucency, gestures, and widgets",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 

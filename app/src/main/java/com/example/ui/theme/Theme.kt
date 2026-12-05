@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 
 enum class AccentPreset(val label: String) {
     EDITORIAL_RED("Editorial Red"),
+    AETHER_PEACH("Terracotta Peach"),
     SAGE_CHARCOAL("Sage & Charcoal"),
     SLATE_COBALT("Slate Cobalt"),
     DYNAMIC_SYSTEM("System Dynamic")
@@ -103,6 +104,7 @@ fun AetherFilesTheme(
     val context = LocalContext.current
     val basePrimary = when (accentPreset) {
         AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> VibrantRed
+        AccentPreset.AETHER_PEACH -> AetherPeachDeep
         AccentPreset.SAGE_CHARCOAL -> SagePrimary
         AccentPreset.SLATE_COBALT -> CobaltPrimary
     }
@@ -111,6 +113,7 @@ fun AetherFilesTheme(
 
     val secondaryColor = when (accentPreset) {
         AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> if (darkTheme) GrayGreen else Charcoal
+        AccentPreset.AETHER_PEACH -> AetherPeach
         AccentPreset.SAGE_CHARCOAL -> SageSecondary
         AccentPreset.SLATE_COBALT -> CobaltSecondary
     }

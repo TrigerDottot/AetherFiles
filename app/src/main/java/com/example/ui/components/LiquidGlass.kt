@@ -39,6 +39,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
+import com.example.ui.theme.AetherIvory
+import com.example.ui.theme.AetherPeach
 import com.example.ui.theme.GrayGreen
 import com.example.ui.theme.LocalLiquidGlass
 import kotlinx.coroutines.delay
@@ -261,6 +271,33 @@ fun SecondaryOutlineButton(
         modifier = modifier.pressScale(enabled = enabled, interactionSource = interactionSource),
         content = content
     )
+}
+
+@Composable
+fun AetherBrandBadge(
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    contentDescription: String? = "AetherFiles logo"
+) {
+    val shape = RoundedCornerShape((size.value * 0.30f).dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(AetherPeach)
+            .border(0.5.dp, Color.White.copy(alpha = 0.28f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_aether_monogram_mark),
+            contentDescription = contentDescription,
+            colorFilter = ColorFilter.tint(AetherIvory),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(size * 0.16f)
+        )
+    }
 }
 
 fun formatBytes(bytes: Long): String {
