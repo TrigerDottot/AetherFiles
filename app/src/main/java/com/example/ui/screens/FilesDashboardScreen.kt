@@ -119,7 +119,9 @@ import com.example.data.repo.StorageHealthSummary
 import com.example.network.RemoteEntry
 import com.example.ui.BrowseCrumb
 import com.example.ui.StorageSource
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import com.example.ui.components.AetherBrandBadge
+import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.BatchActionBar
 import com.example.ui.components.BrowserNodeCard
@@ -127,6 +129,7 @@ import com.example.ui.components.FileGridTile
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GridFastScrollSlider
+import com.example.ui.components.HelpTopicId
 import com.example.ui.components.ListFastScrollSlider
 import com.example.ui.components.MediaPickerTile
 import com.example.ui.components.PrimaryCtaButton
@@ -212,6 +215,8 @@ fun FilesDashboardScreen(
     onBatchZip: (String, Int) -> Unit,
     onBatchEncrypt: () -> Unit,
     onBatchDelete: () -> Unit,
+    onOpenHelpCenter: (HelpTopicId) -> Unit = {},
+    onOpenMediaPickerGuide: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -366,7 +371,9 @@ fun FilesDashboardScreen(
                     browserNodes = browserNodes,
                     browseTrail = browseTrail,
                     onPickerConfirmMultiple = onPickerConfirmMultiple,
-                    onPickerCancel = onPickerCancel
+                    onPickerCancel = onPickerCancel,
+                    onOpenHelpCenter = onOpenHelpCenter,
+                    onOpenMediaPickerGuide = onOpenMediaPickerGuide
                 )
             }
 
@@ -550,6 +557,7 @@ fun FilesDashboardScreen(
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     },
                     onOpenInAppMediaPicker = onOpenInAppMediaPicker,
+                    onOpenMediaPickerGuide = onOpenMediaPickerGuide,
                     onImportDoc = { docPicker.launch(arrayOf("*/*")) },
                     onExploreSaf = { treeExplorerPicker.launch(null) },
                     onNewCustomFolder = { showNewFolderDialog = true },
@@ -610,7 +618,9 @@ private fun FilesPickerModeBanner(
     browserNodes: List<BrowserNode>,
     browseTrail: List<BrowseCrumb>,
     onPickerConfirmMultiple: (List<IndexedFileEntity>) -> Unit,
-    onPickerCancel: () -> Unit
+    onPickerCancel: () -> Unit,
+    onOpenHelpCenter: (HelpTopicId) -> Unit,
+    onOpenMediaPickerGuide: () -> Unit
 ) {
     GlassCard(
         modifier = Modifier
@@ -628,11 +638,27 @@ private fun FilesPickerModeBanner(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isMediaPicker) "MEDIA PICKER MODE" else "FILE PICKER MODE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (isMediaPicker) "MEDIA PICKER MODE" else "FILE PICKER MODE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    AetherInfoTooltipButton(
+                        topicId = HelpTopicId.NATIVE_MEDIA_PICKER,
+                        onOpenHelpCenter = onOpenHelpCenter
+                    )
+                    TextButton(
+                        onClick = onOpenMediaPickerGuide,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("picker_banner_guide_btn")
+                    ) {
+                        Text("Picker Tips", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 val countText = if (maxPickCount in 2 until Int.MAX_VALUE) {
                     "${selectedUris.size}/$maxPickCount chosen"
                 } else {
@@ -2134,6 +2160,7 @@ private fun FilesActionFab(
     onNewDir: () -> Unit,
     onImportMedia: () -> Unit,
     onOpenInAppMediaPicker: () -> Unit,
+    onOpenMediaPickerGuide: () -> Unit,
     onImportDoc: () -> Unit,
     onExploreSaf: () -> Unit,
     onNewCustomFolder: () -> Unit,
@@ -2183,6 +2210,14 @@ private fun FilesActionFab(
                 onClick = {
                     onSetFabMenuOpen(false)
                     onOpenInAppMediaPicker()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("How Native Media Picker Works") },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.HelpOutline, null) },
+                onClick = {
+                    onSetFabMenuOpen(false)
+                    onOpenMediaPickerGuide()
                 }
             )
             DropdownMenuItem(

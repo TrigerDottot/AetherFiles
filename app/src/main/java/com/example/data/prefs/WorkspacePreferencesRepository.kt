@@ -15,8 +15,21 @@ import com.example.ui.theme.GlassIntensity
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "aether_workspace_prefs")
+private val prefsJson = Json { ignoreUnknownKeys = true }
+
+const val CURRENT_LEGAL_VERSION = 1
+
+@Serializable
+data class TrustedLanPeer(
+    val peerId: String,
+    val deviceName: String,
+    val publicKeyFingerprint: String,
+    val lastPairedAtMs: Long
+)
 
 enum class WorkspaceLayoutMode(val label: String) {
     LIST("Detailed List"),
@@ -77,8 +90,16 @@ data class WorkspacePreferences(
     val customPrimaryColor: Long? = null,
     val customTextColor: Long? = null,
     val customIconColor: Long? = null,
-    val customBorderColor: Long? = null
+    val customBorderColor: Long? = null,
+    // Onboarding Rundown, Versioned Legal/Ad Gate & Trusted LAN Peers
+    val onboardingCompleted: Boolean = false,
+    val acceptedLegalVersion: Int = 0,
+    val legalAcceptedAtEpochMs: Long = 0L,
+    val adAgreementAcknowledged: Boolean = false,
+    val trustedLanPeers: List<TrustedLanPeer> = emptyList()
 ) {
+    val requiresInitialSetupGate: Boolean
+        get() = !onboardingCompleted || acceptedLegalVersion < CURRENT_LEGAL_VERSION || !adAgreementAcknowledged
     val hasVaultPin: Boolean get() = vaultPasscodeHash.isNotEmpty()
     val hasDecoyPin: Boolean get() = decoyPasscodeHash.isNotEmpty()
     val isVaultAuthRequired: Boolean get() = hasVaultPin || biometricEnabled
@@ -128,6 +149,11 @@ class WorkspacePreferencesRepository(private val context: Context) {
         val CUSTOM_TEXT_COLOR = longPreferencesKey("custom_text_color")
         val CUSTOM_ICON_COLOR = longPreferencesKey("custom_icon_color")
         val CUSTOM_BORDER_COLOR = longPreferencesKey("custom_border_color")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val ACCEPTED_LEGAL_VERSION = intPreferencesKey("accepted_legal_version")
+        val LEGAL_ACCEPTED_AT_MS = longPreferencesKey("legal_accepted_at_ms")
+        val AD_AGREEMENT_ACKNOWLEDGED = booleanPreferencesKey("ad_agreement_acknowledged")
+        val TRUSTED_LAN_PEERS = stringPreferencesKey("trusted_lan_peers")
     }
 
     val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
@@ -165,7 +191,14 @@ class WorkspacePreferencesRepository(private val context: Context) {
             customPrimaryColor = prefs[Keys.CUSTOM_PRIMARY_COLOR],
             customTextColor = prefs[Keys.CUSTOM_TEXT_COLOR],
             customIconColor = prefs[Keys.CUSTOM_ICON_COLOR],
-            customBorderColor = prefs[Keys.CUSTOM_BORDER_COLOR]
+            customBorderColor = prefs[Keys.CUSTOM_BORDER_COLOR],
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            acceptedLegalVersion = prefs[Keys.ACCEPTED_LEGAL_VERSION] ?: 0,
+            legalAcceptedAtEpochMs = prefs[Keys.LEGAL_ACCEPTED_AT_MS] ?: 0L,
+            adAgreementAcknowledged = prefs[Keys.AD_AGREEMENT_ACKNOWLEDGED] ?: false,
+            trustedLanPeers = prefs[Keys.TRUSTED_LAN_PEERS]?.let { raw ->
+                runCatching { prefsJson.decodeFromString<List<TrustedLanPeer>>(raw) }.getOrNull()
+            } ?: emptyList()
         )
     }
 
@@ -318,5 +351,41 @@ class WorkspacePreferencesRepository(private val context: Context) {
 
     suspend fun setPermissionRundownDismissed(dismissed: Boolean) {
         context.dataStore.edit { it[Keys.PERMISSION_RUNDOWN_DISMISSED] = dismissed }
+    }
+
+    suspend fun completeOnboardingAndLegal(adAcknowledged: Boolean = true) {
+        val now = System.currentTimeMillis()
+        context.dataStore.edit {
+            it[Keys.ONBOARDING_COMPLETED] = true
+            it[Keys.ACCEPTED_LEGAL_VERSION] = CURRENT_LEGAL_VERSION
+            it[Keys.LEGAL_ACCEPTED_AT_MS] = now
+            it[Keys.AD_AGREEMENT_ACKNOWLEDGED] = adAcknowledged
+        }
+    }
+
+    suspend fun setOnboardingCompletedForReplay(completed: Boolean) {
+        context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun rememberTrustedLanPeer(peer: TrustedLanPeer) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.TRUSTED_LAN_PEERS]?.let { raw ->
+                runCatching { prefsJson.decodeFromString<List<TrustedLanPeer>>(raw) }.getOrNull()
+            } ?: emptyList()
+            val updated = (current.filterNot { it.publicKeyFingerprint == peer.publicKeyFingerprint } + peer)
+                .sortedByDescending { it.lastPairedAtMs }
+                .take(20)
+            prefs[Keys.TRUSTED_LAN_PEERS] = prefsJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeTrustedLanPeer(fingerprint: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.TRUSTED_LAN_PEERS]?.let { raw ->
+                runCatching { prefsJson.decodeFromString<List<TrustedLanPeer>>(raw) }.getOrNull()
+            } ?: emptyList()
+            val updated = current.filterNot { it.publicKeyFingerprint == fingerprint }
+            prefs[Keys.TRUSTED_LAN_PEERS] = prefsJson.encodeToString(updated)
+        }
     }
 }

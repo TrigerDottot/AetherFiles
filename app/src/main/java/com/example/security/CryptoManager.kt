@@ -10,11 +10,19 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
+import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.SecureRandom
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
@@ -465,6 +473,104 @@ object CryptoManager {
             md.update(buf, 0, read)
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun generateEphemeralEcKeyPair(): KeyPair {
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"), secureRandom)
+        return kpg.generateKeyPair()
+    }
+
+    fun encodePublicKeyBase64(publicKey: PublicKey): String =
+        Base64.encodeToString(publicKey.encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+    fun decodeEcPublicKeyBase64(encoded: String): PublicKey {
+        val raw = Base64.decode(encoded.trim(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        return decodeEcPublicKeyBytes(raw)
+    }
+
+    fun decodeEcPublicKeyBytes(encoded: ByteArray): PublicKey {
+        val kf = KeyFactory.getInstance("EC")
+        return kf.generatePublic(X509EncodedKeySpec(encoded))
+    }
+
+    fun deriveEcdhSharedSecret(privateKey: PrivateKey, peerPublicKey: PublicKey): ByteArray {
+        val ka = KeyAgreement.getInstance("ECDH")
+        ka.init(privateKey)
+        ka.doPhase(peerPublicKey, true)
+        return ka.generateSecret()
+    }
+
+    /**
+     * RFC 5869 HKDF-SHA256 key derivation for LAN E2EE session keys with Forward Secrecy.
+     */
+    fun hkdfSha256(
+        ikm: ByteArray,
+        salt: ByteArray,
+        info: ByteArray,
+        length: Int = 32
+    ): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        val actualSalt = if (salt.isEmpty()) ByteArray(32) else salt
+        mac.init(SecretKeySpec(actualSalt, "HmacSHA256"))
+        val prk = mac.doFinal(ikm)
+
+        mac.init(SecretKeySpec(prk, "HmacSHA256"))
+        val okm = ByteArray(length)
+        var t = ByteArray(0)
+        var offset = 0
+        var counter = 1
+        while (offset < length) {
+            mac.reset()
+            mac.update(t)
+            mac.update(info)
+            mac.update(counter.toByte())
+            t = mac.doFinal()
+            val copyLen = minOf(t.size, length - offset)
+            System.arraycopy(t, 0, okm, offset, copyLen)
+            offset += copyLen
+            counter++
+        }
+        return okm
+    }
+
+    fun deriveLanSessionKey(
+        sharedSecret: ByteArray,
+        transcriptBytes: ByteArray,
+        contextTag: String = "AETHER_LAN_E2EE_V2"
+    ): SecretKeySpec {
+        val salt = MessageDigest.getInstance("SHA-256").digest(transcriptBytes)
+        val keyBytes = hkdfSha256(
+            ikm = sharedSecret,
+            salt = salt,
+            info = contextTag.toByteArray(Charsets.UTF_8),
+            length = 32
+        )
+        return SecretKeySpec(keyBytes, "AES")
+    }
+
+    /**
+     * Derives a 4-digit Short Authentication String (SAS) match code from the shared ECDH secret
+     * and session transcript so both devices can confirm there is no MitM without typing a PIN.
+     */
+    fun computeSasMatchCode4(sharedSecret: ByteArray, transcriptBytes: ByteArray): String {
+        val derived = hkdfSha256(
+            ikm = sharedSecret,
+            salt = MessageDigest.getInstance("SHA-256").digest(transcriptBytes),
+            info = "AETHER_SAS_4DIGIT_V2".toByteArray(Charsets.UTF_8),
+            length = 4
+        )
+        val unsigned = ((derived[0].toInt() and 0x7F) shl 24) or
+            ((derived[1].toInt() and 0xFF) shl 16) or
+            ((derived[2].toInt() and 0xFF) shl 8) or
+            (derived[3].toInt() and 0xFF)
+        val code = unsigned % 10_000
+        return "%04d".format(code)
+    }
+
+    fun computePublicKeyFingerprint(encodedPubKey: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(encodedPubKey)
+        return digest.take(6).joinToString(":") { "%02X".format(it) }
     }
 
     private fun hexToBytes(hex: String): ByteArray {

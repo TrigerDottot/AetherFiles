@@ -4,68 +4,81 @@
 
 # AetherFiles
 
-### *Sophisticated, Playful, Hardware-Encrypted Android File Manager*
+### *Sophisticated, Playful, Zero-Knowledge Android File Manager*
 
-A modern Jetpack Compose file manager blending **Liquid Glass** translucency, hardware-backed **AES-256-GCM Vault** security, incremental Room indexing, multi-source exploration, and local/cloud network sync — engineered for low-memory speed and adaptive tablets, foldables, and phones.
+A modern Jetpack Compose file manager blending **Liquid Glass** translucency, hardware-backed **AES-256-GCM Vault** security (with PIN-wrapped keys, Decoy mode, and portable sharing), plug-and-play **ECDH LAN E2EE** (one-tap Accept + QR pairing), cloud E2EE mounts, DLNA streaming, and an adaptive system media picker — engineered for low-memory speed across phones, foldables, and tablets.
 
 <p>
   <img src="https://img.shields.io/badge/Platform-Android%207.0%2B%20(API%2024--36)-ca0013?style=for-the-badge&logo=android&logoColor=white" alt="Android API 24-36" />
   <img src="https://img.shields.io/badge/Kotlin-2.4.21-171e19?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin 2.4.21" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-b7c6c2?style=for-the-badge&logo=jetpackcompose&logoColor=171e19" alt="Jetpack Compose M3" />
-  <img src="https://img.shields.io/badge/Encryption-AES--256--GCM-ca0013?style=for-the-badge&logo=letsencrypt&logoColor=white" alt="AES-256-GCM" />
+  <img src="https://img.shields.io/badge/Crypto-AES--256--GCM%20%2B%20ECDH%20P--256-ca0013?style=for-the-badge&logo=letsencrypt&logoColor=white" alt="AES-256-GCM + ECDH P-256" />
   <img src="https://img.shields.io/badge/Storage-Room%20%2B%20SAF%20%2B%20Glance-171e19?style=for-the-badge" alt="Room + SAF + Glance" />
 </p>
 
-[Features](#-highlights) | [Design Language](#-design-philosophy) | [Architecture](#-architecture) | [Tech Stack](#-tech-stack) | [Getting Started](#-getting-started) | [Permissions](#-permissions--system-integration)
+[Highlights](#highlights) | [Encryption &amp; Pairing](#encryption--lan-e2ee-architecture) | [Design](#design-philosophy) | [Architecture](#architecture) | [Tech Stack](#tech-stack) | [Getting Started](#getting-started) | [Permissions](#permissions--privacy)
 
 </div>
 
 ---
 
-## Highlights
+## ✨ Highlights
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🗂️ Multi-Source Explorer &amp; Persistent Indexing</h3>
+      <h3>🗂️ Multi-Source Explorer &amp; Alternative Media Picker</h3>
       <ul>
-        <li><b>Unified Source Picker</b> across All Indexed, App Workspace, Internal Shared Memory, SAF External Drives (SD/USB OTG), and linked Cloud endpoints.</li>
-        <li><b>Incremental Room Indexing</b> skips unchanged files via timestamp + byte-size diffs and updates atomically with zero empty-list flicker.</li>
-        <li><b>System File Picker Provider</b> handles <code>GET_CONTENT</code>, <code>OPEN_DOCUMENT</code>, and <code>PICK</code> intents with MIME filtering and multi-select support.</li>
-        <li><b>Custom Folders &amp; Color Tags</b> supporting both virtual collections and linked device/SAF directories.</li>
+        <li><b>Unified Source Picker</b> across All Indexed, App Workspace, Internal Shared Memory, SAF External Drives (SD/USB OTG), and mounted Cloud endpoints.</li>
+        <li><b>Auto-Collapsing Controls &amp; Edge Fast-Scroller</b> hide filters while scrolling down into a header search button and let you scrub rapidly across large lists and grids.</li>
+        <li><b>Native File &amp; Media Picker Provider</b> handles <code>GET_CONTENT</code>, <code>OPEN_DOCUMENT</code>, <code>PICK</code>, and <code>PICK_IMAGES</code> so you can browse structured folders instead of Android's flat Photo Picker.</li>
+        <li><b>Interactive Picker Guide</b> includes live <code>PackageManager</code> diagnostics, Photo Picker escape tips, and built-in system chooser test launchers.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🔐 Hardware-Backed AES-256-GCM Vault</h3>
+      <h3>🔐 Zero-Knowledge Vault &amp; Safe Sharing</h3>
       <ul>
-        <li><b>True Move Semantics</b> encrypts files with Android Keystore keys and cleanly removes plaintexts (or restores original directory &amp; tags on decrypt).</li>
-        <li><b>Biometric &amp; PIN Gate</b> via <code>androidx.biometric.BiometricPrompt</code> and salted passcode locking.</li>
-        <li><b>Encrypted Metadata Sidecars</b> preserve original display names, paths, MIME types, and SHA-256 checksums off the public index.</li>
-        <li><b>One-Tap Integrity Check</b> with selectable SHA-256 hashes and instant clipboard copy inside file details.</li>
+        <li><b>Dual-Tier Encryption:</b> Hardware Android Keystore (<code>AEF1</code>) or PIN-wrapped 256-bit DEKs via 120k-round PBKDF2-HMAC-SHA256 (<code>AEF3</code>), unlocked by PIN or <code>BiometricPrompt</code>.</li>
+        <li><b>Plausible-Deniability Decoy Mode &amp; Hardening:</b> Secondary Decoy PIN opens an isolated vault scope, paired with <code>FLAG_SECURE</code> screenshot blocking and configurable auto-lock timers.</li>
+        <li><b>Decrypted or Password-Locked Sharing:</b> Choose to share a temporary readable copy or export a portable <b><code>.aethervault</code></b> (<code>AEF2</code>) or <b>AES-256 <code>.zip</code></b> (Zip4j) container.</li>
+        <li><b>Built-In Portable Decoder:</b> Handles incoming <code>ACTION_VIEW</code> intents and unlocks received <code>.aethervault</code> / encrypted <code>.zip</code> files directly in the app.</li>
       </ul>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🎬 Built-In Media, Docs &amp; Archive Studio</h3>
+      <h3>📡 Plug-n-Play LAN E2EE, Cloud E2EE &amp; DLNA</h3>
       <ul>
-        <li><b>Audio &amp; Video Mini Players</b> embedded directly inside the file details sheet.</li>
-        <li><b>Lightweight Document Reader</b> for PDF, DOCX, Markdown, code files, and plain text.</li>
-        <li><b>Full Reactive Image Viewer</b> with uncropped scaling, zoom, and low-memory Coil thumbnails.</li>
-        <li><b>ZIP &amp; RAR Engine</b> with archive inspection, passwordless extraction, and configurable ZIP compression levels.</li>
+        <li><b>Ephemeral ECDH P-256 + HKDF-SHA256 LAN Transfers:</b> Pair in one tap via a <b>4-digit SAS Match Code</b> Accept prompt (with Trusted Devices memory) or by scanning a receiver <b>QR code</b> (<code>aetherlan://v2</code>).</li>
+        <li><b>Multi-File Streaming &amp; Integrity:</b> Transfers batches in encrypted 64 KB chunks with live progress/speed telemetry, cancellation, and SHA-256 verification.</li>
+        <li><b>Cloud Mounts &amp; Client-Side E2EE:</b> SFTP (JSch), WebDAV, Google Drive, OneDrive, and iCloud WebDAV with Keystore-sealed credentials, optional pre-upload <code>.aethervault</code> sealing, WorkManager background sync, and built-in OAuth setup tutorials.</li>
+        <li><b>DLNA Media Server:</b> Foreground UPnP/SSDP server with initializing status feedback to stream local audio, video, and photos to Smart TVs.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🌐 Cloud, LAN E2EE &amp; DLNA Streaming</h3>
+      <h3>🧭 Onboarding, Help Center &amp; Health Studio</h3>
       <ul>
-        <li><b>Remote Protocols</b> for SFTP (JSch), WebDAV, Google Drive, OneDrive, and iCloud Drive with background <code>WorkManager</code> sync.</li>
-        <li><b>Peer-to-Peer LAN Transfer</b> featuring local NSD/mDNS discovery, PIN pairing, and end-to-end encrypted socket streams.</li>
-        <li><b>DLNA Media Server</b> foreground service streams local music, video, and photos across your home Wi-Fi.</li>
-        <li><b>Storage Health Dashboard</b> with live read/write I/O speed charts, fragmentation gauges, duplicate finder, and Glance home widgets.</li>
+        <li><b>Welcome Tour &amp; Legal Gate:</b> Swipeable 4-slide app walkthrough culminating in a versioned <b>EULA, Privacy Policy &amp; Ad Consent (UMP)</b> gate on first launch.</li>
+        <li><b>Inline Tooltips &amp; Searchable Help Center:</b> Contextual <code>?</code> popovers across Files, Vault, Share, and Connect open a searchable 8-topic guide with visual data flows and quick-launch deep links.</li>
+        <li><b>Media, Docs &amp; Archives:</b> Stabilized reactive preview sheet with Audio/Video players, PDF/DOCX/Markdown reader, Coil image viewer, and ZIP/RAR engine.</li>
+        <li><b>Storage Health &amp; Studio:</b> Live I/O speed benchmarks, fragmentation gauge, duplicate cleaner, Glance home widgets, and 6-slot custom theme builder.</li>
       </ul>
     </td>
   </tr>
 </table>
+
+---
+
+## 🔒 Encryption &amp; LAN E2EE Architecture
+
+| Mechanism | Scope | Cryptographic Spec |
+| :--- | :--- | :--- |
+| **Vault Device Key (`AEF1`)** | Stored Vault files without PIN lock | Android Keystore AES-256-GCM hardware key, 64 KB chunked stream + encrypted metadata sidecar |
+| **PIN-Wrapped Vault (`AEF3`)** | PIN / Biometric &amp; Decoy Vault scopes | Random 256-bit DEK wrapped via `PBKDF2WithHmacSHA256` (120,000 rounds); Decoy PIN routes to isolated `vault_decoy` scope |
+| **Portable Export (`AEF2` / ZIP)** | Password-locked Shares &amp; Cloud E2EE uploads | Custom `.aethervault` (`PBKDF2` + AES-256-GCM 64 KB chunks) or standard `Zip4j` AES-256 encrypted `.zip` |
+| **Plug-n-Play LAN (`AETHER_E2EE_V2`)** | Wi-Fi P2P transfers (One-Tap SAS &amp; QR Mode) | Ephemeral **ECDH `secp256r1`**, **HKDF-SHA256** (RFC 5869) transcript-bound session key, AES-256-GCM chunks, SHA-256 EOF check (plus legacy 6-digit PIN `V1` fallback) |
+
+> **Ad-Free Privacy Zones:** AdMob banners and native cards (consent-managed via Google UMP) appear only in general browsing screens (Files, Connect, Dashboard) and are **strictly suppressed** inside the Encrypted Vault, File Previews, Share Sheet, Theme Studio, System Media Picker, and Welcome Tour.
 
 ---
 
@@ -75,55 +88,63 @@ AetherFiles pairs **Liquid Glass** translucent cards with a high-contrast **"Sop
 
 | Token | Value | Role |
 | :--- | :---: | :--- |
-| **Charcoal** | `#171E19` | Primary ink & deep dark-mode canvas |
-| **Vibrant Red** | `#CA0013` | High-impact primary CTAs & active accents |
-| **Gray-Green** | `#B7C6C2` | Hairline 1px glass borders & metadata labels |
+| **Charcoal** | `#171E19` | Primary ink &amp; deep dark-mode canvas |
+| **Vibrant Red** | `#CA0013` | High-impact primary CTAs &amp; active accents |
+| **Gray-Green** | `#B7C6C2` | Hairline 1px glass borders &amp; metadata labels |
 | **Frost White** | `#F3F6FA` | Crisp frosted daylight surface background |
-| **Pure White** | `#FFFFFF` | Elevated cards & light-mode contrast surfaces |
+| **Pure White** | `#FFFFFF` | Elevated cards &amp; light-mode contrast surfaces |
 
-- **Geometry & Depth:** `40.dp` outer glass cards, `24.dp` nested tiles, subtle large-spread elevation shadows, and `250ms` ease-in/out screen transitions.
-- **Adaptive Form Factors:** Dynamically switches between bottom `NavigationBar` on compact phones and side `NavigationRail` on foldables & tablets (`WindowWidthSizeClass`), with true edge-to-edge immersive status bar behavior.
-- **Custom Gestures & Studio:** Configurable left/right swipe gestures (Star/Unstar with do/undo, Quick Tag toggle, Move to Vault), customizable accent palettes, glass intensity, module toggles, and Glance home-screen widget sources.
+- **Geometry &amp; Motion:** `40.dp` outer glass cards, `24.dp` nested tiles, matching corner clip boundaries on interactive ripples/selection overlays, smooth height/fade transitions, and subtle tab-switch loading indicators.
+- **Adaptive Form Factors:** Dynamically switches between bottom `NavigationBar` on compact phones and side `NavigationRail` on foldables &amp; tablets (`WindowWidthSizeClass`), with true edge-to-edge immersive status bar behavior.
+- **Custom Gestures &amp; Studio:** Configurable left/right swipe gestures (Star/Unstar, Quick Tag toggle, Move to Vault), customizable accent palettes, 6-slot color overrides, glass intensity sliders, and Glance home-screen widget sources.
 
 ---
 
 ## 🏗️ Architecture
 
-Built cleanly in **100% Kotlin** using **MVVM**, **Kotlin Coroutines & StateFlow**, **Room (KSP)**, and **Navigation Compose** (`@Serializable` type-safe routes):
+Built cleanly in **100% Kotlin** using **MVVM**, **Kotlin Coroutines &amp; StateFlow**, **Room (KSP)**, and **Navigation Compose** (`@Serializable` type-safe routes):
 
 ```mermaid
 flowchart LR
-    UI["Jetpack Compose UI<br/>(Files / Vault / Connect / Dashboard / Studio)"] --> VM["AetherViewModel<br/>(StateFlow &amp; Coroutines)"]
-    VM --> Repo["FileRepository<br/>(Incremental Diff / SAF / Archives / Defrag)"]
-    VM --> Net["Connectivity Layer<br/>(SFTP / WebDAV / Cloud / LAN / DLNA)"]
-    Repo --> Room["Room + KSP<br/>(Indexed Files / Tags / Folders / Sync Logs)"]
-    Repo --> Crypto["CryptoManager<br/>(Android Keystore AES-256-GCM)"]
-    VM --> Prefs["DataStore Preferences<br/>&amp; Glance Home Widget"]
+    UI["Jetpack Compose UI<br/>(Files / Vault / Connect / Dashboard / Studio / Onboarding)"] --> VM["AetherViewModel<br/>(StateFlow &amp; Coroutines)"]
+    VM --> Repo["FileRepository<br/>(Incremental Diff / SAF / Archives / Portable Decode)"]
+    VM --> Net["Connectivity Layer<br/>(SFTP / WebDAV / Cloud / LAN ECDH &amp; QR / DLNA)"]
+    Repo --> Room["Room + KSP<br/>(Indexed Files / Vault / Tags / Folders / Sync Logs)"]
+    Repo --> Crypto["CryptoManager<br/>(Keystore AES-256-GCM / PBKDF2 / ECDH + HKDF)"]
+    Net --> Crypto
+    VM --> Prefs["DataStore Preferences<br/>(Legal Gate / Trusted Peers / Theme / Glance Widget)"]
+    VM --> Ads["AdMobCoordinator<br/>(UMP Consent &amp; Ad-Free Safety Zones)"]
 ```
 
 ### Project Structure
 
 ```text
 app/src/main/java/com/example/
-├── MainActivity.kt                  # Edge-to-edge shell, adaptive NavRail/Bar, System File Picker
-├── AetherFilesApp.kt                # Application singleton & dependency wiring
+├── MainActivity.kt                  # Edge-to-edge shell, NavRail/Bar, System Picker, Root Overlays & Gate
+├── AetherFilesApp.kt                # Application singleton, dependencies & WorkManager wiring
+├── ads/
+│   ├── AdMobCoordinator.kt          # Google UMP consent flow, AdMob initialization & native ad cache
+│   └── AdComponents.kt              # Adaptive banner & Liquid Glass native ad cards
 ├── data/
-│   ├── archive/                     # ZIP compression/extraction & RAR inspection (Junrar)
+│   ├── archive/                     # ZIP compression/AES-ZIP (Zip4j) & RAR extraction (Junrar)
 │   ├── db/                          # Room database, entities, cross-refs & atomic sync DAO
 │   ├── media/                       # Low-memory Coil thumbnail fetcher (images/video/audio/PDF)
 │   ├── mime/                        # MIME type resolver & file category classifier
-│   ├── prefs/                       # DataStore workspace, theme, gesture & widget settings
-│   └── repo/                        # Incremental scanner, I/O benchmark, Vault & SAF bridge
+│   ├── prefs/                       # DataStore prefs, TrustedLanPeer, legal gate version & widget config
+│   └── repo/                        # Incremental scanner, I/O benchmark, Vault, Decoy & SAF bridge
 ├── network/
-│   ├── RemoteStorageService.kt      # SFTP (JSch), WebDAV & cloud drive client abstractions
-│   ├── LanTransferManager.kt        # NSD peer discovery & encrypted LAN socket transfer
-│   └── DlnaMediaService.kt          # Foreground DLNA/SSDP home media server
-├── security/                        # Hardware Keystore AES-256-GCM cipher & SHA-256 hashing
+│   ├── RemoteStorageService.kt      # SFTP (JSch), WebDAV, Drive, OneDrive & iCloud client abstractions
+│   ├── LanTransferManager.kt        # NSD + MulticastLock, ECDH V2 (SAS & QR) & V1 LAN socket engine
+│   └── DlnaMediaService.kt          # Foreground DLNA/SSDP home media server with startup state
+├── security/                        # Keystore AES-256-GCM, PBKDF2 DEK wrap, ECDH P-256 & HKDF-SHA256
 ├── sync/                            # WorkManager periodic & on-demand background sync worker
 ├── ui/
-│   ├── AetherViewModel.kt           # Central reactive state, directory browser & batch ops
-│   ├── components/                  # LiquidGlass cards, swipe rows, audio/video/doc previews
-│   ├── screens/                     # Files, Vault, Connect, Dashboard & Studio screens
+│   ├── AetherViewModel.kt           # Reactive workspace state, Vault/Decoy lifecycle, LAN & Cloud ops
+│   ├── components/                  # LiquidGlass, FastScrollSlider, HelpCenterAndTooltips,
+│   │                                # LanE2eeSection, LanQrAndPairingComponents, NativeMediaPickerGuideDialog,
+│   │                                # SecureShareSheet, EncryptedUnlockDialog, VaultAuthComponents, MediaAndDocPreview
+│   ├── screens/                     # FilesDashboard, Vault, ConnectSync, Dashboard, WorkspaceSettings,
+│   │                                # OnboardingAndLegalScreen, CloudSyncTutorial, ThemeCustomizerOverlay
 │   └── theme/                       # Nunito typography, adaptive ColorSchemes & Glass tokens
 └── widget/                          # Jetpack Glance configurable home-screen file widget
 ```
@@ -134,12 +155,14 @@ app/src/main/java/com/example/
 
 | Layer | Libraries &amp; APIs |
 | :--- | :--- |
-| **UI &amp; Navigation** | Jetpack Compose BOM `2024.09.00`, Material 3, Material3 Window Size Class, Navigation Compose `2.8.9`, Coil `2.7.0` |
+| **UI &amp; Navigation** | Jetpack Compose BOM `2024.09.00`, Material 3, Window Size Class, Navigation Compose `2.8.9`, Coil `2.7.0` |
 | **Persistence &amp; Prefs** | Room `2.7.0` (KSP), Preferences DataStore `1.1.7`, DocumentFile `1.0.1` |
 | **Background &amp; Widgets** | WorkManager `2.10.0`, Jetpack Glance `1.1.1` (Material 3 AppWidget) |
-| **Security** | Android Keystore (`AES/GCM/NoPadding`), Jetpack Biometric `1.1.0` |
-| **Networking &amp; Archives** | OkHttp `4.10.0`, Retrofit `2.12.0`, Moshi `1.15.2`, JSch `0.2.21` (SFTP), Junrar `7.5.5` |
-| **Build Toolchain** | AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Kotlinx Serialization `1.8.0` |
+| **Security &amp; Crypto** | Android Keystore (`AES/GCM/NoPadding`), ECDH (`secp256r1`), HKDF-SHA256, `PBKDF2WithHmacSHA256`, Jetpack Biometric `1.1.0` |
+| **QR &amp; Camera** | CameraX `1.5.0` (`camera2`, `core`, `lifecycle`, `view`), ZXing Core `3.5.3` |
+| **Networking &amp; Archives** | OkHttp `4.10.0`, Retrofit `2.12.0`, Moshi `1.15.2`, JSch `0.2.21` (SFTP), Zip4j `2.11.6`, Junrar `7.5.5` |
+| **Monetization &amp; Consent** | Google Play Services Ads `25.5.0`, Google User Messaging Platform (`UMP`) `4.0.0` |
+| **Build &amp; Testing** | AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Kotlinx Serialization `1.8.0`, JUnit 4, Robolectric `4.16.1` |
 
 ---
 
@@ -159,28 +182,30 @@ cd aetherfiles
 # Build debug APK
 ./gradlew :app:assembleDebug
 
-# Run local JVM & Robolectric tests
+# Run local JVM & Robolectric test suites (Vault AEF2/AEF3, Zip4j, ECDH LAN & QR protocol)
 ./gradlew :app:testDebugUnitTest
 ```
 
-> **Note:** Configure optional API secrets in `.env` (see `.env.example`) handled by the Secrets Gradle Plugin — do not commit credentials to source control.
+> **Configuration Note:** Configure `ADMOB_APP_ID`, `ADMOB_BANNER_UNIT_ID`, and `ADMOB_NATIVE_UNIT_ID` in `.env` (or AI Studio Secrets) based on `.env.example`. Official Google Mobile Ads test IDs are configured as safe defaults for debug builds.
 
 ---
 
-## 🔒 Permissions &amp; System Integration
+## 🔒 Permissions &amp; Privacy
 
-AetherFiles requests permissions transparently via an in-app onboarding rundown and runtime prompts only when needed:
+AetherFiles requests permissions transparently via an in-app rundown and just-in-time runtime prompts:
 
-- `MANAGE_EXTERNAL_STORAGE` *(API 30+)* / `READ_EXTERNAL_STORAGE` &amp; `WRITE_EXTERNAL_STORAGE` *(API 24–29)* — Full-device file exploration, organization, and deletion outside app workspace.
-- `USE_BIOMETRIC` — Optional fingerprint/face unlock for the AES-256 Vault.
-- `INTERNET`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` — Cloud sync, SFTP/WebDAV, peer-to-peer LAN transfers, and DLNA SSDP discovery.
+- `MANAGE_EXTERNAL_STORAGE` *(API 30+)* / `READ_EXTERNAL_STORAGE` &amp; `WRITE_EXTERNAL_STORAGE` *(API 24–29)* — Optional full-device file exploration, archive extraction, and folder picking outside the app workspace.
+- `CAMERA` *(runtime only, hardware optional `required="false"`)* — Requested only when opening the LAN QR Code Scanner to scan another device's `aetherlan://v2` invite code.
+- `USE_BIOMETRIC` — Optional fingerprint/face unlock for the AES-256 Vault and Decoy Vault.
+- `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` — Cloud mounts, SFTP/WebDAV, mDNS peer discovery (`MulticastLock`), LAN E2EE transfers, and DLNA SSDP discovery.
 - `FOREGROUND_SERVICE_DATA_SYNC` &amp; `FOREGROUND_SERVICE_MEDIA_PLAYBACK` — Reliable background cloud sync (`WorkManager`) and DLNA streaming (`DlnaMediaService`).
-- `POST_NOTIFICATIONS` — Sync &amp; media server status notifications.
+- `POST_NOTIFICATIONS` *(API 33+)* — Sync progress and DLNA server foreground notifications.
+- `AD_ID` — Used strictly alongside Google UMP consent management (Privacy Sandbox AdServices permissions are explicitly removed from manifest merge).
 
 ---
 
 <div align="center">
 
-Built with **Kotlin** &amp; **Jetpack Compose** for **Liquid Glass** Android Storage
+Built with **Kotlin** &amp; **Jetpack Compose** for **Zero-Knowledge Liquid Glass** Android Storage
 
 </div>

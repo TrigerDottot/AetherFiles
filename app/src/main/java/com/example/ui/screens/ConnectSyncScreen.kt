@@ -80,13 +80,23 @@ import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
 import com.example.data.db.TransferRecordEntity
+import com.example.data.prefs.TrustedLanPeer
 import com.example.network.CloudProvider
 import com.example.network.DlnaServerStatus
+import com.example.network.LanQrPayload
 import com.example.network.LanTransferState
 import com.example.network.RemoteEntry
+import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.AetherSwitch
 import com.example.ui.components.GlassCard
+import com.example.ui.components.HelpTopicId
+import com.example.ui.components.LanBatchFilePickerDialog
+import com.example.ui.components.LanBatchTarget
+import com.example.ui.components.LanE2eeSectionCard
+import com.example.ui.components.LanPairingQrDialog
+import com.example.ui.components.LanQrScannerDialog
+import com.example.ui.components.LegacyLanManualPinDialog
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
@@ -101,6 +111,7 @@ fun ConnectSyncScreen(
     isRemoteLoading: Boolean,
     localFiles: List<FileWithTags>,
     lanState: LanTransferState,
+    trustedLanPeers: List<TrustedLanPeer> = emptyList(),
     dlnaStatus: DlnaServerStatus,
     transferRecords: List<TransferRecordEntity>,
     nativeAd: NativeAd? = null,
@@ -115,7 +126,13 @@ fun ConnectSyncScreen(
     onTriggerBackgroundSync: () -> Unit,
     onToggleLanServer: () -> Unit,
     onRegenerateLanPin: () -> Unit,
+    onRegenerateLanQr: () -> Unit = {},
     onSendLanFile: (String, Int, String, IndexedFileEntity) -> Unit,
+    onSendLanBatchInteractive: (String, Int, String, List<IndexedFileEntity>) -> Unit = { _, _, _, _ -> },
+    onSendLanBatchQr: (LanQrPayload, List<IndexedFileEntity>) -> Unit = { _, _ -> },
+    onCancelLanTransfer: () -> Unit = {},
+    onRemoveTrustedLanPeer: (String) -> Unit = {},
+    onOpenHelpCenter: (HelpTopicId) -> Unit = {},
     onToggleDlna: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -126,7 +143,10 @@ fun ConnectSyncScreen(
     var tutorialInitialProvider by remember { mutableStateOf<CloudProvider?>(null) }
     var e2eeEditConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
     var uploadTargetConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
-    var lanSendTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var showLanReceiveQr by remember { mutableStateOf(false) }
+    var showLanQrScanner by remember { mutableStateOf(false) }
+    var lanBatchTarget by remember { mutableStateOf<LanBatchTarget?>(null) }
+    var lanManualLegacyTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -191,15 +211,11 @@ fun ConnectSyncScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    IconButton(
-                        onClick = {
-                            tutorialInitialProvider = null
-                            showCloudTutorialDialog = true
-                        },
-                        modifier = Modifier.testTag("cloud_tutorial_btn")
-                    ) {
-                        Icon(Icons.Filled.HelpOutline, contentDescription = "Cloud sync & OAuth tutorial")
-                    }
+                    AetherInfoTooltipButton(
+                        topicId = HelpTopicId.CLOUD_E2EE_OAUTH,
+                        onOpenHelpCenter = onOpenHelpCenter,
+                        contentDescription = "How Cloud Sync & E2EE works"
+                    )
                     IconButton(onClick = onTriggerBackgroundSync, modifier = Modifier.testTag("sync_now_btn")) {
                         Icon(Icons.Filled.Sync, contentDescription = "Run background sync")
                     }
@@ -376,98 +392,23 @@ fun ConnectSyncScreen(
         }
 
         item(key = "lan_e2ee_card") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.WifiTethering, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text("LAN E2EE Transfer", style = MaterialTheme.typography.titleLarge)
-                                Text(
-                                    text = lanState.statusMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        AetherSwitch(
-                            checked = lanState.isServerRunning,
-                            onCheckedChange = { onToggleLanServer() },
-                            modifier = Modifier.testTag("lan_toggle_switch")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "ENDPOINT: ${lanState.localIp}:${if (lanState.listenPort > 0) lanState.listenPort else "—"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "PAIRING PIN: ${lanState.pairingPin}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        IconButton(onClick = onRegenerateLanPin) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Rotate pairing PIN")
-                        }
-                    }
-
-                    if (lanState.discoveredPeers.isNotEmpty()) {
-                        Text("DISCOVERED LAN PEERS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        lanState.discoveredPeers.forEach { peer ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Devices, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
-                                        Text(peer.serviceName, style = MaterialTheme.typography.bodyMedium)
-                                        Text("${peer.host}:${peer.port}", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                                SecondaryOutlineButton(onClick = { lanSendTarget = peer.host to peer.port }) {
-                                    Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Send")
-                                }
-                            }
-                        }
-                    } else {
-                        SecondaryOutlineButton(
-                            onClick = { lanSendTarget = lanState.localIp to (lanState.listenPort.takeIf { it > 0 } ?: 9443) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Send File to Manual IP / Port")
-                        }
-                    }
-                }
-            }
+            LanE2eeSectionCard(
+                lanState = lanState,
+                trustedPeers = trustedLanPeers,
+                onToggleLanServer = onToggleLanServer,
+                onShowReceiveQr = { showLanReceiveQr = true },
+                onOpenQrScanner = { showLanQrScanner = true },
+                onSelectPeerForSend = { peer ->
+                    lanBatchTarget = LanBatchTarget.InteractivePeer(peer.host, peer.port, peer.serviceName)
+                },
+                onOpenManualIpSend = {
+                    lanManualLegacyTarget = lanState.localIp to (lanState.listenPort.takeIf { it > 0 } ?: 9443)
+                },
+                onRegeneratePin = onRegenerateLanPin,
+                onRemoveTrustedPeer = onRemoveTrustedLanPeer,
+                onCancelTransfer = onCancelLanTransfer,
+                onOpenHelpCenter = onOpenHelpCenter
+            )
         }
 
         item(key = "dlna_card") {
@@ -519,8 +460,13 @@ fun ConnectSyncScreen(
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            AetherInfoTooltipButton(
+                                topicId = HelpTopicId.DLNA_STREAMING,
+                                onOpenHelpCenter = onOpenHelpCenter,
+                                contentDescription = "How DLNA Smart TV streaming works"
+                            )
                             if (dlnaStatus.isInitializing) {
                                 CircularProgressIndicator(
                                     modifier = Modifier
@@ -644,16 +590,57 @@ fun ConnectSyncScreen(
         )
     }
 
-    lanSendTarget?.let { (initialHost, initialPort) ->
-        LanSendDialog(
+    if (showLanReceiveQr) {
+        LanPairingQrDialog(
+            deviceName = lanState.deviceName,
+            localIp = lanState.localIp,
+            listenPort = lanState.listenPort,
+            fingerprint = lanState.deviceFingerprint,
+            qrUri = lanState.qrPairingUri,
+            onRegenerateQr = onRegenerateLanQr,
+            onDismiss = { showLanReceiveQr = false }
+        )
+    }
+
+    if (showLanQrScanner) {
+        LanQrScannerDialog(
+            onScanned = { qrPayload ->
+                showLanQrScanner = false
+                lanBatchTarget = LanBatchTarget.QrPeer(qrPayload)
+            },
+            onDismiss = { showLanQrScanner = false }
+        )
+    }
+
+    lanBatchTarget?.let { target ->
+        LanBatchFilePickerDialog(
+            target = target,
+            files = localFiles.map { it.file },
+            onDismiss = { lanBatchTarget = null },
+            onSendBatch = { selected ->
+                when (target) {
+                    is LanBatchTarget.InteractivePeer -> {
+                        onSendLanBatchInteractive(target.host, target.port, target.peerName, selected)
+                    }
+                    is LanBatchTarget.QrPeer -> {
+                        onSendLanBatchQr(target.payload, selected)
+                    }
+                }
+                lanBatchTarget = null
+            }
+        )
+    }
+
+    lanManualLegacyTarget?.let { (initialHost, initialPort) ->
+        LegacyLanManualPinDialog(
             initialHost = initialHost,
             initialPort = initialPort,
             initialPin = lanState.pairingPin,
             files = localFiles.map { it.file },
-            onDismiss = { lanSendTarget = null },
+            onDismiss = { lanManualLegacyTarget = null },
             onSend = { host, port, pin, file ->
                 onSendLanFile(host, port, pin, file)
-                lanSendTarget = null
+                lanManualLegacyTarget = null
             }
         )
     }
@@ -915,56 +902,5 @@ private fun SelectLocalFileDialog(
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
-}
-
-@Composable
-private fun LanSendDialog(
-    initialHost: String,
-    initialPort: Int,
-    initialPin: String,
-    files: List<IndexedFileEntity>,
-    onDismiss: () -> Unit,
-    onSend: (String, Int, String, IndexedFileEntity) -> Unit
-) {
-    var host by remember { mutableStateOf(initialHost) }
-    var port by remember { mutableStateOf(initialPort.toString()) }
-    var pin by remember { mutableStateOf(initialPin) }
-    val localOnly = files.filter { !it.isEncrypted }
-    var selectedFile by remember { mutableStateOf(localOnly.firstOrNull()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(40.dp),
-        title = { Text("Send File via LAN E2EE") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Peer IP") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.width(88.dp))
-                }
-                OutlinedTextField(value = pin, onValueChange = { pin = it }, label = { Text("6-Digit E2EE Pairing PIN") }, singleLine = true)
-                Text("SELECT FILE", style = MaterialTheme.typography.labelSmall)
-                localOnly.take(5).forEach { file ->
-                    FilterChip(
-                        selected = selectedFile?.uriString == file.uriString,
-                        onClick = { selectedFile = file },
-                        label = { Text(file.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            PrimaryCtaButton(
-                onClick = {
-                    val target = selectedFile ?: return@PrimaryCtaButton
-                    onSend(host, port.toIntOrNull() ?: 9443, pin, target)
-                },
-                enabled = selectedFile != null && pin.isNotBlank()
-            ) { Text("Send E2EE") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
     )
 }

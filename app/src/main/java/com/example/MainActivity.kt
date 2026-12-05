@@ -88,18 +88,27 @@ import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
+import androidx.activity.compose.BackHandler
 import com.example.ui.AetherViewModel
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.DestinationFolderPickerDialog
 import com.example.ui.components.EncryptedUnlockDialog
 import com.example.ui.components.FilePreviewDialog
+import com.example.ui.components.HelpCenterDialog
+import com.example.ui.components.HelpQuickAction
+import com.example.ui.components.HelpTopicId
+import com.example.ui.components.IncomingLanTransferDialog
 import com.example.ui.components.LiquidGlassBackground
+import com.example.ui.components.NativeMediaPickerGuideDialog
 import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.SecureShareDialog
 import com.example.ui.components.VaultAuthDialog
+import com.example.ui.screens.CloudSyncTutorialDialog
 import com.example.ui.screens.ConnectSyncScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FilesDashboardScreen
+import com.example.ui.screens.LegalAndAdAgreementDialog
+import com.example.ui.screens.OnboardingAndLegalScreen
 import com.example.ui.screens.ThemeCustomizerOverlay
 import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.WorkspaceSettingsScreen
@@ -411,6 +420,7 @@ private fun AetherRootShell(
     }
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val isPreferencesLoaded by viewModel.isPreferencesLoaded.collectAsStateWithLifecycle()
     val files by viewModel.activeFolderFiles.collectAsStateWithLifecycle()
     val totalFilteredCount by viewModel.totalFilteredCount.collectAsStateWithLifecycle()
     val hasMoreFiles by viewModel.hasMoreFiles.collectAsStateWithLifecycle()
@@ -465,6 +475,17 @@ private fun AetherRootShell(
     var renameTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var destPickerRequest by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
     var showThemeCustomizer by remember { mutableStateOf(false) }
+    var showHelpCenter by remember { mutableStateOf(false) }
+    var activeHelpTopic by remember { mutableStateOf<HelpTopicId?>(null) }
+    var showMediaPickerGuide by remember { mutableStateOf(false) }
+    var showLegalDialog by remember { mutableStateOf(false) }
+    var showWelcomeReplay by remember { mutableStateOf(false) }
+    var showCloudTutorialDialog by remember { mutableStateOf(false) }
+
+    fun openHelpCenter(topicId: HelpTopicId?) {
+        activeHelpTopic = topicId
+        showHelpCenter = true
+    }
 
     val pickerFilteredFiles = remember(files, pickerRequest) {
         if (!pickerRequest.isActive) {
@@ -499,10 +520,15 @@ private fun AetherRootShell(
         wasOnVaultTab = isOnVaultTab
     }
     val useNavRail = widthSizeClass != WindowWidthSizeClass.Compact
+    val isOnboardingOverlayActive = (isPreferencesLoaded &&
+        prefs.requiresInitialSetupGate &&
+        !pickerRequest.isActive &&
+        externalViewUri == null) || showWelcomeReplay
     val isProtectedAdFreeFlow = isOnVaultTab ||
         pickerRequest.isActive ||
         previewState != null ||
-        showThemeCustomizer
+        showThemeCustomizer ||
+        isOnboardingOverlayActive
     val showAnchoredBanner = !isProtectedAdFreeFlow && selectedUris.isEmpty()
 
     var isTabLoading by remember { mutableStateOf(false) }
@@ -530,7 +556,8 @@ private fun AetherRootShell(
         }
     }
 
-    LiquidGlassBackground {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LiquidGlassBackground {
         val glass = LocalLiquidGlass.current
         Scaffold(
             containerColor = Color.Transparent,
@@ -760,7 +787,9 @@ private fun AetherRootShell(
                                 },
                                 onBatchZip = viewModel::batchCreateZip,
                                 onBatchEncrypt = viewModel::batchEncryptSelected,
-                                onBatchDelete = viewModel::batchDeleteSelected
+                                onBatchDelete = viewModel::batchDeleteSelected,
+                                onOpenHelpCenter = { topic -> openHelpCenter(topic) },
+                                onOpenMediaPickerGuide = { showMediaPickerGuide = true }
                             )
                         }
                         composable<VaultRoute> {
@@ -797,7 +826,8 @@ private fun AetherRootShell(
                                         viewModel.decryptVaultItemToWorkspace(uriString)
                                     }
                                 },
-                                onUserInteraction = viewModel::notifyVaultInteraction
+                                onUserInteraction = viewModel::notifyVaultInteraction,
+                                onOpenHelpCenter = { topic -> openHelpCenter(topic) }
                             )
                         }
                         composable<ConnectRoute> {
@@ -808,6 +838,7 @@ private fun AetherRootShell(
                                 isRemoteLoading = isRemoteLoading,
                                 localFiles = files,
                                 lanState = lanState,
+                                trustedLanPeers = prefs.trustedLanPeers,
                                 dlnaStatus = dlnaStatus,
                                 transferRecords = transferRecords,
                                 nativeAd = if (!isProtectedAdFreeFlow && adsConsentState.canRequestAds) connectNativeAd else null,
@@ -822,7 +853,13 @@ private fun AetherRootShell(
                                 onTriggerBackgroundSync = viewModel::triggerBackgroundSyncNow,
                                 onToggleLanServer = viewModel::toggleLanServer,
                                 onRegenerateLanPin = viewModel::regenerateLanPin,
+                                onRegenerateLanQr = viewModel::regenerateLanQr,
                                 onSendLanFile = viewModel::sendFileOverLan,
+                                onSendLanBatchInteractive = viewModel::sendBatchOverLanInteractive,
+                                onSendLanBatchQr = viewModel::sendBatchOverLanQr,
+                                onCancelLanTransfer = viewModel::cancelActiveLanTransfer,
+                                onRemoveTrustedLanPeer = viewModel::removeTrustedLanPeer,
+                                onOpenHelpCenter = { topic -> openHelpCenter(topic) },
                                 onToggleDlna = viewModel::toggleDlnaServer
                             )
                         }
@@ -873,6 +910,10 @@ private fun AetherRootShell(
                                     onOpenInAppMediaPicker()
                                     navigateToTab(FilesRoute)
                                 },
+                                onOpenMediaPickerGuide = { showMediaPickerGuide = true },
+                                onOpenHelpCenter = { openHelpCenter(null) },
+                                onReplayWelcomeTour = { showWelcomeReplay = true },
+                                onOpenLegalDialog = { showLegalDialog = true },
                                 adsConsentState = adsConsentState,
                                 onManageAdPrivacy = {
                                     val activity = context as? Activity
@@ -894,6 +935,27 @@ private fun AetherRootShell(
                     }
                 }
             }
+        }
+        }
+
+        if (isOnboardingOverlayActive) {
+            val isReplayMode = showWelcomeReplay && !prefs.requiresInitialSetupGate
+            BackHandler(enabled = isReplayMode) {
+                showWelcomeReplay = false
+            }
+            OnboardingAndLegalScreen(
+                isReplayOnly = isReplayMode,
+                alreadyAcceptedLegal = !prefs.requiresInitialSetupGate,
+                adsConsentState = adsConsentState,
+                onManageAdPrivacy = {
+                    (context as? Activity)?.let { viewModel.showAdPrivacyOptions(it) }
+                },
+                onAcceptAndEnter = {
+                    viewModel.completeOnboardingAndLegal()
+                    showWelcomeReplay = false
+                },
+                onDismissReplay = if (isReplayMode) ({ showWelcomeReplay = false }) else null
+            )
         }
     }
 
@@ -1015,8 +1077,73 @@ private fun AetherRootShell(
         isVaultUnlocked = isVaultUnlocked,
         isEncryptedPreviewOpen = previewState?.file?.file?.isEncrypted == true,
         externalViewUri = externalViewUri,
-        onConsumedExternalViewUri = onConsumedExternalViewUri
+        onConsumedExternalViewUri = onConsumedExternalViewUri,
+        onOpenHelpCenter = { topic -> openHelpCenter(topic) }
     )
+
+    lanState.incomingRequest?.let { req ->
+        IncomingLanTransferDialog(
+            request = req,
+            onRespond = { accepted, rememberPeer ->
+                viewModel.respondToIncomingLanTransfer(
+                    requestId = req.requestId,
+                    accept = accepted,
+                    rememberPeer = rememberPeer,
+                    senderName = req.senderName,
+                    peerFingerprint = req.peerFingerprint
+                )
+            }
+        )
+    }
+
+    if (showHelpCenter) {
+        HelpCenterDialog(
+            initialTopicId = activeHelpTopic,
+            onTriggerAction = { action ->
+                showHelpCenter = false
+                when (action) {
+                    HelpQuickAction.OPEN_PICKER_GUIDE -> showMediaPickerGuide = true
+                    HelpQuickAction.OPEN_CLOUD_TUTORIAL -> showCloudTutorialDialog = true
+                    HelpQuickAction.REPLAY_WELCOME -> showWelcomeReplay = true
+                    HelpQuickAction.OPEN_LEGAL_TERMS -> showLegalDialog = true
+                }
+            },
+            onDismiss = { showHelpCenter = false }
+        )
+    }
+
+    if (showMediaPickerGuide) {
+        NativeMediaPickerGuideDialog(
+            onOpenInAppMediaPicker = {
+                showMediaPickerGuide = false
+                onOpenInAppMediaPicker()
+                navigateToTab(FilesRoute)
+            },
+            onDismiss = { showMediaPickerGuide = false }
+        )
+    }
+
+    if (showCloudTutorialDialog) {
+        CloudSyncTutorialDialog(
+            onDismiss = { showCloudTutorialDialog = false }
+        )
+    }
+
+    if (showLegalDialog) {
+        LegalAndAdAgreementDialog(
+            acceptedVersion = prefs.acceptedLegalVersion,
+            acceptedAtEpochMs = prefs.legalAcceptedAtEpochMs,
+            adsConsentState = adsConsentState,
+            onManageAdPrivacy = {
+                (context as? Activity)?.let { viewModel.showAdPrivacyOptions(it) }
+            },
+            onReplayWelcomeTour = {
+                showLegalDialog = false
+                showWelcomeReplay = true
+            },
+            onDismiss = { showLegalDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -1027,7 +1154,8 @@ private fun VaultAndCryptoOverlays(
     isVaultUnlocked: Boolean,
     isEncryptedPreviewOpen: Boolean,
     externalViewUri: Uri?,
-    onConsumedExternalViewUri: () -> Unit
+    onConsumedExternalViewUri: () -> Unit,
+    onOpenHelpCenter: (HelpTopicId) -> Unit
 ) {
     val context = LocalContext.current
     val shareTarget by viewModel.shareSheetTarget.collectAsStateWithLifecycle()
@@ -1062,6 +1190,7 @@ private fun VaultAndCryptoOverlays(
             item = target,
             onPrepareDecryptedShare = viewModel::prepareDecryptedShareUri,
             onPrepareEncryptedShare = viewModel::preparePortableEncryptedShare,
+            onOpenHelpCenter = onOpenHelpCenter,
             onDismiss = viewModel::dismissShareSheet
         )
     }

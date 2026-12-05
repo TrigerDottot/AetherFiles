@@ -24,6 +24,7 @@ import com.example.data.db.TransferRecordEntity
 import com.example.data.mime.FileCategory
 import com.example.data.prefs.CustomColorSlot
 import com.example.data.prefs.SwipeGestureAction
+import com.example.data.prefs.TrustedLanPeer
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import com.example.data.repo.BrowserNode
@@ -40,6 +41,8 @@ import com.example.data.repo.StorageVolumeInfo
 import com.example.network.CloudProvider
 import com.example.network.DlnaMediaService
 import com.example.network.DlnaServerStatus
+import com.example.network.LanQrPayload
+import com.example.network.LanSendItem
 import com.example.network.LanTransferState
 import com.example.network.RemoteEntry
 import com.example.security.AetherFileFormat
@@ -145,6 +148,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     val preferences: StateFlow<WorkspacePreferences> = prefsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.Eagerly, WorkspacePreferences())
+
+    private val _isPreferencesLoaded = MutableStateFlow(false)
+    val isPreferencesLoaded: StateFlow<Boolean> = _isPreferencesLoaded.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -350,9 +356,17 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     init {
+        lanManager.onFilesReceivedListener = {
+            viewModelScope.launch {
+                repo.rescanAllSources()
+                refreshWidget()
+            }
+        }
         // Sync Vault session state cleanly when persisted preferences arrive
         viewModelScope.launch {
             prefsRepo.preferences.collect { pref ->
+                _isPreferencesLoaded.value = true
+                lanManager.updateTrustedFingerprints(pref.trustedLanPeers.map { it.publicKeyFingerprint }.toSet())
                 if (!pref.isVaultAuthRequired) {
                     _isVaultUnlocked.value = true
                     _vaultSessionScope.value = VaultSessionScope.REAL
@@ -1801,6 +1815,86 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun regenerateLanPin() = lanManager.regeneratePin()
 
+    fun regenerateLanQr() = lanManager.regenerateQrSession()
+
+    fun respondToIncomingLanTransfer(
+        requestId: String,
+        accept: Boolean,
+        rememberPeer: Boolean,
+        senderName: String,
+        peerFingerprint: String
+    ) {
+        lanManager.respondToIncomingTransfer(requestId, accept)
+        if (accept && rememberPeer && peerFingerprint.isNotBlank()) {
+            viewModelScope.launch {
+                prefsRepo.rememberTrustedLanPeer(
+                    TrustedLanPeer(
+                        peerId = peerFingerprint,
+                        deviceName = senderName,
+                        publicKeyFingerprint = peerFingerprint,
+                        lastPairedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+
+    fun removeTrustedLanPeer(fingerprint: String) {
+        viewModelScope.launch {
+            prefsRepo.removeTrustedLanPeer(fingerprint)
+        }
+    }
+
+    fun cancelActiveLanTransfer() {
+        lanManager.cancelActiveTransfer()
+    }
+
+    fun sendBatchOverLanInteractive(
+        host: String,
+        port: Int,
+        peerDisplayName: String,
+        fileEntities: List<IndexedFileEntity>
+    ) {
+        viewModelScope.launch {
+            val sendItems = fileEntities.mapNotNull { entity ->
+                val f = Uri.parse(entity.uriString).path?.let { File(it) }
+                if (f != null && f.exists()) LanSendItem(f, entity.displayName) else null
+            }
+            if (sendItems.isEmpty()) {
+                _statusBanner.value = "Select local file(s) to send over LAN"
+                return@launch
+            }
+            val res = lanManager.sendEncryptedBatchInteractive(host, port, peerDisplayName, sendItems)
+            res.onSuccess {
+                _statusBanner.value = "Sent ${sendItems.size} file(s) via ECDH E2EE"
+            }.onFailure { err ->
+                _statusBanner.value = "LAN transfer failed: ${err.message}"
+            }
+        }
+    }
+
+    fun sendBatchOverLanQr(
+        qrPayload: LanQrPayload,
+        fileEntities: List<IndexedFileEntity>
+    ) {
+        viewModelScope.launch {
+            val sendItems = fileEntities.mapNotNull { entity ->
+                val f = Uri.parse(entity.uriString).path?.let { File(it) }
+                if (f != null && f.exists()) LanSendItem(f, entity.displayName) else null
+            }
+            if (sendItems.isEmpty()) {
+                _statusBanner.value = "Select local file(s) to send over LAN"
+                return@launch
+            }
+            val res = lanManager.sendEncryptedBatchViaQr(qrPayload, sendItems)
+            res.onSuccess {
+                _statusBanner.value = "Sent ${sendItems.size} file(s) via QR E2EE"
+            }.onFailure { err ->
+                _statusBanner.value = "QR transfer failed: ${err.message}"
+            }
+        }
+    }
+
     fun sendFileOverLan(host: String, port: Int, pin: String, fileEntity: IndexedFileEntity) {
         viewModelScope.launch {
             val file = Uri.parse(fileEntity.uriString).path?.let { File(it) }
@@ -1847,6 +1941,10 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { prefsRepo.updateModuleVisibility(recent, folders, banner) }
     fun setGestureActions(right: SwipeGestureAction, left: SwipeGestureAction) =
         viewModelScope.launch { prefsRepo.setGestureActions(right, left) }
+
+    fun completeOnboardingAndLegal() = viewModelScope.launch {
+        prefsRepo.completeOnboardingAndLegal(adAcknowledged = true)
+    }
 
     fun updateWidgetConfig(source: String, mimeFilter: String, recentLimit: Int, showHealth: Boolean) {
         viewModelScope.launch {

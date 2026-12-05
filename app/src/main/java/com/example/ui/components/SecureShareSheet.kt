@@ -70,6 +70,7 @@ fun SecureShareDialog(
     item: FileWithTags,
     onPrepareDecryptedShare: suspend (IndexedFileEntity) -> Uri?,
     onPrepareEncryptedShare: suspend (String, PortableExportFormat, String) -> Result<Uri>,
+    onOpenHelpCenter: (HelpTopicId) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -137,6 +138,11 @@ fun SecureShareDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        AetherInfoTooltipButton(
+                            topicId = HelpTopicId.SHARING_ENCRYPTED,
+                            onOpenHelpCenter = onOpenHelpCenter,
+                            contentDescription = "How encrypted sharing works"
+                        )
                     }
 
                     Text(

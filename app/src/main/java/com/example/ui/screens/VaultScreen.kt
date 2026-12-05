@@ -52,9 +52,11 @@ import androidx.fragment.app.FragmentActivity
 import com.example.data.db.FileWithTags
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspacePreferences
+import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherSwitch
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.HelpTopicId
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
@@ -84,6 +86,7 @@ fun VaultScreen(
     onFileTap: (FileWithTags) -> Unit,
     onDecryptToWorkspace: (String) -> Unit,
     onUserInteraction: () -> Unit = {},
+    onOpenHelpCenter: (HelpTopicId) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -132,25 +135,36 @@ fun VaultScreen(
         modifier = modifier.fillMaxSize()
     ) {
         item(key = "vault_header") {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Encrypted Vault",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = if (authRequired && !isUnlocked) {
-                        "AES-256-GCM protected workspace — unlock to view items"
-                    } else {
-                        "${vaultFiles.size} protected files, ${formatBytes(vaultFiles.sumOf { it.file.sizeBytes })} in AES-256 Vault"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Encrypted Vault",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = if (authRequired && !isUnlocked) {
+                            "AES-256-GCM protected workspace — unlock to view items"
+                        } else {
+                            "${vaultFiles.size} protected files, ${formatBytes(vaultFiles.sumOf { it.file.sizeBytes })} in AES-256 Vault"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                AetherInfoTooltipButton(
+                    topicId = HelpTopicId.VAULT_ENCRYPTION,
+                    onOpenHelpCenter = onOpenHelpCenter,
+                    contentDescription = "How Vault encryption works"
                 )
             }
         }
@@ -348,16 +362,23 @@ fun VaultScreen(
                                         )
                                     }
                                 }
-                                if (preferences.hasDecoyPin) {
-                                    TextButton(onClick = onClearDecoyPin, modifier = Modifier.testTag("clear_decoy_pin_btn")) {
-                                        Text("Clear")
-                                    }
-                                } else {
-                                    SecondaryOutlineButton(
-                                        onClick = { showSetDecoyPinDialog = true },
-                                        modifier = Modifier.testTag("set_decoy_pin_btn")
-                                    ) {
-                                        Text("Set Decoy")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AetherInfoTooltipButton(
+                                        topicId = HelpTopicId.VAULT_DECOY_AUTOLOCK,
+                                        onOpenHelpCenter = onOpenHelpCenter,
+                                        contentDescription = "How Decoy Vault and Auto-Lock work"
+                                    )
+                                    if (preferences.hasDecoyPin) {
+                                        TextButton(onClick = onClearDecoyPin, modifier = Modifier.testTag("clear_decoy_pin_btn")) {
+                                            Text("Clear")
+                                        }
+                                    } else {
+                                        SecondaryOutlineButton(
+                                            onClick = { showSetDecoyPinDialog = true },
+                                            modifier = Modifier.testTag("set_decoy_pin_btn")
+                                        ) {
+                                            Text("Set Decoy")
+                                        }
                                     }
                                 }
                             }

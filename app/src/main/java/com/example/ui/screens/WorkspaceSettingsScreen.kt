@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -79,6 +81,10 @@ fun WorkspaceSettingsScreen(
     onSetItemsPerPage: (Int) -> Unit = {},
     onOpenColorCustomizer: () -> Unit = {},
     onOpenMediaPicker: () -> Unit = {},
+    onOpenMediaPickerGuide: () -> Unit = {},
+    onOpenHelpCenter: () -> Unit = {},
+    onReplayWelcomeTour: () -> Unit = {},
+    onOpenLegalDialog: () -> Unit = {},
     adsConsentState: AdsConsentUiState = AdsConsentUiState(),
     onManageAdPrivacy: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -190,35 +196,92 @@ fun WorkspaceSettingsScreen(
         // System File & Media Picker Capability Card
         item(key = "media_picker_section") {
             GlassCard(shape = RoundedCornerShape(40.dp)) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(22.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = iconTint)
                         Spacer(Modifier.width(10.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "System File & Media Picker",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Active for photos, videos, audio, and documents",
+                                text = "Browse your AetherFiles folders inside other apps instead of the flat Photo Picker",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    SecondaryOutlineButton(
-                        onClick = onOpenMediaPicker,
-                        modifier = Modifier.testTag("open_media_picker_btn")
-                    ) {
-                        Text("Media Picker")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryOutlineButton(
+                            onClick = onOpenMediaPickerGuide,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_media_picker_guide_btn")
+                        ) {
+                            Text("Picker Guide")
+                        }
+                        PrimaryCtaButton(
+                            onClick = onOpenMediaPicker,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_media_picker_btn")
+                        ) {
+                            Text("Test Picker")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Help Center, Tutorials & Welcome Rundown
+        item(key = "help_tutorials_section") {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null, tint = iconTint)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Help Center & Tutorials",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Vault encryption, encrypted sharing, LAN QR/Match Code, Cloud & DLNA guides",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryCtaButton(
+                            onClick = onOpenHelpCenter,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("studio_help_center_btn")
+                        ) {
+                            Text("Help Center")
+                        }
+                        SecondaryOutlineButton(
+                            onClick = onReplayWelcomeTour,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("studio_replay_tour_btn")
+                        ) {
+                            Text("Welcome Tour")
+                        }
                     }
                 }
             }
@@ -491,22 +554,21 @@ fun WorkspaceSettingsScreen(
             }
         }
 
-        // Privacy & Ad Consent (UMP)
+        // Legal, EULA & Ad Consent (UMP)
         item(key = "privacy_consent_section") {
             GlassCard(shape = RoundedCornerShape(40.dp)) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(22.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.PrivacyTip, contentDescription = null, tint = iconTint)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Gavel, contentDescription = null, tint = iconTint)
                         Spacer(Modifier.width(10.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Privacy & Ad Consent",
+                                text = "Legal, EULA & Ad Consent",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -521,13 +583,24 @@ fun WorkspaceSettingsScreen(
                             )
                         }
                     }
-                    if (adsConsentState.isPrivacyOptionsRequired) {
-                        Spacer(Modifier.width(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SecondaryOutlineButton(
-                            onClick = onManageAdPrivacy,
-                            modifier = Modifier.testTag("manage_ad_privacy_btn")
+                            onClick = onOpenLegalDialog,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("studio_legal_terms_btn")
                         ) {
-                            Text("Consent")
+                            Text("EULA & Terms")
+                        }
+                        if (adsConsentState.isPrivacyOptionsRequired) {
+                            SecondaryOutlineButton(
+                                onClick = onManageAdPrivacy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("manage_ad_privacy_btn")
+                            ) {
+                                Text("Ad Consent")
+                            }
                         }
                     }
                 }
