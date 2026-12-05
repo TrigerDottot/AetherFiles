@@ -153,7 +153,7 @@ app/src/main/java/com/example/
 
 ```bash
 # Clone the repository
-git clone https://github.com/<your-username>/aetherfiles.git
+git clone https://github.com/TrigerDottot/aetherfiles.git
 cd aetherfiles
 
 # Build debug APK
