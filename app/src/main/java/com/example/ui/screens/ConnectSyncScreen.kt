@@ -5,8 +5,18 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CastConnected
@@ -28,10 +39,14 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.EnhancedEncryption
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -42,7 +57,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,9 +67,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -68,6 +84,8 @@ import com.example.network.CloudProvider
 import com.example.network.DlnaServerStatus
 import com.example.network.LanTransferState
 import com.example.network.RemoteEntry
+import com.example.ui.components.AetherMotion
+import com.example.ui.components.AetherSwitch
 import com.example.ui.components.GlassCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
@@ -87,7 +105,8 @@ fun ConnectSyncScreen(
     transferRecords: List<TransferRecordEntity>,
     nativeAd: NativeAd? = null,
     onRequestNativeAd: () -> Unit = {},
-    onSaveConnection: (CloudProvider, String, String, Int, String, String, String, Boolean) -> Unit,
+    onSaveConnection: (CloudProvider, String, String, Int, String, String, String, Boolean, Boolean, String) -> Unit,
+    onToggleConnectionE2ee: (CloudConnectionEntity, Boolean, String?) -> Unit = { _, _, _ -> },
     onDeleteConnection: (Long) -> Unit,
     onBrowseConnection: (CloudConnectionEntity) -> Unit,
     onCloseRemoteBrowser: () -> Unit,
@@ -103,6 +122,9 @@ fun ConnectSyncScreen(
     LaunchedEffect(Unit) { onRequestNativeAd() }
     val context = LocalContext.current
     var showAddCloudDialog by remember { mutableStateOf(false) }
+    var showCloudTutorialDialog by remember { mutableStateOf(false) }
+    var tutorialInitialProvider by remember { mutableStateOf<CloudProvider?>(null) }
+    var e2eeEditConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
     var uploadTargetConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
     var lanSendTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
@@ -113,7 +135,7 @@ fun ConnectSyncScreen(
     }
 
     fun startOrStopDlnaSafely() {
-        if (!dlnaStatus.isRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (!dlnaStatus.isRunning && !dlnaStatus.isInitializing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
@@ -167,8 +189,17 @@ fun ConnectSyncScreen(
                 Spacer(Modifier.width(8.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    IconButton(
+                        onClick = {
+                            tutorialInitialProvider = null
+                            showCloudTutorialDialog = true
+                        },
+                        modifier = Modifier.testTag("cloud_tutorial_btn")
+                    ) {
+                        Icon(Icons.Filled.HelpOutline, contentDescription = "Cloud sync & OAuth tutorial")
+                    }
                     IconButton(onClick = onTriggerBackgroundSync, modifier = Modifier.testTag("sync_now_btn")) {
                         Icon(Icons.Filled.Sync, contentDescription = "Run background sync")
                     }
@@ -188,13 +219,25 @@ fun ConnectSyncScreen(
         if (cloudConnections.isEmpty()) {
             item(key = "cloud_empty") {
                 GlassCard(shape = RoundedCornerShape(24.dp)) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("No linked cloud or server endpoints", style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = "Connect Google Drive, OneDrive, iCloud WebDAV, SFTP, or WebDAV servers with Keystore-encrypted credentials and periodic WorkManager sync.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        TextButton(
+                            onClick = {
+                                tutorialInitialProvider = null
+                                showCloudTutorialDialog = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("cloud_empty_tutorial_btn")
+                        ) {
+                            Icon(Icons.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("View OAuth Token & Cloud Sync Tutorial")
+                        }
                     }
                 }
             }
@@ -226,6 +269,31 @@ fun ConnectSyncScreen(
                                     text = conn.statusMessage + if (conn.lastSyncedAt > 0) " / ${formatTimestamp(conn.lastSyncedAt)}" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
+                                )
+                                if (conn.encryptBeforeUpload) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "E2EE Before Upload Active",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = { e2eeEditConn = conn },
+                                modifier = Modifier.testTag("conn_e2ee_btn_${conn.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.EnhancedEncryption,
+                                    contentDescription = "Configure E2EE cloud encryption",
+                                    tint = if (conn.encryptBeforeUpload) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             IconButton(onClick = { onDeleteConnection(conn.id) }) {
@@ -332,7 +400,7 @@ fun ConnectSyncScreen(
                                 )
                             }
                         }
-                        Switch(
+                        AetherSwitch(
                             checked = lanState.isServerRunning,
                             onCheckedChange = { onToggleLanServer() },
                             modifier = Modifier.testTag("lan_toggle_switch")
@@ -420,22 +488,55 @@ fun ConnectSyncScreen(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text("DLNA Media Server", style = MaterialTheme.typography.titleLarge)
-                                Text(
-                                    text = if (dlnaStatus.isRunning) {
-                                        "Streaming ${dlnaStatus.sharedMediaCount} media item(s)"
-                                    } else {
-                                        "Share video, audio & photos to Smart TVs on Wi-Fi"
+                                AnimatedContent(
+                                    targetState = when {
+                                        dlnaStatus.isInitializing -> "init"
+                                        dlnaStatus.isRunning -> "running"
+                                        else -> "idle"
                                     },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                    transitionSpec = {
+                                        fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) togetherWith
+                                            fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                                    },
+                                    label = "dlna_status_transition"
+                                ) { stateKey ->
+                                    Text(
+                                        text = when (stateKey) {
+                                            "init" -> dlnaStatus.statusMessage.ifBlank { "Initializing DLNA service..." }
+                                            "running" -> "Streaming ${dlnaStatus.sharedMediaCount} media item(s)"
+                                            else -> dlnaStatus.statusMessage.takeIf { it.isNotBlank() }
+                                                ?: "Share video, audio & photos to Smart TVs on Wi-Fi"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (stateKey == "init") {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
                             }
                         }
-                        Switch(
-                            checked = dlnaStatus.isRunning,
-                            onCheckedChange = { startOrStopDlnaSafely() },
-                            modifier = Modifier.testTag("dlna_toggle_switch")
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (dlnaStatus.isInitializing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .testTag("dlna_initializing_spinner"),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            AetherSwitch(
+                                checked = dlnaStatus.isRunning || dlnaStatus.isInitializing,
+                                onCheckedChange = { startOrStopDlnaSafely() },
+                                enabled = !dlnaStatus.isInitializing,
+                                modifier = Modifier.testTag("dlna_toggle_switch")
+                            )
+                        }
                     }
                     if (dlnaStatus.isRunning && dlnaStatus.streamUrl.isNotEmpty()) {
                         Text(
@@ -502,10 +603,32 @@ fun ConnectSyncScreen(
     if (showAddCloudDialog) {
         AddCloudConnectionDialog(
             onDismiss = { showAddCloudDialog = false },
-            onSave = { provider, name, host, port, user, secret, path, autoSync ->
-                onSaveConnection(provider, name, host, port, user, secret, path, autoSync)
+            onOpenTutorial = { p ->
+                tutorialInitialProvider = p
+                showCloudTutorialDialog = true
+            },
+            onSave = { provider, name, host, port, user, secret, path, autoSync, encryptBeforeUpload, cloudPassphrase ->
+                onSaveConnection(provider, name, host, port, user, secret, path, autoSync, encryptBeforeUpload, cloudPassphrase)
                 showAddCloudDialog = false
             }
+        )
+    }
+
+    e2eeEditConn?.let { targetConn ->
+        ConfigureCloudE2eeDialog(
+            connection = targetConn,
+            onDismiss = { e2eeEditConn = null },
+            onSave = { enabled, passphrase ->
+                onToggleConnectionE2ee(targetConn, enabled, passphrase)
+                e2eeEditConn = null
+            }
+        )
+    }
+
+    if (showCloudTutorialDialog) {
+        CloudSyncTutorialDialog(
+            initialProvider = tutorialInitialProvider,
+            onDismiss = { showCloudTutorialDialog = false }
         )
     }
 
@@ -539,7 +662,8 @@ fun ConnectSyncScreen(
 @Composable
 private fun AddCloudConnectionDialog(
     onDismiss: () -> Unit,
-    onSave: (CloudProvider, String, String, Int, String, String, String, Boolean) -> Unit
+    onOpenTutorial: (CloudProvider) -> Unit,
+    onSave: (CloudProvider, String, String, Int, String, String, String, Boolean, Boolean, String) -> Unit
 ) {
     var provider by remember { mutableStateOf(CloudProvider.WEBDAV) }
     var displayName by remember { mutableStateOf("") }
@@ -549,13 +673,19 @@ private fun AddCloudConnectionDialog(
     var secret by remember { mutableStateOf("") }
     var remotePath by remember { mutableStateOf("/") }
     var autoSync by remember { mutableStateOf(true) }
+    var encryptBeforeUpload by remember { mutableStateOf(false) }
+    var cloudPassphrase by remember { mutableStateOf("") }
+    var showCloudPassphrase by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(40.dp),
         title = { Text("Add Cloud / Server Mount") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -572,6 +702,10 @@ private fun AddCloudConnectionDialog(
                         )
                     }
                 }
+                InlineProviderTokenHint(
+                    provider = provider,
+                    onOpenFullGuide = { onOpenTutorial(provider) }
+                )
                 OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Label") }, singleLine = true)
                 OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Host / Endpoint URL") }, singleLine = true)
                 if (provider == CloudProvider.SFTP || provider == CloudProvider.WEBDAV || provider == CloudProvider.ICLOUD) {
@@ -609,21 +743,141 @@ private fun AddCloudConnectionDialog(
                     Checkbox(checked = autoSync, onCheckedChange = { autoSync = it })
                     Text("Enable persistent background sync", style = MaterialTheme.typography.bodySmall)
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Encrypt before upload (E2EE)", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Seals uploads into password-locked .aethervault before leaving your device",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    AetherSwitch(
+                        checked = encryptBeforeUpload,
+                        onCheckedChange = { encryptBeforeUpload = it },
+                        modifier = Modifier.testTag("cloud_e2ee_switch")
+                    )
+                }
+                AnimatedVisibility(
+                    visible = encryptBeforeUpload,
+                    enter = fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                        expandVertically(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
+                    exit = fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) +
+                        shrinkVertically(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                ) {
+                    OutlinedTextField(
+                        value = cloudPassphrase,
+                        onValueChange = { cloudPassphrase = it },
+                        label = { Text("Zero-Knowledge Sync Passphrase") },
+                        supportingText = { Text("At least 4 characters. Stored locally in Keystore; never sent to cloud.") },
+                        visualTransformation = if (showCloudPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showCloudPassphrase = !showCloudPassphrase }) {
+                                Icon(
+                                    imageVector = if (showCloudPassphrase) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showCloudPassphrase) "Hide passphrase" else "Show passphrase"
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cloud_e2ee_passphrase_input")
+                    )
+                }
             }
         },
         confirmButton = {
-            PrimaryCtaButton(onClick = {
-                onSave(
-                    provider,
-                    displayName,
-                    host,
-                    portText.toIntOrNull() ?: provider.defaultPort,
-                    username,
-                    secret,
-                    remotePath,
-                    autoSync
+            PrimaryCtaButton(
+                onClick = {
+                    onSave(
+                        provider,
+                        displayName,
+                        host,
+                        portText.toIntOrNull() ?: provider.defaultPort,
+                        username,
+                        secret,
+                        remotePath,
+                        autoSync,
+                        encryptBeforeUpload,
+                        cloudPassphrase
+                    )
+                },
+                enabled = !encryptBeforeUpload || cloudPassphrase.length >= 4
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun ConfigureCloudE2eeDialog(
+    connection: CloudConnectionEntity,
+    onDismiss: () -> Unit,
+    onSave: (Boolean, String?) -> Unit
+) {
+    var enabled by remember(connection.id) { mutableStateOf(connection.encryptBeforeUpload) }
+    var passphrase by remember(connection.id) { mutableStateOf("") }
+    var showPassphrase by remember { mutableStateOf(false) }
+    val hasExistingPass = connection.encryptedCloudPassphrase.isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(40.dp),
+        title = { Text("Cloud Upload Encryption") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "When enabled for ${connection.displayName}, files are encrypted locally into .aethervault (AES-256-GCM) before upload and decrypted automatically upon download.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }) { Text("Save") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Encrypt before upload", style = MaterialTheme.typography.titleSmall)
+                    AetherSwitch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+                if (enabled) {
+                    OutlinedTextField(
+                        value = passphrase,
+                        onValueChange = { passphrase = it },
+                        label = {
+                            Text(if (hasExistingPass) "New Passphrase (leave blank to keep current)" else "Encryption Passphrase")
+                        },
+                        visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassphrase = !showPassphrase }) {
+                                Icon(
+                                    imageVector = if (showPassphrase) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showPassphrase) "Hide passphrase" else "Show passphrase"
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            PrimaryCtaButton(
+                onClick = {
+                    val passArg = if (passphrase.isNotBlank()) passphrase else null
+                    onSave(enabled, passArg)
+                },
+                enabled = !enabled || hasExistingPass || passphrase.length >= 4
+            ) { Text("Save") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

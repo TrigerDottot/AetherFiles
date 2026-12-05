@@ -6,9 +6,9 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +23,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -227,12 +231,13 @@ fun BrowserNodeCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .testTag("browser_node_${node.name}"),
         shape = RoundedCornerShape(24.dp),
         elevated = isSelected,
         shadowElevation = 10.dp,
-        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else null
+        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else null,
+        onClick = onTap,
+        onLongClick = onLongPress
     ) {
         Row(
             modifier = Modifier
@@ -358,11 +363,13 @@ fun FileRowCard(
                                     offsetX.value > threshold && rightAction != SwipeGestureAction.NONE -> latestRightGesture()
                                     offsetX.value < -threshold && leftAction != SwipeGestureAction.NONE -> latestLeftGesture()
                                 }
-                                offsetX.animateTo(0f, animationSpec = spring())
+                                offsetX.animateTo(0f, animationSpec = tween(AetherMotion.MoveDurationMs, easing = AetherMotion.EaseOut))
                             }
                         },
                         onDragCancel = {
-                            scope.launch { offsetX.animateTo(0f, animationSpec = spring()) }
+                            scope.launch {
+                                offsetX.animateTo(0f, animationSpec = tween(AetherMotion.MoveDurationMs, easing = AetherMotion.EaseOut))
+                            }
                         },
                         onHorizontalDrag = { _, dragAmount ->
                             scope.launch {
@@ -372,15 +379,13 @@ fun FileRowCard(
                         }
                     )
                 }
-                .combinedClickable(
-                    onClick = onTap,
-                    onLongClick = onLongPress
-                )
                 .testTag("file_row_${item.file.displayName}"),
             shape = RoundedCornerShape(24.dp),
             elevated = isSelected,
             shadowElevation = 12.dp,
-            tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else null
+            tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else null,
+            onClick = onTap,
+            onLongClick = onLongPress
         ) {
             Row(
                 modifier = Modifier
@@ -479,12 +484,13 @@ fun FileGridTile(
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .testTag("file_grid_${item.file.displayName}"),
         shape = RoundedCornerShape(24.dp),
         elevated = isSelected,
         shadowElevation = 12.dp,
-        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else null
+        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else null,
+        onClick = onTap,
+        onLongClick = onLongPress
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -546,18 +552,33 @@ fun MediaPickerTile(
     val isVideo = item.file.mimeType.startsWith("video/")
     val isAudio = item.file.mimeType.startsWith("audio/")
 
+    val tileShape = RoundedCornerShape(22.dp)
+    val tileInteraction = remember { MutableInteractionSource() }
+    val isHovered by tileInteraction.collectIsHoveredAsState()
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(22.dp))
+            .pressScale(interactionSource = tileInteraction)
+            .clip(tileShape)
             .background(tint.copy(alpha = 0.14f))
+            .then(
+                if (isHovered) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+                else Modifier
+            )
+            .hoverable(interactionSource = tileInteraction)
+            .combinedClickable(
+                interactionSource = tileInteraction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onTap,
+                onLongClick = onLongPress
+            )
             .border(
                 width = if (isSelected) 2.5.dp else 1.dp,
                 color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(22.dp)
+                shape = tileShape
             )
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .testTag("media_picker_tile_${item.file.displayName}"),
         contentAlignment = Alignment.Center
     ) {
@@ -723,6 +744,7 @@ fun FilePreviewDialog(
     onEncryptOrDecrypt: () -> Unit,
     onExtractArchive: () -> Unit,
     onCompressZip: () -> Unit,
+    onShareClick: () -> Unit = {},
     onRename: () -> Unit = {},
     onMakeCopy: () -> Unit = {},
     onCopyTo: () -> Unit = {},
@@ -800,6 +822,13 @@ fun FilePreviewDialog(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .widthIn(max = 520.dp)
+                    .defaultMinSize(minHeight = 280.dp)
+                    .animateContentSize(
+                        animationSpec = tween(
+                            durationMillis = AetherMotion.PreviewSettleMs,
+                            easing = AetherMotion.EaseInOut
+                        )
+                    )
                     .border(1.dp, glass.glassBorder, RoundedCornerShape(40.dp))
                     .testTag("file_details_dialog")
             ) {
@@ -843,12 +872,13 @@ fun FilePreviewDialog(
                             .testTag("file_details_pager")
                     ) { pageIdx ->
                         val item = effectiveSiblings[pageIdx]
-                        val isLoadedPage = item.file.uriString == preview.file.file.uriString
+                        val isLoadedPage = item.file.uriString == preview.file.file.uriString && !preview.isLoading
                         val attachedIds = remember(item.tags) { item.tags.map { it.id }.toSet() }
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 196.dp)
                                 .heightIn(max = 490.dp)
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -867,237 +897,261 @@ fun FilePreviewDialog(
                                 )
                             }
 
-                            if (!isLoadedPage || preview.isLoading) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    Text("Loading preview...", style = MaterialTheme.typography.bodySmall)
-                                }
-                            } else {
-                                // Reactive Full Picture Display (uncropped Fit + tap to zoom)
-                                if (item.file.mimeType.startsWith("image/") && preview.localUri != null) {
-                                    ReactiveFullImage(
-                                        uri = preview.localUri,
-                                        contentDescription = item.file.displayName
-                                    )
-                                }
-
-                                // Embedded Audio Mini Player
-                                if (preview.isAudio && preview.localUri != null) {
-                                    AudioMiniPlayer(
-                                        uri = preview.localUri,
-                                        title = item.file.displayName
-                                    )
-                                }
-
-                                // Embedded Video Mini Player
-                                if (preview.isVideo && preview.localUri != null) {
-                                    VideoMiniPlayer(uri = preview.localUri)
-                                }
-
-                                // Lightweight Docs Reader (PDF, DOCX, Markdown, Code, Text)
-                                if (preview.isPdf || preview.isDocx || preview.textContent != null) {
-                                    LightweightDocsReader(
-                                        textContent = preview.textContent,
-                                        isPdf = preview.isPdf,
-                                        isDocx = preview.isDocx,
-                                        uri = preview.localUri
-                                    )
-                                }
-
-                                // ZIP / RAR Archive Inspector & Extractor
-                                if (preview.isArchive) {
-                                    ArchiveInspectorSection(
-                                        entries = preview.archiveEntries,
-                                        fileName = item.file.displayName,
-                                        isExtracting = preview.isExtracting,
-                                        onExtract = onExtractArchive
-                                    )
-                                }
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "Location: ${item.file.parentPath}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (item.file.sha256Hash.isNotEmpty()) {
-                                    var copiedHash by remember(item.file.sha256Hash) { mutableStateOf(false) }
-                                    LaunchedEffect(copiedHash) {
-                                        if (copiedHash) {
-                                            delay(1800)
-                                            copiedHash = false
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            AnimatedContent(
+                                targetState = isLoadedPage,
+                                transitionSpec = {
+                                    fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) togetherWith
+                                        fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                                },
+                                label = "preview_page_content_ready"
+                            ) { ready ->
+                                if (!ready) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(140.dp)
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        SelectionContainer(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "SHA-256: ${item.file.sha256Hash}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                cm?.setPrimaryClip(ClipData.newPlainText("SHA-256", item.file.sha256Hash))
-                                                copiedHash = true
-                                            },
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .testTag("copy_sha256_btn")
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = if (copiedHash) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                                                contentDescription = if (copiedHash) "Hash copied" else "Copy SHA-256 hash",
-                                                tint = if (copiedHash) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        if (copiedHash) {
-                                            Text(
-                                                text = "Copied",
-                                                style = MaterialTheme.typography.labelSmall,
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(26.dp),
+                                                strokeWidth = 2.5.dp,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
+                                            Text(
+                                                text = "Loading preview & file details...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                     }
-                                }
-                            }
-
-                            if (allTags.isNotEmpty() && isLoadedPage) {
-                                Text("Tags", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    allTags.forEach { tag ->
-                                        val isAttached = tag.id in attachedIds
-                                        FilterChip(
-                                            selected = isAttached,
-                                            onClick = { onToggleTag(tag.id, !isAttached) },
-                                            label = { Text(tag.name) }
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (isLoadedPage) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (preview.localUri != null && preview.localUri.scheme != "file") {
-                                        SecondaryOutlineButton(
-                                            onClick = {
-                                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(preview.localUri, item.file.mimeType)
-                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                }
-                                                runCatching { context.startActivity(Intent.createChooser(intent, "Open with")) }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Open", maxLines = 1)
-                                        }
-                                        SecondaryOutlineButton(
-                                            onClick = {
-                                                val share = Intent(Intent.ACTION_SEND).apply {
-                                                    type = item.file.mimeType
-                                                    putExtra(Intent.EXTRA_STREAM, preview.localUri)
-                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                }
-                                                runCatching { context.startActivity(Intent.createChooser(share, "Share file")) }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Share", maxLines = 1)
-                                        }
-                                    }
-                                    if (!item.file.isEncrypted && !preview.isArchive) {
-                                        SecondaryOutlineButton(
-                                            onClick = onCompressZip,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Filled.FolderZip, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Zip", maxLines = 1)
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SecondaryOutlineButton(
-                                        onClick = onRename,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("preview_rename_btn")
-                                    ) {
-                                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Rename", maxLines = 1)
-                                    }
-                                    if (!item.file.isEncrypted) {
-                                        SecondaryOutlineButton(
-                                            onClick = onMakeCopy,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("preview_make_copy_btn")
-                                        ) {
-                                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Make Copy", maxLines = 1)
-                                        }
-                                    }
-                                }
-
-                                if (!item.file.isEncrypted) {
-                                    Row(
+                                } else {
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        SecondaryOutlineButton(
-                                            onClick = onCopyTo,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("preview_copy_to_btn")
-                                        ) {
-                                            Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Copy To", maxLines = 1)
+                                        // Reactive Full Picture Display (uncropped Fit + tap to zoom)
+                                        if (item.file.mimeType.startsWith("image/") && preview.localUri != null) {
+                                            ReactiveFullImage(
+                                                uri = preview.localUri,
+                                                contentDescription = item.file.displayName
+                                            )
                                         }
-                                        SecondaryOutlineButton(
-                                            onClick = onMoveTo,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("preview_move_to_btn")
+
+                                        // Embedded Audio Mini Player
+                                        if (preview.isAudio && preview.localUri != null) {
+                                            AudioMiniPlayer(
+                                                uri = preview.localUri,
+                                                title = item.file.displayName
+                                            )
+                                        }
+
+                                        // Embedded Video Mini Player
+                                        if (preview.isVideo && preview.localUri != null) {
+                                            VideoMiniPlayer(uri = preview.localUri)
+                                        }
+
+                                        // Lightweight Docs Reader (PDF, DOCX, Markdown, Code, Text)
+                                        if (preview.isPdf || preview.isDocx || preview.textContent != null) {
+                                            LightweightDocsReader(
+                                                textContent = preview.textContent,
+                                                isPdf = preview.isPdf,
+                                                isDocx = preview.isDocx,
+                                                uri = preview.localUri
+                                            )
+                                        }
+
+                                        // ZIP / RAR Archive Inspector & Extractor
+                                        if (preview.isArchive) {
+                                            ArchiveInspectorSection(
+                                                entries = preview.archiveEntries,
+                                                fileName = item.file.displayName,
+                                                isExtracting = preview.isExtracting,
+                                                onExtract = onExtractArchive
+                                            )
+                                        }
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "Location: ${item.file.parentPath}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (item.file.sha256Hash.isNotEmpty()) {
+                                                var copiedHash by remember(item.file.sha256Hash) { mutableStateOf(false) }
+                                                LaunchedEffect(copiedHash) {
+                                                    if (copiedHash) {
+                                                        delay(1800)
+                                                        copiedHash = false
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    SelectionContainer(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "SHA-256: ${item.file.sha256Hash}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = {
+                                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                            cm?.setPrimaryClip(ClipData.newPlainText("SHA-256", item.file.sha256Hash))
+                                                            copiedHash = true
+                                                        },
+                                                        modifier = Modifier
+                                                            .size(36.dp)
+                                                            .testTag("copy_sha256_btn")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (copiedHash) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                                            contentDescription = if (copiedHash) "Hash copied" else "Copy SHA-256 hash",
+                                                            tint = if (copiedHash) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                    if (copiedHash) {
+                                                        Text(
+                                                            text = "Copied",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (allTags.isNotEmpty()) {
+                                            Text("Tags", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                allTags.forEach { tag ->
+                                                    val isAttached = tag.id in attachedIds
+                                                    FilterChip(
+                                                        selected = isAttached,
+                                                        onClick = { onToggleTag(tag.id, !isAttached) },
+                                                        label = { Text(tag.name) }
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Move To", maxLines = 1)
+                                            if (preview.localUri != null && preview.localUri.scheme != "file") {
+                                                SecondaryOutlineButton(
+                                                    onClick = {
+                                                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                            setDataAndType(preview.localUri, item.file.mimeType)
+                                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                        }
+                                                        runCatching { context.startActivity(Intent.createChooser(intent, "Open with")) }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Open", maxLines = 1)
+                                                }
+                                            }
+                                            SecondaryOutlineButton(
+                                                onClick = onShareClick,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("preview_share_btn")
+                                            ) {
+                                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Share", maxLines = 1)
+                                            }
+                                            if (!item.file.isEncrypted && !preview.isArchive) {
+                                                SecondaryOutlineButton(
+                                                    onClick = onCompressZip,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Filled.FolderZip, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Zip", maxLines = 1)
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            SecondaryOutlineButton(
+                                                onClick = onRename,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("preview_rename_btn")
+                                            ) {
+                                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Rename", maxLines = 1)
+                                            }
+                                            if (!item.file.isEncrypted) {
+                                                SecondaryOutlineButton(
+                                                    onClick = onMakeCopy,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("preview_make_copy_btn")
+                                                ) {
+                                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Make Copy", maxLines = 1)
+                                                }
+                                            }
+                                        }
+
+                                        if (!item.file.isEncrypted) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                SecondaryOutlineButton(
+                                                    onClick = onCopyTo,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("preview_copy_to_btn")
+                                                ) {
+                                                    Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Copy To", maxLines = 1)
+                                                }
+                                                SecondaryOutlineButton(
+                                                    onClick = onMoveTo,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("preview_move_to_btn")
+                                                ) {
+                                                    Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Move To", maxLines = 1)
+                                                }
+                                            }
                                         }
                                     }
                                 }

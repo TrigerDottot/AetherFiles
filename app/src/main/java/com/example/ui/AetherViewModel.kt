@@ -8,6 +8,8 @@ import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AetherFilesApp
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.example.ads.AdsConsentUiState
 import com.example.ads.NativeAdPlacement
 import com.example.data.archive.ArchiveEntryInfo
@@ -25,11 +27,14 @@ import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import com.example.data.repo.BrowserNode
+import com.example.data.repo.DecodedPortableResult
 import com.example.data.repo.DefragmentationResult
 import com.example.data.repo.DestinationFolderEntry
+import com.example.data.repo.EncryptedContainerKind
 import com.example.data.repo.ExternalRootDescriptor
 import com.example.data.repo.FragmentationMetrics
 import com.example.data.repo.IoBenchmarkResult
+import com.example.data.repo.PortableExportFormat
 import com.example.data.repo.StorageHealthSummary
 import com.example.data.repo.StorageVolumeInfo
 import com.example.network.CloudProvider
@@ -37,12 +42,14 @@ import com.example.network.DlnaMediaService
 import com.example.network.DlnaServerStatus
 import com.example.network.LanTransferState
 import com.example.network.RemoteEntry
+import com.example.security.AetherFileFormat
 import com.example.security.CryptoManager
 import com.example.sync.CloudSyncWorker
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.GlassIntensity
 import com.example.ui.theme.ThemeMode
 import com.example.widget.AetherWidget
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,12 +58,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.zip.Deflater
+import javax.crypto.SecretKey
 
 sealed interface StorageSource {
     val id: String
@@ -109,6 +121,18 @@ data class FilePreviewState(
     val isArchive: Boolean = false,
     val archiveEntries: List<ArchiveEntryInfo> = emptyList(),
     val isExtracting: Boolean = false
+)
+
+enum class VaultSessionScope(val sourceId: String) {
+    LOCKED("vault"),
+    REAL("vault"),
+    DECOY("vault_decoy")
+}
+
+data class EncryptedUnlockTarget(
+    val uri: Uri,
+    val displayName: String,
+    val kind: EncryptedContainerKind
 )
 
 class AetherViewModel(application: Application) : AndroidViewModel(application) {
@@ -176,6 +200,32 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     private val _isVaultUnlocked = MutableStateFlow(false)
     val isVaultUnlocked: StateFlow<Boolean> = _isVaultUnlocked.asStateFlow()
 
+    private val _vaultSessionScope = MutableStateFlow(VaultSessionScope.LOCKED)
+    val isDecoySession: StateFlow<Boolean> = _vaultSessionScope
+        .map { it == VaultSessionScope.DECOY }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    @Volatile
+    private var activeVaultDek: SecretKey? = null
+    private var pendingDekJob: Job? = null
+    private var autoLockJob: Job? = null
+    private var backgroundedAtMs: Long = 0L
+
+    private val _shareSheetTarget = MutableStateFlow<FileWithTags?>(null)
+    val shareSheetTarget: StateFlow<FileWithTags?> = _shareSheetTarget.asStateFlow()
+
+    private val _encryptedUnlockTarget = MutableStateFlow<EncryptedUnlockTarget?>(null)
+    val encryptedUnlockTarget: StateFlow<EncryptedUnlockTarget?> = _encryptedUnlockTarget.asStateFlow()
+
+    private val _decodedPortableResult = MutableStateFlow<DecodedPortableResult?>(null)
+    val decodedPortableResult: StateFlow<DecodedPortableResult?> = _decodedPortableResult.asStateFlow()
+
+    private val _isDecodingEncrypted = MutableStateFlow(false)
+    val isDecodingEncrypted: StateFlow<Boolean> = _isDecodingEncrypted.asStateFlow()
+
+    private val _decodeError = MutableStateFlow<String?>(null)
+    val decodeError: StateFlow<String?> = _decodeError.asStateFlow()
+
     private val _previewState = MutableStateFlow<FilePreviewState?>(null)
     val previewState: StateFlow<FilePreviewState?> = _previewState.asStateFlow()
 
@@ -213,7 +263,18 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     val recentFiles: StateFlow<List<FileWithTags>> = repo.observeRecentFiles(10)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val vaultFiles: StateFlow<List<FileWithTags>> = repo.observeVaultFiles()
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val vaultFiles: StateFlow<List<FileWithTags>> = combine(
+        _vaultSessionScope,
+        preferences
+    ) { scope, pref -> scope to pref.isVaultAuthRequired }
+        .flatMapLatest { (scope, authRequired) ->
+            if (scope == VaultSessionScope.LOCKED && authRequired) {
+                flowOf(emptyList())
+            } else {
+                repo.observeVaultFiles(scope.sourceId)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val mountedRoots: StateFlow<List<MountedRootEntity>> = repo.observeMountedRoots()
@@ -289,6 +350,23 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     init {
+        // Sync Vault session state cleanly when persisted preferences arrive
+        viewModelScope.launch {
+            prefsRepo.preferences.collect { pref ->
+                if (!pref.isVaultAuthRequired) {
+                    _isVaultUnlocked.value = true
+                    _vaultSessionScope.value = VaultSessionScope.REAL
+                    if (activeVaultDek == null && pref.realDekKeystoreWrapped.isNotBlank()) {
+                        activeVaultDek = withContext(Dispatchers.IO) {
+                            CryptoManager.unwrapDekWithMasterKey(pref.realDekKeystoreWrapped)
+                                ?.let { CryptoManager.dekToSecretKey(it) }
+                        }
+                    }
+                } else if (!_isVaultUnlocked.value) {
+                    _vaultSessionScope.value = VaultSessionScope.LOCKED
+                }
+            }
+        }
         // Fast cold-start path: initialize tags/folders & repair OOXML rows immediately without blocking UI on storage walk
         viewModelScope.launch {
             repo.ensureWorkspaceReadyFast()
@@ -312,6 +390,31 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             runIoBenchmarkInternal()
             refreshWidget()
         }
+    }
+
+    private fun currentVaultScopeForWrites(): String {
+        return if (_vaultSessionScope.value == VaultSessionScope.DECOY) {
+            VaultSessionScope.DECOY.sourceId
+        } else {
+            VaultSessionScope.REAL.sourceId
+        }
+    }
+
+    private suspend fun resolveActiveOrWriteDek(sourceId: String = currentVaultScopeForWrites()): SecretKey? {
+        pendingDekJob?.join()
+        if (sourceId == VaultSessionScope.DECOY.sourceId) {
+            return activeVaultDek
+        }
+        if (_vaultSessionScope.value == VaultSessionScope.REAL && activeVaultDek != null) {
+            return activeVaultDek
+        }
+        val wrapped = preferences.value.realDekKeystoreWrapped
+        if (wrapped.isNotBlank()) {
+            return withContext(Dispatchers.IO) {
+                CryptoManager.unwrapDekWithMasterKey(wrapped)?.let { CryptoManager.dekToSecretKey(it) }
+            }
+        }
+        return null
     }
 
     fun loadMoreFiles() {
@@ -343,7 +446,8 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     suspend fun resolvePickerUri(item: IndexedFileEntity): Uri? {
-        return repo.resolvePickerResultUri(item)
+        val dek = if (item.isEncrypted) resolveActiveOrWriteDek(item.sourceId) else null
+        return repo.resolvePickerResultUri(item, dek)
     }
 
     fun dismissBanner() {
@@ -567,10 +671,18 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun importUri(uri: Uri, toVault: Boolean = false) {
         viewModelScope.launch {
-            val imported = repo.importUriToWorkspace(uri, encryptToVault = toVault)
+            val scopeId = currentVaultScopeForWrites()
+            val dek = if (toVault) resolveActiveOrWriteDek(scopeId) else null
+            val imported = repo.importUriToWorkspace(
+                sourceUri = uri,
+                encryptToVault = toVault,
+                vaultScopeId = scopeId,
+                vaultDek = dek
+            )
             if (imported != null) {
                 refreshActiveDirectoryIfOpen()
                 refreshWidget()
+                notifyVaultInteraction()
                 _statusBanner.value = if (toVault) {
                     "Encrypted ${imported.displayName} into Vault"
                 } else {
@@ -624,10 +736,19 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun createDocument(name: String, content: String, encryptToVault: Boolean) {
         viewModelScope.launch {
-            val doc = repo.createTextDocument(name, content, encryptToVault = encryptToVault)
+            val scopeId = currentVaultScopeForWrites()
+            val dek = if (encryptToVault) resolveActiveOrWriteDek(scopeId) else null
+            val doc = repo.createTextDocument(
+                fileName = name,
+                content = content,
+                encryptToVault = encryptToVault,
+                vaultScopeId = scopeId,
+                vaultDek = dek
+            )
             if (doc != null) {
                 refreshActiveDirectoryIfOpen()
                 refreshWidget()
+                notifyVaultInteraction()
                 _statusBanner.value = if (encryptToVault) {
                     "Encrypted '${doc.displayName}' saved to Vault"
                 } else {
@@ -750,10 +871,13 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         val targets = _selectedUris.value.toList()
         if (targets.isEmpty()) return
         viewModelScope.launch {
-            val count = repo.encryptFilesToVault(targets, deleteOriginal = true)
+            val scopeId = currentVaultScopeForWrites()
+            val dek = resolveActiveOrWriteDek(scopeId)
+            val count = repo.encryptFilesToVault(targets, deleteOriginal = true, vaultScopeId = scopeId, vaultDek = dek)
             _selectedUris.value = emptySet()
             refreshActiveDirectoryIfOpen()
             refreshWidget()
+            notifyVaultInteraction()
             _statusBanner.value = if (count > 0) {
                 "Moved $count file(s) to AES-256 Encrypted Vault"
             } else {
@@ -764,10 +888,13 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun encryptSingleFile(uriString: String) {
         viewModelScope.launch {
-            val count = repo.encryptFilesToVault(listOf(uriString), deleteOriginal = true)
+            val scopeId = currentVaultScopeForWrites()
+            val dek = resolveActiveOrWriteDek(scopeId)
+            val count = repo.encryptFilesToVault(listOf(uriString), deleteOriginal = true, vaultScopeId = scopeId, vaultDek = dek)
             if (count > 0) {
                 refreshActiveDirectoryIfOpen()
                 refreshWidget()
+                notifyVaultInteraction()
                 _statusBanner.value = "Moved to AES-256 Encrypted Vault"
             } else {
                 _statusBanner.value = "Unable to move file to Vault (cannot remove original)"
@@ -777,10 +904,13 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun decryptVaultItemToWorkspace(uriString: String) {
         viewModelScope.launch {
-            val out = repo.decryptVaultFileToWorkspace(uriString, removeVaultCopy = true)
+            val scopeId = currentVaultScopeForWrites()
+            val dek = resolveActiveOrWriteDek(scopeId)
+            val out = repo.decryptVaultFileToWorkspace(uriString, removeVaultCopy = true, vaultDek = dek)
             if (out != null) {
                 refreshActiveDirectoryIfOpen()
                 refreshWidget()
+                notifyVaultInteraction()
                 _statusBanner.value = "Decrypted ${out.name} to ${out.parentFile?.name ?: "Documents"}"
             } else {
                 _statusBanner.value = "Unable to decrypt file from Vault"
@@ -834,10 +964,12 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 } else null
             } else null
 
+            val dek = if (current.file.file.isEncrypted) resolveActiveOrWriteDek(current.file.file.sourceId) else null
             val res = repo.extractArchive(
                 uriString = current.file.file.uriString,
                 fileName = current.file.file.displayName,
-                customTargetDir = targetDir
+                customTargetDir = targetDir,
+                vaultDek = dek
             )
             _previewState.value = current.copy(isExtracting = false)
             res.onSuccess { (dir, count) ->
@@ -911,7 +1043,147 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun openPreviewEntity(entity: IndexedFileEntity, siblings: List<IndexedFileEntity> = emptyList()) {
         val wrapped = FileWithTags(entity, emptyList())
         val wrappedSiblings = siblings.map { FileWithTags(it, emptyList()) }
-        openPreview(wrapped, wrappedSiblings)
+        handleFileOrVaultTap(wrapped, wrappedSiblings)
+    }
+
+    fun handleFileOrVaultTap(item: FileWithTags, siblings: List<FileWithTags> = emptyList()) {
+        val nameLower = item.file.displayName.lowercase()
+        val mimeLower = item.file.mimeType.lowercase()
+        val maybeEncryptedContainer = !item.file.isEncrypted && (
+            nameLower.endsWith(".aethervault") ||
+                nameLower.endsWith(".zip") ||
+                mimeLower == "application/zip" ||
+                mimeLower == "application/x-zip-compressed" ||
+                mimeLower == "application/vnd.aethervault"
+            )
+        if (!maybeEncryptedContainer) {
+            openPreview(item, siblings)
+            return
+        }
+        viewModelScope.launch {
+            val uri = Uri.parse(item.file.uriString)
+            val kind = repo.inspectEncryptedContainer(uri, item.file.displayName)
+            when (kind) {
+                EncryptedContainerKind.AEF2_PORTABLE,
+                EncryptedContainerKind.AES_ENCRYPTED_ZIP -> {
+                    _decodedPortableResult.value = null
+                    _decodeError.value = null
+                    _encryptedUnlockTarget.value = EncryptedUnlockTarget(uri, item.file.displayName, kind)
+                }
+                EncryptedContainerKind.AEF1_DEVICE_VAULT,
+                EncryptedContainerKind.AEF3_DEK_VAULT -> {
+                    _statusBanner.value = "This container is bound to a device Vault"
+                }
+                EncryptedContainerKind.NOT_ENCRYPTED -> {
+                    openPreview(item, siblings)
+                }
+            }
+        }
+    }
+
+    fun inspectAndOpenExternalUri(uri: Uri, displayNameHint: String? = null) {
+        viewModelScope.launch {
+            val kind = repo.inspectEncryptedContainer(uri, displayNameHint)
+            when (kind) {
+                EncryptedContainerKind.AEF2_PORTABLE,
+                EncryptedContainerKind.AES_ENCRYPTED_ZIP -> {
+                    _decodedPortableResult.value = null
+                    _decodeError.value = null
+                    val label = displayNameHint
+                        ?: uri.lastPathSegment?.substringAfterLast('/')
+                        ?: "Encrypted Container"
+                    _encryptedUnlockTarget.value = EncryptedUnlockTarget(uri, label, kind)
+                }
+                EncryptedContainerKind.AEF1_DEVICE_VAULT,
+                EncryptedContainerKind.AEF3_DEK_VAULT -> {
+                    _statusBanner.value = "This file is encrypted for an originating device Vault and cannot be unlocked directly."
+                }
+                EncryptedContainerKind.NOT_ENCRYPTED -> {
+                    _statusBanner.value = "Selected file does not contain portable AetherFiles encryption"
+                }
+            }
+        }
+    }
+
+    fun unlockPortableContainer(passphrase: String) {
+        val target = _encryptedUnlockTarget.value ?: return
+        viewModelScope.launch {
+            _isDecodingEncrypted.value = true
+            _decodeError.value = null
+            val res = repo.decodePortableToPreview(target.uri, passphrase)
+            _isDecodingEncrypted.value = false
+            res.onSuccess { decoded ->
+                _decodedPortableResult.value = decoded
+            }.onFailure { err ->
+                val raw = err.message.orEmpty()
+                _decodeError.value = when {
+                    raw.contains("Wrong password", ignoreCase = true) ||
+                        raw.contains("AEADBadTagException", ignoreCase = true) ||
+                        raw.contains("mac check", ignoreCase = true) -> "Incorrect password or keyword"
+                    raw.isNotBlank() -> raw
+                    else -> "Incorrect password or unreadable encrypted container"
+                }
+            }
+        }
+    }
+
+    fun saveDecodedToWorkspace() {
+        val decoded = _decodedPortableResult.value ?: return
+        viewModelScope.launch {
+            val saved = repo.saveDecodedFilesToWorkspace(decoded.extractedFiles)
+            dismissEncryptedUnlock()
+            refreshActiveDirectoryIfOpen()
+            refreshWidget()
+            _statusBanner.value = "Saved ${saved.size} unlocked file(s) to Workspace/Unlocked"
+        }
+    }
+
+    fun importDecodedToVault() {
+        val decoded = _decodedPortableResult.value ?: return
+        viewModelScope.launch {
+            val scopeId = currentVaultScopeForWrites()
+            val dek = resolveActiveOrWriteDek(scopeId)
+            val count = repo.importDecodedFilesToVault(decoded.extractedFiles, scopeId, dek)
+            dismissEncryptedUnlock()
+            refreshWidget()
+            notifyVaultInteraction()
+            _statusBanner.value = "Encrypted $count unlocked file(s) into Vault"
+        }
+    }
+
+    fun dismissEncryptedUnlock() {
+        _encryptedUnlockTarget.value = null
+        _decodedPortableResult.value = null
+        _isDecodingEncrypted.value = false
+        _decodeError.value = null
+        repo.clearDecryptedPreviews()
+    }
+
+    fun requestShareItem(item: FileWithTags) {
+        _shareSheetTarget.value = item
+        notifyVaultInteraction()
+    }
+
+    fun dismissShareSheet() {
+        _shareSheetTarget.value = null
+    }
+
+    suspend fun prepareDecryptedShareUri(item: IndexedFileEntity): Uri? {
+        val dek = if (item.isEncrypted) resolveActiveOrWriteDek(item.sourceId) else null
+        return repo.resolvePickerResultUri(item, dek)
+    }
+
+    suspend fun preparePortableEncryptedShare(
+        uriString: String,
+        format: PortableExportFormat,
+        passphrase: String
+    ): Result<Uri> {
+        val item = dao.getFileByUri(uriString)
+        val dek = if (item?.isEncrypted == true) resolveActiveOrWriteDek(item.sourceId) else null
+        val fileResult = repo.exportPortableEncryptedFile(uriString, format, passphrase, dek)
+        return fileResult.mapCatching { exported ->
+            repo.getShareableUri("", exported) ?: error("Unable to prepare shareable URI")
+        }
     }
 
     fun openPreview(item: FileWithTags, siblings: List<FileWithTags> = emptyList()) {
@@ -923,9 +1195,11 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             else -> listOf(item) + siblings
         }
         _previewSiblings.value = orderedSiblings
+        if (item.file.isEncrypted) notifyVaultInteraction()
 
         previewLoadJob?.cancel()
         previewLoadJob = viewModelScope.launch {
+            val dek = if (item.file.isEncrypted) resolveActiveOrWriteDek(item.file.sourceId) else null
             val mime = item.file.mimeType.lowercase()
             val name = item.file.displayName.lowercase()
             val isPdf = mime == "application/pdf" || name.endsWith(".pdf")
@@ -953,21 +1227,33 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             )
 
             val text = when {
-                isDocx -> repo.readDocxPreview(item.file.uriString)
-                isText -> repo.readTextPreview(item.file.uriString)
+                isDocx -> repo.readDocxPreview(item.file.uriString, vaultDek = dek)
+                isText -> repo.readTextPreview(item.file.uriString, vaultDek = dek)
                 else -> null
             }
 
             val shareUri = if (item.file.isEncrypted) {
-                val dec = repo.decryptForPreview(item.file.uriString)
+                val dec = repo.decryptForPreview(item.file.uriString, dek)
                 dec?.let { repo.getShareableUri(item.file.uriString, it) }
             } else {
                 repo.getShareableUri(item.file.uriString)
             }
 
             val archiveEntries = if (isArchive) {
-                repo.listArchiveEntries(item.file.uriString, item.file.displayName)
+                repo.listArchiveEntries(item.file.uriString, item.file.displayName, vaultDek = dek)
             } else emptyList()
+
+            if (mime.startsWith("image/") && shareUri != null) {
+                withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(1800L) {
+                        val req = ImageRequest.Builder(app)
+                            .data(shareUri)
+                            .size(1280)
+                            .build()
+                        app.imageLoader.execute(req)
+                    }
+                }
+            }
 
             _previewState.value = FilePreviewState(
                 file = item,
@@ -1007,7 +1293,51 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         _isBenchmarkRunning.value = false
     }
 
-    // Vault Locking
+    // Vault Locking, DEK Wrapping, Decoy Mode & Auto-Lock
+    fun notifyVaultInteraction() {
+        autoLockJob?.cancel()
+        val pref = preferences.value
+        if (_isVaultUnlocked.value && pref.isVaultAuthRequired && pref.vaultAutoLockSeconds > 0) {
+            autoLockJob = viewModelScope.launch {
+                delay(pref.vaultAutoLockSeconds * 1000L)
+                lockVault()
+            }
+        }
+    }
+
+    fun onVaultTabLeft() {
+        val pref = preferences.value
+        if (!pref.isVaultAuthRequired) return
+        if (pref.vaultAutoLockSeconds == 0) {
+            lockVault()
+        } else {
+            notifyVaultInteraction()
+        }
+    }
+
+    fun onAppBackgrounded() {
+        backgroundedAtMs = System.currentTimeMillis()
+        val pref = preferences.value
+        if (pref.isVaultAuthRequired && pref.vaultAutoLockSeconds == 0) {
+            lockVault()
+        }
+    }
+
+    fun onAppResumed() {
+        refreshPermissionState()
+        val pref = preferences.value
+        val bgAt = backgroundedAtMs
+        backgroundedAtMs = 0L
+        if (_isVaultUnlocked.value && pref.isVaultAuthRequired && bgAt > 0L) {
+            val elapsedMs = System.currentTimeMillis() - bgAt
+            if (elapsedMs >= pref.vaultAutoLockSeconds * 1000L) {
+                lockVault()
+            } else {
+                notifyVaultInteraction()
+            }
+        }
+    }
+
     fun verifyVaultPin(pin: String): Boolean {
         val pref = preferences.value
         if (!pref.hasVaultPin) return false
@@ -1015,41 +1345,147 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun unlockVaultWithBiometricSuccess() {
+        val pref = preferences.value
+        _vaultSessionScope.value = VaultSessionScope.REAL
         _isVaultUnlocked.value = true
+        pendingDekJob?.cancel()
+        pendingDekJob = viewModelScope.launch(Dispatchers.IO) {
+            activeVaultDek = if (pref.realDekKeystoreWrapped.isNotBlank()) {
+                CryptoManager.unwrapDekWithMasterKey(pref.realDekKeystoreWrapped)
+                    ?.let { CryptoManager.dekToSecretKey(it) }
+            } else {
+                null
+            }
+        }
+        notifyVaultInteraction()
     }
 
     fun unlockVaultWithPin(pin: String): Boolean {
         val pref = preferences.value
-        if (!pref.hasVaultPin) {
-            return false
+        if (pref.hasVaultPin && CryptoManager.hashPasscode(pin, pref.vaultPasscodeSalt) == pref.vaultPasscodeHash) {
+            _vaultSessionScope.value = VaultSessionScope.REAL
+            _isVaultUnlocked.value = true
+            pendingDekJob?.cancel()
+            pendingDekJob = viewModelScope.launch(Dispatchers.IO) {
+                val unwrapped = if (pref.wrappedRealDek.isNotBlank() && pref.realPinKdfSalt.isNotBlank()) {
+                    CryptoManager.unwrapDekWithPassphrase(pref.wrappedRealDek, pin, pref.realPinKdfSalt)
+                } else {
+                    null
+                }
+                if (unwrapped != null) {
+                    activeVaultDek = CryptoManager.dekToSecretKey(unwrapped)
+                } else {
+                    // Seamless one-time upgrade of legacy PIN-only Vault to PIN-wrapped DEK
+                    val newRaw = prefsRepo.setVaultPinAndWrapDek(pin, existingRawDek = null)
+                    val newKey = CryptoManager.dekToSecretKey(newRaw)
+                    repo.migrateVaultFilesToKey(VaultSessionScope.REAL.sourceId, oldDek = null, newDek = newKey)
+                    activeVaultDek = newKey
+                }
+            }
+            notifyVaultInteraction()
+            return true
         }
-        val valid = CryptoManager.hashPasscode(pin, pref.vaultPasscodeSalt) == pref.vaultPasscodeHash
-        if (valid) _isVaultUnlocked.value = true
-        return valid
+        if (pref.hasDecoyPin && CryptoManager.hashPasscode(pin, pref.decoyPasscodeSalt) == pref.decoyPasscodeHash) {
+            _vaultSessionScope.value = VaultSessionScope.DECOY
+            _isVaultUnlocked.value = true
+            pendingDekJob?.cancel()
+            pendingDekJob = viewModelScope.launch(Dispatchers.IO) {
+                val unwrapped = CryptoManager.unwrapDekWithPassphrase(pref.wrappedDecoyDek, pin, pref.decoyPinKdfSalt)
+                activeVaultDek = unwrapped?.let { CryptoManager.dekToSecretKey(it) }
+            }
+            notifyVaultInteraction()
+            return true
+        }
+        return false
     }
 
     fun lockVault() {
+        autoLockJob?.cancel()
+        pendingDekJob?.cancel()
         if (preferences.value.isVaultAuthRequired) {
             _isVaultUnlocked.value = false
+            _vaultSessionScope.value = VaultSessionScope.LOCKED
+            activeVaultDek = null
+        }
+        if (_previewState.value?.file?.file?.isEncrypted == true) {
+            _previewState.value = null
+            _previewSiblings.value = emptyList()
         }
         repo.clearDecryptedPreviews()
+        repo.clearShareExports()
     }
 
     fun setVaultPin(pin: String) {
-        viewModelScope.launch {
-            prefsRepo.setVaultPin(pin)
+        if (pin.length < 4) return
+        val pref = preferences.value
+        if (pref.hasDecoyPin && CryptoManager.hashPasscode(pin, pref.decoyPasscodeSalt) == pref.decoyPasscodeHash) {
+            _statusBanner.value = "Vault PIN cannot match your Decoy Vault PIN"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            pendingDekJob?.join()
+            val existingRawDek = pref.realDekKeystoreWrapped.takeIf { it.isNotBlank() }
+                ?.let { CryptoManager.unwrapDekWithMasterKey(it) }
+            val newRaw = prefsRepo.setVaultPinAndWrapDek(pin, existingRawDek)
+            val newKey = CryptoManager.dekToSecretKey(newRaw)
+            if (existingRawDek == null) {
+                repo.migrateVaultFilesToKey(VaultSessionScope.REAL.sourceId, oldDek = null, newDek = newKey)
+            }
+            activeVaultDek = newKey
+            _vaultSessionScope.value = VaultSessionScope.REAL
             _isVaultUnlocked.value = true
-            _statusBanner.value = "Vault PIN enabled"
+            withContext(Dispatchers.Main) { notifyVaultInteraction() }
+            _statusBanner.value = "Vault PIN enabled with PBKDF2-wrapped encryption key"
         }
     }
 
     fun clearVaultPin() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            pendingDekJob?.join()
+            val oldKey = resolveActiveOrWriteDek(VaultSessionScope.REAL.sourceId)
+            repo.migrateVaultFilesToKey(VaultSessionScope.REAL.sourceId, oldDek = oldKey, newDek = null)
             prefsRepo.clearVaultPin()
+            activeVaultDek = null
             if (!preferences.value.biometricEnabled) {
+                _vaultSessionScope.value = VaultSessionScope.REAL
                 _isVaultUnlocked.value = true
             }
             _statusBanner.value = "Vault PIN removed"
+        }
+    }
+
+    fun setDecoyPin(pin: String) {
+        if (pin.length < 4) return
+        val pref = preferences.value
+        if (pref.hasVaultPin && CryptoManager.hashPasscode(pin, pref.vaultPasscodeSalt) == pref.vaultPasscodeHash) {
+            _statusBanner.value = "Decoy PIN must differ from your primary Vault PIN"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val rawDecoy = prefsRepo.setDecoyPinAndWrapDek(pin)
+            val newDecoyKey = CryptoManager.dekToSecretKey(rawDecoy)
+            repo.migrateVaultFilesToKey(VaultSessionScope.DECOY.sourceId, oldDek = null, newDek = newDecoyKey)
+            _statusBanner.value = "Decoy Vault PIN saved"
+        }
+    }
+
+    fun clearDecoyPin() {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.clearDecoyPin()
+            _statusBanner.value = "Decoy Vault PIN cleared"
+        }
+    }
+
+    fun setVaultAutoLockSeconds(seconds: Int) {
+        viewModelScope.launch {
+            prefsRepo.setVaultAutoLockSeconds(seconds)
+            notifyVaultInteraction()
+        }
+    }
+
+    fun setVaultFlagSecureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setVaultFlagSecureEnabled(enabled)
         }
     }
 
@@ -1057,6 +1493,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             prefsRepo.setBiometricEnabled(enabled)
             if (!enabled && !preferences.value.hasVaultPin) {
+                _vaultSessionScope.value = VaultSessionScope.REAL
                 _isVaultUnlocked.value = true
             }
         }
@@ -1115,10 +1552,13 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         username: String,
         secret: String,
         remotePath: String,
-        autoSync: Boolean
+        autoSync: Boolean,
+        encryptBeforeUpload: Boolean = false,
+        cloudPassphrase: String = ""
     ) {
         viewModelScope.launch {
             val encrypted = CryptoManager.encryptString(secret)
+            val encryptedPass = if (cloudPassphrase.isNotBlank()) CryptoManager.encryptString(cloudPassphrase) else ""
             val entity = CloudConnectionEntity(
                 provider = provider.name,
                 displayName = displayName.ifBlank { provider.label },
@@ -1130,10 +1570,38 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 autoSyncEnabled = autoSync,
                 syncIntervalMinutes = 15,
                 lastSyncedAt = 0L,
-                statusMessage = "Configured"
+                statusMessage = if (encryptBeforeUpload) "Configured (E2EE Upload)" else "Configured",
+                encryptBeforeUpload = encryptBeforeUpload,
+                encryptedCloudPassphrase = encryptedPass
             )
             dao.upsertCloudConnection(entity)
             _statusBanner.value = "Saved ${entity.displayName} connection"
+        }
+    }
+
+    fun updateCloudConnectionE2ee(
+        conn: CloudConnectionEntity,
+        encryptBeforeUpload: Boolean,
+        passphrase: String? = null
+    ) {
+        viewModelScope.launch {
+            val encodedPass = if (passphrase != null) {
+                if (passphrase.isBlank()) "" else CryptoManager.encryptString(passphrase)
+            } else {
+                conn.encryptedCloudPassphrase
+            }
+            dao.updateCloudConnection(
+                conn.copy(
+                    encryptBeforeUpload = encryptBeforeUpload,
+                    encryptedCloudPassphrase = encodedPass,
+                    statusMessage = if (encryptBeforeUpload) "E2EE Upload Enabled" else "Standard Transfer"
+                )
+            )
+            _statusBanner.value = if (encryptBeforeUpload) {
+                "Enabled client-side E2EE before upload for ${conn.displayName}"
+            } else {
+                "Disabled client-side E2EE upload for ${conn.displayName}"
+            }
         }
     }
 
@@ -1188,19 +1656,67 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             val res = remoteService.downloadEntry(conn, entry, destFile)
             _isRemoteLoading.value = false
             res.onSuccess {
-                dao.insertTransferRecord(
-                    TransferRecordEntity(
-                        direction = "DOWNLOAD",
-                        fileName = entry.name,
-                        sizeBytes = destFile.length(),
-                        peerOrProvider = conn.displayName,
-                        isEncrypted = conn.hostOrEndpoint.startsWith("https") || conn.provider == "SFTP",
-                        status = "Downloaded"
+                val isAef2 = withContext(Dispatchers.IO) {
+                    destFile.exists() &&
+                        destFile.inputStream().use { CryptoManager.inspectFormat(it) } == AetherFileFormat.AEF2_PORTABLE_PASSPHRASE
+                }
+                if (isAef2) {
+                    val savedPass = CryptoManager.decryptString(conn.encryptedCloudPassphrase)
+                    val decRes = if (savedPass.isNotBlank()) {
+                        repo.tryDecryptDownloadedCloudFile(destFile, savedPass)
+                    } else {
+                        Result.failure(IllegalStateException("Passphrase required"))
+                    }
+                    decRes.onSuccess { plainFile ->
+                        dao.insertTransferRecord(
+                            TransferRecordEntity(
+                                direction = "DOWNLOAD",
+                                fileName = plainFile.name,
+                                sizeBytes = plainFile.length(),
+                                peerOrProvider = conn.displayName,
+                                isEncrypted = true,
+                                status = "Downloaded & Decrypted"
+                            )
+                        )
+                        repo.rescanAllSources()
+                        refreshWidget()
+                        _statusBanner.value = "Downloaded & decrypted ${plainFile.name} to CloudDownloads"
+                    }.onFailure {
+                        dao.insertTransferRecord(
+                            TransferRecordEntity(
+                                direction = "DOWNLOAD",
+                                fileName = entry.name,
+                                sizeBytes = destFile.length(),
+                                peerOrProvider = conn.displayName,
+                                isEncrypted = true,
+                                status = "Downloaded (Locked)"
+                            )
+                        )
+                        repo.rescanAllSources()
+                        refreshWidget()
+                        _decodedPortableResult.value = null
+                        _decodeError.value = null
+                        _encryptedUnlockTarget.value = EncryptedUnlockTarget(
+                            uri = Uri.fromFile(destFile),
+                            displayName = destFile.name,
+                            kind = EncryptedContainerKind.AEF2_PORTABLE
+                        )
+                    }
+                } else {
+                    dao.insertTransferRecord(
+                        TransferRecordEntity(
+                            direction = "DOWNLOAD",
+                            fileName = entry.name,
+                            sizeBytes = destFile.length(),
+                            peerOrProvider = conn.displayName,
+                            isEncrypted = conn.hostOrEndpoint.startsWith("https") || conn.provider == "SFTP",
+                            status = "Downloaded"
+                        )
                     )
-                )
-                repo.rescanAllSources()
-                refreshWidget()
-                _statusBanner.value = "Downloaded ${entry.name} to CloudDownloads"
+                    repo.rescanAllSources()
+                    refreshWidget()
+                    _statusBanner.value = "Downloaded ${entry.name} to CloudDownloads"
+                }
             }.onFailure {
                 _statusBanner.value = "Download failed: ${it.message}"
             }
@@ -1214,21 +1730,60 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 _statusBanner.value = "Select a local workspace file to upload"
                 return@launch
             }
-            val res = remoteService.uploadFile(conn, localFile, fileEntity.mimeType)
-            res.onSuccess {
-                dao.insertTransferRecord(
-                    TransferRecordEntity(
-                        direction = "UPLOAD",
-                        fileName = fileEntity.displayName,
-                        sizeBytes = fileEntity.sizeBytes,
-                        peerOrProvider = conn.displayName,
-                        isEncrypted = true,
-                        status = "Uploaded"
+            if (conn.encryptBeforeUpload) {
+                val pass = CryptoManager.decryptString(conn.encryptedCloudPassphrase)
+                if (pass.isBlank()) {
+                    _statusBanner.value = "Configure an E2EE passphrase on ${conn.displayName} before encrypted upload"
+                    return@launch
+                }
+                val staged = runCatching {
+                    repo.stageEncryptedForCloudUpload(
+                        localFile = localFile,
+                        displayName = fileEntity.displayName,
+                        mimeType = fileEntity.mimeType,
+                        passphrase = pass
                     )
-                )
-                _statusBanner.value = "Uploaded ${fileEntity.displayName} to ${conn.displayName}"
-            }.onFailure {
-                _statusBanner.value = "Upload failed: ${it.message}"
+                }.getOrElse { err ->
+                    _statusBanner.value = "Encryption staging failed: ${err.message}"
+                    return@launch
+                }
+                try {
+                    val res = remoteService.uploadFile(conn, staged, "application/octet-stream")
+                    res.onSuccess {
+                        dao.insertTransferRecord(
+                            TransferRecordEntity(
+                                direction = "UPLOAD",
+                                fileName = "${fileEntity.displayName}.aethervault",
+                                sizeBytes = staged.length(),
+                                peerOrProvider = conn.displayName,
+                                isEncrypted = true,
+                                status = "Uploaded (E2EE)"
+                            )
+                        )
+                        _statusBanner.value = "Encrypted & uploaded ${fileEntity.displayName} to ${conn.displayName}"
+                    }.onFailure {
+                        _statusBanner.value = "Upload failed: ${it.message}"
+                    }
+                } finally {
+                    staged.delete()
+                }
+            } else {
+                val res = remoteService.uploadFile(conn, localFile, fileEntity.mimeType)
+                res.onSuccess {
+                    dao.insertTransferRecord(
+                        TransferRecordEntity(
+                            direction = "UPLOAD",
+                            fileName = fileEntity.displayName,
+                            sizeBytes = fileEntity.sizeBytes,
+                            peerOrProvider = conn.displayName,
+                            isEncrypted = true,
+                            status = "Uploaded"
+                        )
+                    )
+                    _statusBanner.value = "Uploaded ${fileEntity.displayName} to ${conn.displayName}"
+                }.onFailure {
+                    _statusBanner.value = "Upload failed: ${it.message}"
+                }
             }
         }
     }
@@ -1263,7 +1818,8 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleDlnaServer() {
-        if (dlnaStatus.value.isRunning) {
+        val st = dlnaStatus.value
+        if (st.isRunning || st.isInitializing) {
             DlnaMediaService.stop(app)
         } else {
             DlnaMediaService.start(app)

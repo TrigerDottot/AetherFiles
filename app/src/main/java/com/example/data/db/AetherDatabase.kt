@@ -5,6 +5,9 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
 @Database(
     entities = [
         IndexedFileEntity::class,
@@ -16,7 +19,7 @@ import androidx.room.RoomDatabase
         CloudConnectionEntity::class,
         TransferRecordEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AetherDatabase : RoomDatabase() {
@@ -26,13 +29,25 @@ abstract class AetherDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AetherDatabase? = null
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE cloud_connections ADD COLUMN encryptBeforeUpload INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE cloud_connections ADD COLUMN encryptedCloudPassphrase TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AetherDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AetherDatabase::class.java,
                     "aether_files_encrypted_meta.db"
-                ).fallbackToDestructiveMigration(true)
+                ).addMigrations(MIGRATION_2_3)
+                    .fallbackToDestructiveMigration(true)
                     .build()
                 INSTANCE = instance
                 instance

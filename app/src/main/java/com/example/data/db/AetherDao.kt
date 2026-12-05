@@ -112,8 +112,8 @@ interface AetherDao {
     fun observeRecentFiles(limit: Int): Flow<List<FileWithTags>>
 
     @Transaction
-    @Query("SELECT * FROM indexed_files WHERE isEncrypted = 1 ORDER BY lastModified DESC")
-    fun observeVaultFiles(): Flow<List<FileWithTags>>
+    @Query("SELECT * FROM indexed_files WHERE isEncrypted = 1 AND sourceId = :sourceId ORDER BY lastModified DESC")
+    fun observeVaultFiles(sourceId: String = "vault"): Flow<List<FileWithTags>>
 
     @Transaction
     @Query(

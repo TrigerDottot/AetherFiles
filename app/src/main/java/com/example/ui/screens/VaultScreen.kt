@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -23,7 +25,11 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.ScreenLockPortrait
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +65,7 @@ import com.example.ui.components.queryBiometricCapability
 fun VaultScreen(
     vaultFiles: List<FileWithTags>,
     isUnlocked: Boolean,
+    isDecoySession: Boolean,
     isTabActive: Boolean,
     preferences: WorkspacePreferences,
     onUnlockWithPin: (String) -> Boolean,
@@ -66,11 +73,17 @@ fun VaultScreen(
     onLockVault: () -> Unit,
     onSetVaultPin: (String) -> Unit,
     onClearVaultPin: () -> Unit,
+    onSetDecoyPin: (String) -> Unit,
+    onClearDecoyPin: () -> Unit,
+    onSetAutoLockSeconds: (Int) -> Unit,
+    onSetFlagSecureEnabled: (Boolean) -> Unit,
     onSetBiometricEnabled: (Boolean) -> Unit,
     onImportToVault: (Uri) -> Unit,
+    onOpenEncryptedContainerUri: (Uri) -> Unit,
     onCreateEncryptedNote: (String, String) -> Unit,
     onFileTap: (FileWithTags) -> Unit,
     onDecryptToWorkspace: (String) -> Unit,
+    onUserInteraction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -78,11 +91,16 @@ fun VaultScreen(
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
     var showSetPinDialog by remember { mutableStateOf(false) }
+    var showSetDecoyPinDialog by remember { mutableStateOf(false) }
     var showNewSecretNoteDialog by remember { mutableStateOf(false) }
 
     val docPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(onImportToVault) }
+
+    val encryptedContainerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(onOpenEncryptedContainerUri) }
 
     val bioCap = remember(context) { queryBiometricCapability(context) }
     val biometricAvailable = bioCap.anyAvailable
@@ -126,7 +144,11 @@ fun VaultScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "${vaultFiles.size} protected files, ${formatBytes(vaultFiles.sumOf { it.file.sizeBytes })} in AES-256 keystore",
+                    text = if (authRequired && !isUnlocked) {
+                        "AES-256-GCM protected workspace — unlock to view items"
+                    } else {
+                        "${vaultFiles.size} protected files, ${formatBytes(vaultFiles.sumOf { it.file.sizeBytes })} in AES-256 Vault"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -224,7 +246,10 @@ fun VaultScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             PrimaryCtaButton(
-                                onClick = { docPicker.launch(arrayOf("*/*")) },
+                                onClick = {
+                                    onUserInteraction()
+                                    docPicker.launch(arrayOf("*/*"))
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("vault_import_btn")
@@ -234,11 +259,28 @@ fun VaultScreen(
                                 Text("Encrypt File")
                             }
                             SecondaryOutlineButton(
-                                onClick = { showNewSecretNoteDialog = true },
+                                onClick = {
+                                    onUserInteraction()
+                                    showNewSecretNoteDialog = true
+                                },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Secret Note")
                             }
+                        }
+
+                        SecondaryOutlineButton(
+                            onClick = {
+                                onUserInteraction()
+                                encryptedContainerPicker.launch(arrayOf("*/*"))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_decode_external_btn")
+                        ) {
+                            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Unlock Received .aethervault or Encrypted .zip")
                         }
 
                         Row(
@@ -255,7 +297,11 @@ fun VaultScreen(
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     Text(
-                                        text = if (preferences.hasVaultPin) "Lock Vault or update passcode" else "Add an optional PIN lock",
+                                        text = if (preferences.hasVaultPin) {
+                                            "PBKDF2 key wrapping active"
+                                        } else {
+                                            "Wrap Vault encryption key with a PIN"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -263,14 +309,108 @@ fun VaultScreen(
                             }
                             Row {
                                 if (authRequired) {
-                                    TextButton(onClick = onLockVault) { Text("Lock") }
+                                    TextButton(onClick = onLockVault, modifier = Modifier.testTag("vault_lock_now_btn")) {
+                                        Text("Lock")
+                                    }
                                 }
-                                if (preferences.hasVaultPin) {
-                                    TextButton(onClick = onClearVaultPin) { Text("Clear PIN") }
-                                } else {
-                                    SecondaryOutlineButton(onClick = { showSetPinDialog = true }) { Text("Set PIN") }
+                                if (!isDecoySession) {
+                                    if (preferences.hasVaultPin) {
+                                        TextButton(onClick = onClearVaultPin) { Text("Clear PIN") }
+                                    } else {
+                                        SecondaryOutlineButton(onClick = { showSetPinDialog = true }) { Text("Set PIN") }
+                                    }
                                 }
                             }
+                        }
+
+                        if (!isDecoySession && preferences.hasVaultPin) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = if (preferences.hasDecoyPin) "Decoy Vault PIN Ready" else "Decoy Vault Mode",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = if (preferences.hasDecoyPin) {
+                                                "Entering the alternate PIN opens a separate isolated decoy Vault"
+                                            } else {
+                                                "Add a secondary PIN that opens a separate decoy Vault space"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (preferences.hasDecoyPin) {
+                                    TextButton(onClick = onClearDecoyPin, modifier = Modifier.testTag("clear_decoy_pin_btn")) {
+                                        Text("Clear")
+                                    }
+                                } else {
+                                    SecondaryOutlineButton(
+                                        onClick = { showSetDecoyPinDialog = true },
+                                        modifier = Modifier.testTag("set_decoy_pin_btn")
+                                    ) {
+                                        Text("Set Decoy")
+                                    }
+                                }
+                            }
+                        }
+
+                        if (authRequired) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Auto-Lock Timeout", style = MaterialTheme.typography.titleSmall)
+                                }
+                                val timerOptions = listOf(0 to "Immediate", 30 to "30s", 60 to "1m", 300 to "5m")
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    timerOptions.forEach { (sec, label) ->
+                                        FilterChip(
+                                            selected = preferences.vaultAutoLockSeconds == sec,
+                                            onClick = { onSetAutoLockSeconds(sec) },
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("autolock_chip_$sec")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.ScreenLockPortrait, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Block Screenshots", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "Enable FLAG_SECURE when Vault or encrypted previews are open",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            AetherSwitch(
+                                checked = preferences.vaultFlagSecureEnabled,
+                                onCheckedChange = onSetFlagSecureEnabled,
+                                modifier = Modifier.testTag("flag_secure_switch")
+                            )
                         }
 
                         if (biometricAvailable) {
@@ -325,8 +465,14 @@ fun VaultScreen(
                         isBatchMode = false,
                         rightAction = SwipeGestureAction.NONE,
                         leftAction = SwipeGestureAction.NONE,
-                        onTap = { onFileTap(item) },
-                        onLongPress = { onDecryptToWorkspace(item.file.uriString) },
+                        onTap = {
+                            onUserInteraction()
+                            onFileTap(item)
+                        },
+                        onLongPress = {
+                            onUserInteraction()
+                            onDecryptToWorkspace(item.file.uriString)
+                        },
                         onStarToggle = {},
                         onRightGesture = {},
                         onLeftGesture = {}
@@ -348,7 +494,9 @@ fun VaultScreen(
                     onValueChange = { newPin = it },
                     label = { Text("Enter 4+ digit PIN") },
                     visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp)
                 )
             },
             confirmButton = {
@@ -364,6 +512,49 @@ fun VaultScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSetPinDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showSetDecoyPinDialog) {
+        var decoyPin by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSetDecoyPinDialog = false },
+            shape = RoundedCornerShape(40.dp),
+            title = { Text("Set Decoy Vault PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "When this PIN is entered on the lock screen, AetherFiles opens an isolated Decoy Vault with its own encryption key and hidden folder.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = decoyPin,
+                        onValueChange = { decoyPin = it },
+                        label = { Text("Enter 4+ digit Decoy PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.testTag("decoy_pin_input")
+                    )
+                }
+            },
+            confirmButton = {
+                PrimaryCtaButton(
+                    onClick = {
+                        if (decoyPin.length >= 4) {
+                            onSetDecoyPin(decoyPin)
+                            showSetDecoyPinDialog = false
+                        }
+                    },
+                    enabled = decoyPin.length >= 4,
+                    modifier = Modifier.testTag("save_decoy_pin_btn")
+                ) { Text("Save Decoy PIN") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSetDecoyPinDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -393,3 +584,4 @@ fun VaultScreen(
         )
     }
 }
+

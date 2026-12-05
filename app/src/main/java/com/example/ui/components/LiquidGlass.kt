@@ -9,7 +9,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -59,12 +63,13 @@ import kotlin.math.log10
 import kotlin.math.pow
 
 object AetherMotion {
-    val EaseOut = CubicBezierEasing(0f, 0f, 0.2f, 1f)
-    val EaseInOut = FastOutSlowInEasing
-    const val EnterDurationMs = 220
-    const val ExitDurationMs = 176 // 20% shorter exits
-    const val DropdownDurationMs = 180 // within 150-250ms
-    const val MoveDurationMs = 240
+    val EaseOut = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+    val EaseInOut = CubicBezierEasing(0.42f, 0f, 0.18f, 1f)
+    const val EnterDurationMs = 300
+    const val ExitDurationMs = 240 // 20% shorter exits
+    const val DropdownDurationMs = 210 // smooth inside 150-250ms
+    const val MoveDurationMs = 320
+    const val PreviewSettleMs = 360
     const val StaggerStepMs = 30L
 }
 
@@ -77,7 +82,7 @@ fun Modifier.pressScale(
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (enabled && pressed) targetScale else 1f,
-        animationSpec = tween(durationMillis = 100, easing = AetherMotion.EaseOut),
+        animationSpec = tween(durationMillis = 140, easing = AetherMotion.EaseOut),
         label = "press_scale"
     )
     this.graphicsLayer {
@@ -88,7 +93,7 @@ fun Modifier.pressScale(
 
 fun Modifier.staggeredEntrance(index: Int): Modifier = composed {
     val alpha = remember { Animatable(0f) }
-    val translateY = remember { Animatable(18f) }
+    val translateY = remember { Animatable(14f) }
     LaunchedEffect(Unit) {
         val delayMs = (index.coerceIn(0, 10) * AetherMotion.StaggerStepMs)
         if (delayMs > 0L) delay(delayMs)
@@ -115,7 +120,7 @@ fun AetherSwitch(
     val stretchX = remember { Animatable(1f) }
     LaunchedEffect(checked) {
         stretchX.snapTo(1.12f)
-        stretchX.animateTo(1f, animationSpec = tween(180, easing = AetherMotion.EaseOut))
+        stretchX.animateTo(1f, animationSpec = tween(240, easing = AetherMotion.EaseOut))
     }
     Switch(
         checked = checked,
@@ -160,6 +165,7 @@ fun LiquidGlassBackground(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
@@ -168,21 +174,30 @@ fun GlassCard(
     tintOverride: Color? = null,
     borderWidth: Dp = 1.dp,
     shadowElevation: Dp = 16.dp,
+    enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val glass = LocalLiquidGlass.current
-    val fill = tintOverride ?: if (elevated) glass.glassSurfaceElevated else glass.glassSurface
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+
+    val baseFill = tintOverride ?: if (elevated) glass.glassSurfaceElevated else glass.glassSurface
+    val hoverBoost = if (isHovered && (onClick != null || onLongClick != null)) {
+        if (glass.isDark) Color.White.copy(alpha = 0.06f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
+    } else Color.Transparent
+
     val sheenTop = if (glass.isDark) {
-        Color.White.copy(alpha = (fill.alpha * 0.09f).coerceAtMost(0.12f))
+        Color.White.copy(alpha = (baseFill.alpha * 0.09f).coerceAtMost(0.12f))
     } else {
-        Color.White.copy(alpha = (fill.alpha + 0.18f).coerceAtMost(0.96f))
+        Color.White.copy(alpha = (baseFill.alpha + 0.18f).coerceAtMost(0.96f))
     }
     val surfaceBrush = Brush.verticalGradient(
         colors = listOf(
-            if (tintOverride != null) fill else sheenTop,
-            fill,
-            fill.copy(alpha = (fill.alpha * 0.92f).coerceAtLeast(0.28f))
+            if (tintOverride != null) baseFill else sheenTop,
+            baseFill,
+            baseFill.copy(alpha = (baseFill.alpha * 0.92f).coerceAtLeast(0.28f))
         )
     )
     val rimBrush = Brush.linearGradient(
@@ -193,30 +208,37 @@ fun GlassCard(
         )
     )
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val baseModifier = modifier
-        .then(if (onClick != null) Modifier.pressScale(interactionSource = interactionSource) else Modifier)
+    val isInteractive = onClick != null || onLongClick != null
+    val clippedInteractive = modifier
+        .then(if (isInteractive) Modifier.pressScale(enabled = enabled, interactionSource = interactionSource) else Modifier)
         .shadow(
             elevation = shadowElevation,
             shape = shape,
+            clip = false,
             ambientColor = glass.shadowColor,
             spotColor = glass.shadowColor
         )
         .clip(shape)
         .background(surfaceBrush)
+        .then(if (hoverBoost != Color.Transparent) Modifier.background(hoverBoost) else Modifier)
+        .then(
+            if (isInteractive) {
+                Modifier
+                    .hoverable(interactionSource = interactionSource, enabled = enabled)
+                    .combinedClickable(
+                        enabled = enabled,
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = { onClick?.invoke() },
+                        onLongClick = onLongClick
+                    )
+            } else {
+                Modifier
+            }
+        )
         .border(width = borderWidth, brush = rimBrush, shape = shape)
 
-    val finalModifier = if (onClick != null) {
-        baseModifier.clickable(
-            interactionSource = interactionSource,
-            indication = androidx.compose.foundation.LocalIndication.current,
-            onClick = onClick
-        )
-    } else {
-        baseModifier
-    }
-
-    Box(modifier = finalModifier) {
+    Box(modifier = clippedInteractive) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             content()
         }

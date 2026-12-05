@@ -3,24 +3,43 @@ package com.example.security
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import javax.crypto.Mac
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
+data class Aef2Metadata(
+    val displayName: String,
+    val mimeType: String,
+    val originalSizeBytes: Long
+)
+
+enum class AetherFileFormat {
+    AEF1_KEYSTORE,
+    AEF2_PORTABLE_PASSPHRASE,
+    AEF3_VAULT_DEK,
+    UNKNOWN
+}
+
 /**
- * Hardware-backed Android Keystore AES-256-GCM cryptography manager.
- * Handles streaming chunked file encryption/decryption for the Vault,
- * E2EE LAN session payloads, and encrypted database credential fields.
+ * Hardware-backed Android Keystore AES-256-GCM cryptography manager + portable PBKDF2-HMAC-SHA256
+ * passphrase containers (AEF2), PIN-wrapped Data Encryption Keys (DEKs), E2EE LAN payloads,
+ * and encrypted database credential fields.
  */
 object CryptoManager {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -29,7 +48,10 @@ object CryptoManager {
     private const val GCM_TAG_BITS = 128
     private const val IV_LENGTH_BYTES = 12
     private const val CHUNK_SIZE_BYTES = 64 * 1024
-    private const val STREAM_MAGIC = 0x41454631 // "AEF1"
+    private const val STREAM_MAGIC = 0x41454631 // "AEF1" (Hardware Keystore)
+    private const val STREAM_MAGIC_PORTABLE = 0x41454632 // "AEF2" (Portable PBKDF2 + AES-GCM)
+    private const val STREAM_MAGIC_DEK = 0x41454633 // "AEF3" (PIN-wrapped DEK)
+    private const val DEFAULT_PBKDF2_ITERATIONS = 120_000
 
     private val secureRandom = SecureRandom()
 
@@ -50,6 +72,56 @@ object CryptoManager {
             .build()
         keyGenerator.init(spec)
         return keyGenerator.generateKey()
+    }
+
+    fun generateRandomDekBytes(): ByteArray =
+        ByteArray(32).also { secureRandom.nextBytes(it) }
+
+    fun dekToSecretKey(rawDek: ByteArray): SecretKeySpec {
+        require(rawDek.size == 32) { "AES-256 DEK must be 32 bytes" }
+        return SecretKeySpec(rawDek, "AES")
+    }
+
+    fun wrapDekWithMasterKey(rawDek: ByteArray): String {
+        val wrapped = encryptBytes(rawDek, getOrCreateMasterKey())
+        return Base64.encodeToString(wrapped, Base64.NO_WRAP)
+    }
+
+    fun unwrapDekWithMasterKey(encodedWrappedDek: String): ByteArray? {
+        if (encodedWrappedDek.isBlank()) return null
+        return runCatching {
+            val bytes = Base64.decode(encodedWrappedDek, Base64.NO_WRAP)
+            decryptBytes(bytes, getOrCreateMasterKey())
+        }.getOrNull()
+    }
+
+    fun wrapDekWithPassphrase(rawDek: ByteArray, passphrase: String, saltHex: String): String {
+        val chars = passphrase.toCharArray()
+        return try {
+            val kek = deriveKeyFromPassphrase(chars, hexToBytes(saltHex), DEFAULT_PBKDF2_ITERATIONS)
+            val wrapped = encryptBytes(rawDek, kek)
+            Base64.encodeToString(wrapped, Base64.NO_WRAP)
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
+    fun unwrapDekWithPassphrase(
+        encodedWrappedDek: String,
+        passphrase: String,
+        saltHex: String
+    ): ByteArray? {
+        if (encodedWrappedDek.isBlank() || saltHex.isBlank()) return null
+        val chars = passphrase.toCharArray()
+        return try {
+            runCatching {
+                val kek = deriveKeyFromPassphrase(chars, hexToBytes(saltHex), DEFAULT_PBKDF2_ITERATIONS)
+                val bytes = Base64.decode(encodedWrappedDek, Base64.NO_WRAP)
+                decryptBytes(bytes, kek)
+            }.getOrNull()
+        } finally {
+            chars.fill('\u0000')
+        }
     }
 
     fun encryptString(plainText: String): String {
@@ -85,9 +157,15 @@ object CryptoManager {
 
     /**
      * Streams arbitrarily large files in constant 64 KB memory using authenticated AES-256-GCM chunks.
+     * Uses AEF3 when sealed with a PIN-wrapped DEK, or AEF1 when using the hardware Keystore master key.
      */
-    fun encryptStreamToFile(input: InputStream, destFile: File): Long {
-        val key = getOrCreateMasterKey()
+    fun encryptStreamToFile(
+        input: InputStream,
+        destFile: File,
+        vaultDek: SecretKey? = null
+    ): Long {
+        val key = vaultDek ?: getOrCreateMasterKey()
+        val magic = if (vaultDek != null) STREAM_MAGIC_DEK else STREAM_MAGIC
         val baseNonce = ByteArray(8).also { secureRandom.nextBytes(it) }
         val buffer = ByteArray(CHUNK_SIZE_BYTES)
         var chunkIndex = 0
@@ -95,7 +173,7 @@ object CryptoManager {
 
         destFile.parentFile?.mkdirs()
         DataOutputStream(destFile.outputStream().buffered()).use { out ->
-            out.writeInt(STREAM_MAGIC)
+            out.writeInt(magic)
             out.write(baseNonce)
             while (true) {
                 val read = input.read(buffer)
@@ -113,12 +191,20 @@ object CryptoManager {
         return totalPlainBytes
     }
 
-    fun decryptFileToStream(sourceFile: File, output: OutputStream): Long {
-        val key = getOrCreateMasterKey()
+    fun decryptFileToStream(
+        sourceFile: File,
+        output: OutputStream,
+        vaultDek: SecretKey? = null
+    ): Long {
         var totalDecrypted = 0L
         DataInputStream(sourceFile.inputStream().buffered()).use { input ->
             val magic = input.readInt()
-            require(magic == STREAM_MAGIC) { "Unsupported vault container format" }
+            val key = when (magic) {
+                STREAM_MAGIC -> getOrCreateMasterKey()
+                STREAM_MAGIC_DEK -> vaultDek
+                    ?: throw GeneralSecurityException("Vault must be unlocked with its PIN before decrypting this file")
+                else -> throw IllegalArgumentException("Unsupported vault container format")
+            }
             val baseNonce = ByteArray(8)
             input.readFully(baseNonce)
             var chunkIndex = 0
@@ -138,6 +224,206 @@ object CryptoManager {
         }
         output.flush()
         return totalDecrypted
+    }
+
+    fun inspectFormat(input: InputStream): AetherFileFormat {
+        return runCatching {
+            DataInputStream(input).use { dis ->
+                when (dis.readInt()) {
+                    STREAM_MAGIC -> AetherFileFormat.AEF1_KEYSTORE
+                    STREAM_MAGIC_PORTABLE -> AetherFileFormat.AEF2_PORTABLE_PASSPHRASE
+                    STREAM_MAGIC_DEK -> AetherFileFormat.AEF3_VAULT_DEK
+                    else -> AetherFileFormat.UNKNOWN
+                }
+            }
+        }.getOrDefault(AetherFileFormat.UNKNOWN)
+    }
+
+    /**
+     * Seals an input stream into a portable passphrase-encrypted `.aethervault` (`AEF2`) container
+     * using PBKDF2-HMAC-SHA256 (120,000 iterations) and authenticated AES-256-GCM chunks.
+     */
+    fun encryptPortableToFile(
+        input: InputStream,
+        destFile: File,
+        passphrase: CharArray,
+        originalName: String,
+        mimeType: String,
+        originalSizeBytes: Long
+    ): Long {
+        require(passphrase.isNotEmpty()) { "Passphrase cannot be empty" }
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val baseNonce = ByteArray(8).also { secureRandom.nextBytes(it) }
+        val key = deriveKeyFromPassphrase(passphrase, salt, DEFAULT_PBKDF2_ITERATIONS)
+        val buffer = ByteArray(CHUNK_SIZE_BYTES)
+        var chunkIndex = 0
+        var totalPlainBytes = 0L
+
+        val safeMeta = JSONObject().apply {
+            put("displayName", originalName.substringAfterLast('/').substringAfterLast('\\'))
+            put("mimeType", mimeType)
+            put("sizeBytes", originalSizeBytes)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        destFile.parentFile?.mkdirs()
+        DataOutputStream(destFile.outputStream().buffered()).use { out ->
+            out.writeInt(STREAM_MAGIC_PORTABLE)
+            out.writeByte(1) // KDF algorithm v1 = PBKDF2-HMAC-SHA256
+            out.writeInt(DEFAULT_PBKDF2_ITERATIONS)
+            out.write(salt)
+            out.write(baseNonce)
+
+            // Chunk 0 = authenticated encrypted metadata header
+            val metaCipher = Cipher.getInstance(TRANSFORMATION)
+            metaCipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, deriveChunkIv(baseNonce, chunkIndex++)))
+            val encryptedMeta = metaCipher.doFinal(safeMeta)
+            out.writeInt(encryptedMeta.size)
+            out.write(encryptedMeta)
+
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                totalPlainBytes += read
+                val iv = deriveChunkIv(baseNonce, chunkIndex++)
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                val encryptedChunk = cipher.doFinal(buffer, 0, read)
+                out.writeInt(encryptedChunk.size)
+                out.write(encryptedChunk)
+            }
+            out.writeInt(0) // End-of-stream marker
+        }
+        return totalPlainBytes
+    }
+
+    /**
+     * Verifies and decrypts an `AEF2` portable passphrase-sealed `.aethervault` stream.
+     * Validates the passphrase against the authenticated metadata block BEFORE opening [outputProvider],
+     * preventing half-written plaintext files on wrong passwords.
+     */
+    fun decryptPortableStream(
+        input: InputStream,
+        passphrase: CharArray,
+        outputProvider: (Aef2Metadata) -> OutputStream
+    ): Aef2Metadata {
+        DataInputStream(input.buffered()).use { dis ->
+            val magic = dis.readInt()
+            require(magic == STREAM_MAGIC_PORTABLE) { "Not a portable password-protected AetherVault file" }
+            val kdfAlg = dis.readByte().toInt()
+            require(kdfAlg == 1) { "Unsupported encryption profile ($kdfAlg)" }
+            val iterations = dis.readInt().coerceIn(10_000, 1_000_000)
+            val salt = ByteArray(16)
+            dis.readFully(salt)
+            val baseNonce = ByteArray(8)
+            dis.readFully(baseNonce)
+
+            val key = deriveKeyFromPassphrase(passphrase, salt, iterations)
+            var chunkIndex = 0
+
+            val metaLen = dis.readInt()
+            require(metaLen in 17..65_536) { "Corrupted encrypted metadata header" }
+            val encryptedMeta = ByteArray(metaLen)
+            dis.readFully(encryptedMeta)
+            val metaCipher = Cipher.getInstance(TRANSFORMATION)
+            metaCipher.init(
+                Cipher.DECRYPT_MODE,
+                key,
+                GCMParameterSpec(GCM_TAG_BITS, deriveChunkIv(baseNonce, chunkIndex++))
+            )
+            val metaJsonBytes = metaCipher.doFinal(encryptedMeta)
+            val obj = JSONObject(String(metaJsonBytes, Charsets.UTF_8))
+            val sanitizedName = obj.optString("displayName", "decrypted_file")
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .ifBlank { "decrypted_file" }
+            val meta = Aef2Metadata(
+                displayName = sanitizedName,
+                mimeType = obj.optString("mimeType", "application/octet-stream"),
+                originalSizeBytes = obj.optLong("sizeBytes", 0L)
+            )
+
+            outputProvider(meta).use { out ->
+                while (true) {
+                    val chunkLen = dis.readInt()
+                    if (chunkLen <= 0) break
+                    require(chunkLen <= CHUNK_SIZE_BYTES + 64) { "Corrupted encrypted chunk length" }
+                    val encryptedChunk = ByteArray(chunkLen)
+                    dis.readFully(encryptedChunk)
+                    val cipher = Cipher.getInstance(TRANSFORMATION)
+                    cipher.init(
+                        Cipher.DECRYPT_MODE,
+                        key,
+                        GCMParameterSpec(GCM_TAG_BITS, deriveChunkIv(baseNonce, chunkIndex++))
+                    )
+                    val plain = cipher.doFinal(encryptedChunk)
+                    out.write(plain)
+                }
+                out.flush()
+            }
+            return meta
+        }
+    }
+
+    fun deriveKeyFromPassphrase(
+        passphrase: CharArray,
+        salt: ByteArray,
+        iterations: Int = DEFAULT_PBKDF2_ITERATIONS
+    ): SecretKeySpec {
+        val raw = try {
+            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            val spec = PBEKeySpec(passphrase, salt, iterations, 256)
+            factory.generateSecret(spec).encoded
+        } catch (_: NoSuchAlgorithmException) {
+            pbkdf2HmacSha256Fallback(
+                passwordBytes = String(passphrase).toByteArray(Charsets.UTF_8),
+                salt = salt,
+                iterations = iterations,
+                dkLen = 32
+            )
+        }
+        return SecretKeySpec(raw, "AES")
+    }
+
+    private fun pbkdf2HmacSha256Fallback(
+        passwordBytes: ByteArray,
+        salt: ByteArray,
+        iterations: Int,
+        dkLen: Int
+    ): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(passwordBytes, "HmacSHA256"))
+        val result = ByteArray(dkLen)
+        val u = ByteArray(32)
+        val t = ByteArray(32)
+        val blockCount = (dkLen + 31) / 32
+        var offset = 0
+        for (block in 1..blockCount) {
+            mac.reset()
+            mac.update(salt)
+            mac.update(
+                byteArrayOf(
+                    ((block ushr 24) and 0xFF).toByte(),
+                    ((block ushr 16) and 0xFF).toByte(),
+                    ((block ushr 8) and 0xFF).toByte(),
+                    (block and 0xFF).toByte()
+                )
+            )
+            val first = mac.doFinal()
+            System.arraycopy(first, 0, u, 0, 32)
+            System.arraycopy(first, 0, t, 0, 32)
+            for (iter in 2..iterations) {
+                mac.reset()
+                val next = mac.doFinal(u)
+                System.arraycopy(next, 0, u, 0, 32)
+                for (i in 0 until 32) {
+                    t[i] = (t[i].toInt() xor u[i].toInt()).toByte()
+                }
+            }
+            val copyLen = minOf(32, dkLen - offset)
+            System.arraycopy(t, 0, result, offset, copyLen)
+            offset += copyLen
+        }
+        return result
     }
 
     private fun deriveChunkIv(baseNonce: ByteArray, index: Int): ByteArray {
@@ -179,5 +465,13 @@ object CryptoManager {
             md.update(buf, 0, read)
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.trim()
+        if (clean.length % 2 != 0) return clean.toByteArray(Charsets.UTF_8)
+        return ByteArray(clean.length / 2) { idx ->
+            clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+        }
     }
 }

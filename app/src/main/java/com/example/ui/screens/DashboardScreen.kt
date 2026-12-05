@@ -711,13 +711,19 @@ private fun DuplicateCopySideCard(
     modifier: Modifier = Modifier
 ) {
     val (catIcon, catTint) = categoryVisual(copy.category)
+    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(20.dp)
     Column(
         modifier = modifier
-            .pressScale()
-            .clip(RoundedCornerShape(20.dp))
+            .pressScale(interactionSource = cardInteraction)
+            .clip(cardShape)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-            .border(1.dp, GrayGreen.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
-            .clickable(onClick = onPreview)
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onPreview
+            )
+            .border(1.dp, GrayGreen.copy(alpha = 0.28f), cardShape)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {

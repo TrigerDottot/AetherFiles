@@ -3,15 +3,18 @@ package com.example
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -22,10 +25,12 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.CloudSync
@@ -82,12 +87,15 @@ import com.example.ads.NativeAdPlacement
 import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
 import com.example.data.prefs.WorkspaceLayoutMode
+import com.example.data.prefs.WorkspacePreferences
 import com.example.ui.AetherViewModel
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.DestinationFolderPickerDialog
+import com.example.ui.components.EncryptedUnlockDialog
 import com.example.ui.components.FilePreviewDialog
 import com.example.ui.components.LiquidGlassBackground
 import com.example.ui.components.RenameFileDialog
+import com.example.ui.components.SecureShareDialog
 import com.example.ui.components.VaultAuthDialog
 import com.example.ui.screens.ConnectSyncScreen
 import com.example.ui.screens.DashboardScreen
@@ -98,6 +106,7 @@ import com.example.ui.screens.WorkspaceSettingsScreen
 import com.example.ui.theme.AetherFilesTheme
 import com.example.ui.theme.CustomThemeOverrides
 import com.example.ui.theme.LocalLiquidGlass
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -210,10 +219,16 @@ private val TopTabs = listOf(
     NavTab(SettingsRoute, "Studio", Icons.Filled.Tune, Icons.Outlined.Tune, "nav_settings")
 )
 
+private fun extractExternalViewUri(intent: Intent?): Uri? {
+    if (intent?.action != Intent.ACTION_VIEW) return null
+    return intent.data
+}
+
 class MainActivity : FragmentActivity() {
 
     private var pickerRequestState by mutableStateOf(PickerRequest())
     private var initialTabState by mutableStateOf<String?>(null)
+    private var externalViewUriState by mutableStateOf<Uri?>(null)
 
     private fun applyImmersiveStatusBar() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -241,6 +256,7 @@ class MainActivity : FragmentActivity() {
 
         initialTabState = intent?.getStringExtra("extra_tab")
         pickerRequestState = parsePickerRequest(intent)
+        externalViewUriState = extractExternalViewUri(intent)
 
         setContent {
             val viewModel: AetherViewModel = viewModel()
@@ -270,6 +286,8 @@ class MainActivity : FragmentActivity() {
                     viewModel = viewModel,
                     widthSizeClass = widthSizeClass,
                     initialTab = initialTabState,
+                    externalViewUri = externalViewUriState,
+                    onConsumedExternalViewUri = { externalViewUriState = null },
                     pickerRequest = currentPicker,
                     onOpenInAppMediaPicker = {
                         viewModel.clearSelection()
@@ -363,6 +381,7 @@ class MainActivity : FragmentActivity() {
         if (parsed.isActive) {
             pickerRequestState = parsed
         }
+        extractExternalViewUri(intent)?.let { externalViewUriState = it }
     }
 }
 
@@ -371,6 +390,8 @@ private fun AetherRootShell(
     viewModel: AetherViewModel,
     widthSizeClass: WindowWidthSizeClass,
     initialTab: String?,
+    externalViewUri: Uri?,
+    onConsumedExternalViewUri: () -> Unit,
     pickerRequest: PickerRequest,
     onOpenInAppMediaPicker: () -> Unit,
     onPickSingle: (IndexedFileEntity) -> Unit,
@@ -383,10 +404,10 @@ private fun AetherRootShell(
     var pendingVaultAction by remember { mutableStateOf<ProtectedVaultAction?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.refreshPermissionState()
+        viewModel.onAppResumed()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        viewModel.lockVault()
+        viewModel.onAppBackgrounded()
     }
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -410,6 +431,7 @@ private fun AetherRootShell(
     val selectedTagId by viewModel.selectedTagId.collectAsStateWithLifecycle()
     val vaultFiles by viewModel.vaultFiles.collectAsStateWithLifecycle()
     val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsStateWithLifecycle()
+    val isDecoySession by viewModel.isDecoySession.collectAsStateWithLifecycle()
     val cloudConnections by viewModel.cloudConnections.collectAsStateWithLifecycle()
     val activeRemoteConn by viewModel.activeRemoteConn.collectAsStateWithLifecycle()
     val remoteEntries by viewModel.remoteEntries.collectAsStateWithLifecycle()
@@ -472,7 +494,7 @@ private fun AetherRootShell(
     var wasOnVaultTab by remember { mutableStateOf(false) }
     LaunchedEffect(isOnVaultTab) {
         if (wasOnVaultTab && !isOnVaultTab) {
-            viewModel.lockVault()
+            viewModel.onVaultTabLeft()
         }
         wasOnVaultTab = isOnVaultTab
     }
@@ -483,13 +505,28 @@ private fun AetherRootShell(
         showThemeCustomizer
     val showAnchoredBanner = !isProtectedAdFreeFlow && selectedUris.isEmpty()
 
+    var isTabLoading by remember { mutableStateOf(false) }
+    val navScope = rememberCoroutineScope()
+    LaunchedEffect(currentDest?.route) {
+        if (isTabLoading) {
+            delay(180L)
+            isTabLoading = false
+        }
+    }
+
     fun navigateToTab(route: Any) {
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
+        if (currentDest?.hasRoute(route::class) == true) return
+        isTabLoading = true
+        navScope.launch {
+            // Yield one frame so the loading bar renders immediately before NavHost switches destinations
+            delay(16L)
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
             }
-            launchSingleTop = true
-            restoreState = true
         }
     }
 
@@ -588,14 +625,44 @@ private fun AetherRootShell(
                 }
 
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    AnimatedVisibility(
+                        visible = isTabLoading,
+                        enter = fadeIn(tween(140, easing = AetherMotion.EaseOut)),
+                        exit = fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                    ) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .testTag("tab_switch_loading_bar"),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        )
+                    }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         NavHost(
                             navController = navController,
                             startDestination = FilesRoute,
-                            enterTransition = { fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) },
-                            exitTransition = { fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) },
-                            popEnterTransition = { fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) },
-                            popExitTransition = { fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) }
+                            enterTransition = {
+                                fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                                    scaleIn(
+                                        initialScale = 0.985f,
+                                        animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)
+                                    )
+                            },
+                            exitTransition = {
+                                fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                            },
+                            popEnterTransition = {
+                                fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                                    scaleIn(
+                                        initialScale = 0.985f,
+                                        animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)
+                                    )
+                            },
+                            popExitTransition = {
+                                fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                            }
                         ) {
                         composable<FilesRoute> {
                             FilesDashboardScreen(
@@ -657,7 +724,7 @@ private fun AetherRootShell(
                                         }
                                         pickerRequest.isActive -> onPickSingle(item.file)
                                         selectedUris.isNotEmpty() -> viewModel.toggleSelection(item.file.uriString)
-                                        else -> viewModel.openPreview(item, siblings)
+                                        else -> viewModel.handleFileOrVaultTap(item, siblings)
                                     }
                                 },
                                 onFileLongPress = { item ->
@@ -700,6 +767,7 @@ private fun AetherRootShell(
                             VaultScreen(
                                 vaultFiles = vaultFiles,
                                 isUnlocked = isVaultUnlocked,
+                                isDecoySession = isDecoySession,
                                 isTabActive = isOnVaultTab,
                                 preferences = prefs,
                                 onUnlockWithPin = viewModel::unlockVaultWithPin,
@@ -707,8 +775,13 @@ private fun AetherRootShell(
                                 onLockVault = viewModel::lockVault,
                                 onSetVaultPin = viewModel::setVaultPin,
                                 onClearVaultPin = viewModel::clearVaultPin,
+                                onSetDecoyPin = viewModel::setDecoyPin,
+                                onClearDecoyPin = viewModel::clearDecoyPin,
+                                onSetAutoLockSeconds = viewModel::setVaultAutoLockSeconds,
+                                onSetFlagSecureEnabled = viewModel::setVaultFlagSecureEnabled,
                                 onSetBiometricEnabled = viewModel::setBiometricEnabled,
                                 onImportToVault = { uri -> viewModel.importUri(uri, toVault = true) },
+                                onOpenEncryptedContainerUri = { uri -> viewModel.inspectAndOpenExternalUri(uri) },
                                 onCreateEncryptedNote = { name, body -> viewModel.createDocument(name, body, encryptToVault = true) },
                                 onFileTap = { item ->
                                     if (pickerRequest.isActive) {
@@ -723,7 +796,8 @@ private fun AetherRootShell(
                                     } else {
                                         viewModel.decryptVaultItemToWorkspace(uriString)
                                     }
-                                }
+                                },
+                                onUserInteraction = viewModel::notifyVaultInteraction
                             )
                         }
                         composable<ConnectRoute> {
@@ -739,6 +813,7 @@ private fun AetherRootShell(
                                 nativeAd = if (!isProtectedAdFreeFlow && adsConsentState.canRequestAds) connectNativeAd else null,
                                 onRequestNativeAd = { viewModel.preloadNativeAd(NativeAdPlacement.CONNECT) },
                                 onSaveConnection = viewModel::saveCloudConnection,
+                                onToggleConnectionE2ee = viewModel::updateCloudConnectionE2ee,
                                 onDeleteConnection = viewModel::deleteCloudConnection,
                                 onBrowseConnection = viewModel::browseCloudConnection,
                                 onCloseRemoteBrowser = viewModel::closeRemoteBrowser,
@@ -854,6 +929,9 @@ private fun AetherRootShell(
                 viewModel.compressSingleOrFolder(preview.file.file.uriString, "$baseName.zip")
                 viewModel.closePreview()
             },
+            onShareClick = {
+                viewModel.requestShareItem(preview.file)
+            },
             onRename = {
                 renameTarget = preview.file.file.uriString to preview.file.file.displayName
             },
@@ -927,6 +1005,77 @@ private fun AetherRootShell(
                 }
             },
             onDismiss = { pendingVaultAction = null }
+        )
+    }
+
+    VaultAndCryptoOverlays(
+        viewModel = viewModel,
+        prefs = prefs,
+        isOnVaultTab = isOnVaultTab,
+        isVaultUnlocked = isVaultUnlocked,
+        isEncryptedPreviewOpen = previewState?.file?.file?.isEncrypted == true,
+        externalViewUri = externalViewUri,
+        onConsumedExternalViewUri = onConsumedExternalViewUri
+    )
+}
+
+@Composable
+private fun VaultAndCryptoOverlays(
+    viewModel: AetherViewModel,
+    prefs: WorkspacePreferences,
+    isOnVaultTab: Boolean,
+    isVaultUnlocked: Boolean,
+    isEncryptedPreviewOpen: Boolean,
+    externalViewUri: Uri?,
+    onConsumedExternalViewUri: () -> Unit
+) {
+    val context = LocalContext.current
+    val shareTarget by viewModel.shareSheetTarget.collectAsStateWithLifecycle()
+    val unlockTarget by viewModel.encryptedUnlockTarget.collectAsStateWithLifecycle()
+    val decodedResult by viewModel.decodedPortableResult.collectAsStateWithLifecycle()
+    val isDecoding by viewModel.isDecodingEncrypted.collectAsStateWithLifecycle()
+    val decodeError by viewModel.decodeError.collectAsStateWithLifecycle()
+
+    LaunchedEffect(externalViewUri) {
+        val uri = externalViewUri ?: return@LaunchedEffect
+        viewModel.inspectAndOpenExternalUri(uri)
+        onConsumedExternalViewUri()
+    }
+
+    val shouldBlockScreenshots = prefs.vaultFlagSecureEnabled && (
+        (isOnVaultTab && isVaultUnlocked) ||
+            isEncryptedPreviewOpen ||
+            unlockTarget != null ||
+            shareTarget?.file?.isEncrypted == true
+        )
+    LaunchedEffect(shouldBlockScreenshots) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        if (shouldBlockScreenshots) {
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    shareTarget?.let { target ->
+        SecureShareDialog(
+            item = target,
+            onPrepareDecryptedShare = viewModel::prepareDecryptedShareUri,
+            onPrepareEncryptedShare = viewModel::preparePortableEncryptedShare,
+            onDismiss = viewModel::dismissShareSheet
+        )
+    }
+
+    unlockTarget?.let { target ->
+        EncryptedUnlockDialog(
+            target = target,
+            decodedResult = decodedResult,
+            isDecoding = isDecoding,
+            errorMessage = decodeError,
+            onUnlock = viewModel::unlockPortableContainer,
+            onSaveToWorkspace = viewModel::saveDecodedToWorkspace,
+            onImportToVault = viewModel::importDecodedToVault,
+            onDismiss = viewModel::dismissEncryptedUnlock
         )
     }
 }

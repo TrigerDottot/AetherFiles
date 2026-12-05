@@ -122,13 +122,15 @@ fun ThemeCustomizerOverlay(
     LaunchedEffect(Unit) { visible = true }
     val ringColor = MaterialTheme.colorScheme.primary
 
-    fun Modifier.targetRing(slot: CustomColorSlot): Modifier {
+    fun Modifier.targetRing(slot: CustomColorSlot, radius: Int = 20): Modifier {
         val active = selectedSlot == slot
+        val ringShape = RoundedCornerShape(radius.dp)
         return this
+            .clip(ringShape)
             .border(
                 width = if (active) 2.5.dp else 0.dp,
                 color = if (active) ringColor else Color.Transparent,
-                shape = RoundedCornerShape(20.dp)
+                shape = ringShape
             )
     }
 
@@ -168,8 +170,7 @@ fun ThemeCustomizerOverlay(
                     ) {
                         Column(
                             modifier = Modifier
-                                .targetRing(CustomColorSlot.TEXT)
-                                .clip(RoundedCornerShape(16.dp))
+                                .targetRing(CustomColorSlot.TEXT, radius = 16)
                                 .clickable { selectedSlot = CustomColorSlot.TEXT }
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
@@ -188,8 +189,7 @@ fun ThemeCustomizerOverlay(
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
-                                .targetRing(CustomColorSlot.ICONS)
-                                .clip(RoundedCornerShape(18.dp))
+                                .targetRing(CustomColorSlot.ICONS, radius = 18)
                                 .clickable { selectedSlot = CustomColorSlot.ICONS }
                                 .padding(6.dp)
                         ) {
@@ -202,11 +202,10 @@ fun ThemeCustomizerOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .targetRing(CustomColorSlot.BORDERS)
-                            .clip(RoundedCornerShape(24.dp))
-                            .border(1.5.dp, glass.glassBorder, RoundedCornerShape(24.dp))
+                            .targetRing(CustomColorSlot.BORDERS, radius = 24)
                             .background(glass.glassSurface)
                             .clickable { selectedSlot = CustomColorSlot.BORDERS }
+                            .border(1.5.dp, glass.glassBorder, RoundedCornerShape(24.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -217,13 +216,17 @@ fun ThemeCustomizerOverlay(
                             tint = iconColor,
                             modifier = Modifier
                                 .size(20.dp)
+                                .clip(CircleShape)
                                 .clickable { selectedSlot = CustomColorSlot.ICONS }
                         )
                         Text(
                             text = "Tap border to style outlines & hairlines",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.clickable { selectedSlot = CustomColorSlot.TEXT }
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedSlot = CustomColorSlot.TEXT }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
 
@@ -233,7 +236,7 @@ fun ThemeCustomizerOverlay(
                         elevated = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .targetRing(CustomColorSlot.CARD_SURFACE),
+                            .targetRing(CustomColorSlot.CARD_SURFACE, radius = 32),
                         onClick = { selectedSlot = CustomColorSlot.CARD_SURFACE }
                     ) {
                         Column(
@@ -320,7 +323,7 @@ fun ThemeCustomizerOverlay(
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .targetRing(CustomColorSlot.CARD_SURFACE),
+                            .targetRing(CustomColorSlot.CARD_SURFACE, radius = 24),
                         onClick = { selectedSlot = CustomColorSlot.CARD_SURFACE }
                     ) {
                         Row(
@@ -332,8 +335,7 @@ fun ThemeCustomizerOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .targetRing(CustomColorSlot.ICONS)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .targetRing(CustomColorSlot.ICONS, radius = 14)
                                     .background(iconColor.copy(alpha = 0.14f))
                                     .clickable { selectedSlot = CustomColorSlot.ICONS },
                                 contentAlignment = Alignment.Center
@@ -344,7 +346,7 @@ fun ThemeCustomizerOverlay(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .targetRing(CustomColorSlot.TEXT)
+                                    .targetRing(CustomColorSlot.TEXT, radius = 12)
                                     .clickable { selectedSlot = CustomColorSlot.TEXT }
                                     .padding(4.dp)
                             ) {
@@ -364,6 +366,7 @@ fun ThemeCustomizerOverlay(
                                 contentDescription = null,
                                 tint = iconColor,
                                 modifier = Modifier
+                                    .clip(CircleShape)
                                     .clickable { selectedSlot = CustomColorSlot.ICONS }
                                     .padding(6.dp)
                             )
@@ -376,7 +379,7 @@ fun ThemeCustomizerOverlay(
                         elevated = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .targetRing(CustomColorSlot.CARD_SURFACE),
+                            .targetRing(CustomColorSlot.CARD_SURFACE, radius = 26),
                         onClick = { selectedSlot = CustomColorSlot.CARD_SURFACE }
                     ) {
                         Row(

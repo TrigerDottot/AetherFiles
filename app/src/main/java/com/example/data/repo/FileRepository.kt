@@ -33,6 +33,7 @@ import com.example.data.db.TagEntity
 import com.example.data.db.TransferRecordEntity
 import com.example.data.mime.FileCategory
 import com.example.data.mime.MimeDetector
+import com.example.security.AetherFileFormat
 import com.example.security.CryptoManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -41,6 +42,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.zip.Deflater
+import javax.crypto.SecretKey
 
 data class StorageVolumeInfo(
     val id: String,
@@ -132,13 +134,40 @@ data class StorageHealthSummary(
     val volumes: List<StorageVolumeInfo>
 )
 
+enum class PortableExportFormat(val label: String, val extension: String) {
+    AETHER_VAULT("AetherVault (.aethervault)", "aethervault"),
+    AES_256_ZIP("AES-256 ZIP (.zip)", "zip")
+}
+
+enum class EncryptedContainerKind {
+    AEF2_PORTABLE,
+    AEF1_DEVICE_VAULT,
+    AEF3_DEK_VAULT,
+    AES_ENCRYPTED_ZIP,
+    NOT_ENCRYPTED
+}
+
+data class DecodedPortableResult(
+    val displayName: String,
+    val mimeType: String,
+    val extractedFiles: List<File>,
+    val primaryFile: File,
+    val shareableUri: Uri?,
+    val textPreview: String?
+)
+
 class FileRepository(
     private val context: Context,
     private val dao: AetherDao
 ) {
     val workspaceDir: File = File(context.filesDir, "workspace").apply { mkdirs() }
     val vaultDir: File = File(context.filesDir, "vault").apply { mkdirs() }
+    val decoyVaultDir: File = File(context.filesDir, "vault_decoy").apply { mkdirs() }
     val previewDir: File = File(context.filesDir, "decrypted_preview").apply { mkdirs() }
+    val shareExportDir: File = File(context.cacheDir, "secure_shares").apply { mkdirs() }
+
+    private fun vaultDirForScope(sourceId: String): File =
+        if (sourceId == "vault_decoy") decoyVaultDir else vaultDir
 
     fun observeAllFiles(includeHidden: Boolean): Flow<List<FileWithTags>> =
         dao.observeAllFilesWithTags(includeHidden)
@@ -177,8 +206,8 @@ class FileRepository(
     fun observeRecentFiles(limit: Int = 12): Flow<List<FileWithTags>> =
         dao.observeRecentFiles(limit)
 
-    fun observeVaultFiles(): Flow<List<FileWithTags>> =
-        dao.observeVaultFiles()
+    fun observeVaultFiles(sourceId: String = "vault"): Flow<List<FileWithTags>> =
+        dao.observeVaultFiles(sourceId)
 
     fun observeTags(): Flow<List<TagEntity>> = dao.observeTags()
 
@@ -743,24 +772,36 @@ class FileRepository(
     suspend fun importUriToWorkspace(
         sourceUri: Uri,
         subFolder: String = "Documents",
-        encryptToVault: Boolean = false
+        encryptToVault: Boolean = false,
+        vaultScopeId: String = "vault",
+        vaultDek: SecretKey? = null
     ): IndexedFileEntity? = withContext(Dispatchers.IO) {
         val name = queryDisplayName(sourceUri) ?: "imported_${System.currentTimeMillis()}"
         val safeName = name.replace(Regex("[^a-zA-Z0-9._ -]"), "_")
         val mime = MimeDetector.detectMime(context, sourceUri, safeName)
 
         if (encryptToVault) {
-            val destFile = File(vaultDir, "${UUID.randomUUID()}.aethervault")
+            val targetVaultDir = vaultDirForScope(vaultScopeId)
+            val destFile = File(targetVaultDir, "${UUID.randomUUID()}.aethervault")
             val plainSize = context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                CryptoManager.encryptStreamToFile(input, destFile)
+                CryptoManager.encryptStreamToFile(input, destFile, vaultDek)
             } ?: return@withContext null
 
+            writeVaultMeta(
+                vaultFile = destFile,
+                meta = VaultMeta(
+                    displayName = safeName,
+                    mimeType = mime,
+                    origDirPath = null,
+                    sha256Hash = ""
+                )
+            )
             val entity = IndexedFileEntity(
                 uriString = Uri.fromFile(destFile).toString(),
                 displayName = safeName,
                 parentPath = "Encrypted Vault",
                 sourceType = "VAULT",
-                sourceId = "vault",
+                sourceId = vaultScopeId,
                 mimeType = mime,
                 category = FileCategory.VAULT.name,
                 sizeBytes = plainSize,
@@ -796,21 +837,34 @@ class FileRepository(
         fileName: String,
         content: String,
         subFolder: String = "Documents",
-        encryptToVault: Boolean = false
+        encryptToVault: Boolean = false,
+        vaultScopeId: String = "vault",
+        vaultDek: SecretKey? = null
     ): IndexedFileEntity? = withContext(Dispatchers.IO) {
         val sanitized = fileName.trim().replace(Regex("[^a-zA-Z0-9._ -]"), "_")
             .ifBlank { "Note_${System.currentTimeMillis()}.md" }
         if (encryptToVault) {
-            val dest = File(vaultDir, "${UUID.randomUUID()}.aethervault")
+            val targetVaultDir = vaultDirForScope(vaultScopeId)
+            val dest = File(targetVaultDir, "${UUID.randomUUID()}.aethervault")
             val bytes = content.toByteArray(Charsets.UTF_8)
-            bytes.inputStream().use { CryptoManager.encryptStreamToFile(it, dest) }
+            bytes.inputStream().use { CryptoManager.encryptStreamToFile(it, dest, vaultDek) }
+            val mime = MimeDetector.detectByExtension(sanitized)
+            writeVaultMeta(
+                vaultFile = dest,
+                meta = VaultMeta(
+                    displayName = sanitized,
+                    mimeType = mime,
+                    origDirPath = null,
+                    sha256Hash = ""
+                )
+            )
             val entity = IndexedFileEntity(
                 uriString = Uri.fromFile(dest).toString(),
                 displayName = sanitized,
                 parentPath = "Encrypted Vault",
                 sourceType = "VAULT",
-                sourceId = "vault",
-                mimeType = MimeDetector.detectByExtension(sanitized),
+                sourceId = vaultScopeId,
+                mimeType = mime,
                 category = FileCategory.VAULT.name,
                 sizeBytes = bytes.size.toLong(),
                 lastModified = System.currentTimeMillis(),
@@ -831,8 +885,14 @@ class FileRepository(
         }
     }
 
-    suspend fun encryptFilesToVault(uris: List<String>, deleteOriginal: Boolean = true): Int =
+    suspend fun encryptFilesToVault(
+        uris: List<String>,
+        deleteOriginal: Boolean = true,
+        vaultScopeId: String = "vault",
+        vaultDek: SecretKey? = null
+    ): Int =
         withContext(Dispatchers.IO) {
+            val targetVaultDir = vaultDirForScope(vaultScopeId)
             var count = 0
             uris.forEach { uriStr ->
                 val uri = Uri.parse(uriStr)
@@ -854,9 +914,9 @@ class FileRepository(
                 val origHash = existingItem?.sha256Hash?.takeIf { it.isNotEmpty() }
                     ?: openInputStreamForUri(uri)?.use { CryptoManager.sha256Hex(it) }.orEmpty()
 
-                val destFile = File(vaultDir, "${UUID.randomUUID()}.aethervault")
+                val destFile = File(targetVaultDir, "${UUID.randomUUID()}.aethervault")
                 val plainSize = openInputStreamForUri(uri)?.use { input ->
-                    CryptoManager.encryptStreamToFile(input, destFile)
+                    CryptoManager.encryptStreamToFile(input, destFile, vaultDek)
                 }
                 if (plainSize == null || !destFile.exists() || destFile.length() == 0L) {
                     destFile.delete()
@@ -891,7 +951,7 @@ class FileRepository(
                     displayName = displayName,
                     parentPath = "Encrypted Vault",
                     sourceType = "VAULT",
-                    sourceId = "vault",
+                    sourceId = vaultScopeId,
                     mimeType = mimeType,
                     category = FileCategory.VAULT.name,
                     sizeBytes = plainSize,
@@ -915,7 +975,49 @@ class FileRepository(
             count
         }
 
-    suspend fun decryptVaultFileToWorkspace(uriString: String, removeVaultCopy: Boolean = true): File? =
+    /**
+     * Migrates hardware-key (`AEF1`) or previously-sealed Vault files in [vaultScopeId]
+     * to a newly activated PIN-wrapped DEK (`AEF3`) or back to hardware Keystore (`null`).
+     */
+    suspend fun migrateVaultFilesToKey(
+        vaultScopeId: String = "vault",
+        oldDek: SecretKey?,
+        newDek: SecretKey?
+    ): Int = withContext(Dispatchers.IO) {
+        val rows = dao.getFilesForSourceSnapshot("VAULT", vaultScopeId)
+        var migrated = 0
+        rows.forEach { entity ->
+            val src = Uri.parse(entity.uriString).path?.let { File(it) } ?: return@forEach
+            if (!src.exists()) return@forEach
+            val tmpPlain = File(previewDir.apply { mkdirs() }, "rekey_${UUID.randomUUID()}.tmp")
+            val tmpEnc = File(src.parentFile, "${src.name}.rekey")
+            try {
+                tmpPlain.outputStream().use { out ->
+                    CryptoManager.decryptFileToStream(src, out, oldDek)
+                }
+                tmpPlain.inputStream().use { input ->
+                    CryptoManager.encryptStreamToFile(input, tmpEnc, newDek)
+                }
+                if (tmpEnc.exists() && tmpEnc.length() > 0L) {
+                    if (src.delete() && tmpEnc.renameTo(src)) {
+                        migrated++
+                    }
+                }
+            } catch (_: Throwable) {
+                tmpEnc.delete()
+            } finally {
+                tmpPlain.delete()
+                if (tmpEnc.exists()) tmpEnc.delete()
+            }
+        }
+        migrated
+    }
+
+    suspend fun decryptVaultFileToWorkspace(
+        uriString: String,
+        removeVaultCopy: Boolean = true,
+        vaultDek: SecretKey? = null
+    ): File? =
         withContext(Dispatchers.IO) {
             val item = dao.getFileByUri(uriString) ?: return@withContext null
             val vaultFile = Uri.parse(uriString).path?.let { File(it) } ?: return@withContext null
@@ -931,7 +1033,7 @@ class FileRepository(
             val outFile = resolveUniqueFile(restoredDir, targetName)
             val ok = runCatching {
                 outFile.outputStream().use { out ->
-                    CryptoManager.decryptFileToStream(vaultFile, out)
+                    CryptoManager.decryptFileToStream(vaultFile, out, vaultDek)
                 }
             }.isSuccess
             if (!ok || !outFile.exists()) {
@@ -942,7 +1044,7 @@ class FileRepository(
             val attachedTags = dao.getTagIdsForFile(uriString)
             if (removeVaultCopy) {
                 vaultFile.delete()
-                File(vaultDir, "${vaultFile.name}.meta").delete()
+                File(vaultFile.parentFile ?: vaultDir, "${vaultFile.name}.meta").delete()
                 dao.deleteFileByUri(uriString)
             }
 
@@ -978,31 +1080,44 @@ class FileRepository(
             outFile
         }
 
-    suspend fun decryptForPreview(uriString: String): File? = withContext(Dispatchers.IO) {
+    suspend fun decryptForPreview(uriString: String, vaultDek: SecretKey? = null): File? = withContext(Dispatchers.IO) {
         val item = dao.getFileByUri(uriString) ?: return@withContext null
         val vaultFile = Uri.parse(uriString).path?.let { File(it) } ?: return@withContext null
         if (!vaultFile.exists()) return@withContext null
         previewDir.mkdirs()
         val tempFile = File(previewDir, item.displayName)
-        tempFile.outputStream().use { out ->
-            CryptoManager.decryptFileToStream(vaultFile, out)
+        runCatching {
+            tempFile.outputStream().use { out ->
+                CryptoManager.decryptFileToStream(vaultFile, out, vaultDek)
+            }
+        }.onFailure {
+            tempFile.delete()
+            return@withContext null
         }
         dao.touchLastAccessed(uriString)
         tempFile
     }
 
     fun clearDecryptedPreviews() {
-        previewDir.listFiles()?.forEach { it.delete() }
+        previewDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
-    suspend fun readTextPreview(uriString: String, maxChars: Int = 16_000): String? =
+    fun clearShareExports() {
+        shareExportDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    suspend fun readTextPreview(
+        uriString: String,
+        maxChars: Int = 16_000,
+        vaultDek: SecretKey? = null
+    ): String? =
         withContext(Dispatchers.IO) {
             val item = dao.getFileByUri(uriString)
             if (item != null) {
                 dao.touchLastAccessed(uriString)
             }
             if (item?.isEncrypted == true) {
-                val temp = decryptForPreview(uriString) ?: return@withContext null
+                val temp = decryptForPreview(uriString, vaultDek) ?: return@withContext null
                 return@withContext temp.readText(Charsets.UTF_8).take(maxChars)
             }
             openInputStreamForUri(Uri.parse(uriString))?.bufferedReader()?.use { reader ->
@@ -1012,11 +1127,15 @@ class FileRepository(
             }
         }
 
-    suspend fun readDocxPreview(uriString: String, maxChars: Int = 18_000): String? =
+    suspend fun readDocxPreview(
+        uriString: String,
+        maxChars: Int = 18_000,
+        vaultDek: SecretKey? = null
+    ): String? =
         withContext(Dispatchers.IO) {
             val item = dao.getFileByUri(uriString)
             val uri = if (item?.isEncrypted == true) {
-                val dec = decryptForPreview(uriString) ?: return@withContext null
+                val dec = decryptForPreview(uriString, vaultDek) ?: return@withContext null
                 Uri.fromFile(dec)
             } else {
                 Uri.parse(uriString)
@@ -1024,11 +1143,15 @@ class FileRepository(
             ArchiveManager.extractDocxPlainText(context, uri)?.take(maxChars)
         }
 
-    suspend fun listArchiveEntries(uriString: String, fileName: String): List<ArchiveEntryInfo> =
+    suspend fun listArchiveEntries(
+        uriString: String,
+        fileName: String,
+        vaultDek: SecretKey? = null
+    ): List<ArchiveEntryInfo> =
         withContext(Dispatchers.IO) {
             val item = dao.getFileByUri(uriString)
             val targetUri = if (item?.isEncrypted == true) {
-                val dec = decryptForPreview(uriString) ?: return@withContext emptyList()
+                val dec = decryptForPreview(uriString, vaultDek) ?: return@withContext emptyList()
                 Uri.fromFile(dec).toString()
             } else {
                 uriString
@@ -1036,13 +1159,19 @@ class FileRepository(
             ArchiveManager.listEntries(context, targetUri, fileName)
         }
 
-    suspend fun extractArchive(uriString: String, fileName: String, customTargetDir: File? = null): Result<Pair<File, Int>> =
+    suspend fun extractArchive(
+        uriString: String,
+        fileName: String,
+        customTargetDir: File? = null,
+        vaultDek: SecretKey? = null
+    ): Result<Pair<File, Int>> =
         withContext(Dispatchers.IO) {
             val baseName = fileName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._ -]"), "_").ifBlank { "Extracted" }
             val outDir = customTargetDir ?: resolveUniqueFile(File(workspaceDir, "Archives").apply { mkdirs() }, baseName)
             val item = dao.getFileByUri(uriString)
             val sourceUri = if (item?.isEncrypted == true) {
-                val dec = decryptForPreview(uriString) ?: return@withContext Result.failure(IllegalStateException("Unable to decrypt archive"))
+                val dec = decryptForPreview(uriString, vaultDek)
+                    ?: return@withContext Result.failure(IllegalStateException("Unable to decrypt archive"))
                 Uri.fromFile(dec).toString()
             } else {
                 uriString
@@ -2015,6 +2144,295 @@ class FileRepository(
         )
     }
 
+    suspend fun exportPortableEncryptedFile(
+        uriString: String,
+        format: PortableExportFormat,
+        passphrase: String,
+        vaultDek: SecretKey? = null
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val chars = passphrase.toCharArray()
+        var tempDecrypted: File? = null
+        try {
+            runCatching {
+                require(chars.isNotEmpty()) { "Passphrase is required" }
+                val uri = Uri.parse(uriString)
+                val item = dao.getFileByUri(uriString)
+                val displayName = (item?.displayName ?: queryDisplayName(uri) ?: "shared_file")
+                    .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                val mime = item?.mimeType ?: MimeDetector.detectMime(context, uri, displayName)
+                val plainFile: File = if (item?.isEncrypted == true) {
+                    val dec = decryptForPreview(uriString, vaultDek)
+                        ?: error("Could not unlock Vault file for export")
+                    tempDecrypted = dec
+                    dec
+                } else if (uri.scheme == "file" || uri.scheme == null) {
+                    val direct = uri.path?.let { File(it) }
+                    if (direct != null && direct.exists() && direct.isFile) {
+                        direct
+                    } else {
+                        error("Source file not accessible")
+                    }
+                } else {
+                    val copy = File(shareExportDir.apply { mkdirs() }, "src_${UUID.randomUUID()}_$displayName")
+                    tempDecrypted = copy
+                    openInputStreamForUri(uri)?.use { input ->
+                        copy.outputStream().use { out -> input.copyTo(out) }
+                    } ?: error("Unable to open file stream")
+                    copy
+                }
+
+                shareExportDir.mkdirs()
+                when (format) {
+                    PortableExportFormat.AETHER_VAULT -> {
+                        val dest = resolveUniqueFile(shareExportDir, "$displayName.aethervault")
+                        plainFile.inputStream().use { input ->
+                            CryptoManager.encryptPortableToFile(
+                                input = input,
+                                destFile = dest,
+                                passphrase = chars,
+                                originalName = displayName,
+                                mimeType = mime,
+                                originalSizeBytes = plainFile.length()
+                            )
+                        }
+                        dest
+                    }
+
+                    PortableExportFormat.AES_256_ZIP -> {
+                        val base = displayName.substringBeforeLast('.').ifBlank { displayName }
+                        val dest = resolveUniqueFile(shareExportDir, "${base}_locked.zip")
+                        ArchiveManager.createEncryptedAesZip(
+                            sourceFiles = listOf(plainFile to displayName),
+                            destZip = dest,
+                            password = chars
+                        ).getOrThrow()
+                    }
+                }
+            }
+        } finally {
+            chars.fill('\u0000')
+            tempDecrypted?.let { temp ->
+                if (temp.parentFile == shareExportDir) {
+                    temp.delete()
+                }
+            }
+        }
+    }
+
+    suspend fun inspectEncryptedContainer(uri: Uri, displayNameHint: String? = null): EncryptedContainerKind =
+        withContext(Dispatchers.IO) {
+            val fmt = openInputStreamForUri(uri)?.use { CryptoManager.inspectFormat(it) }
+                ?: AetherFileFormat.UNKNOWN
+            when (fmt) {
+                AetherFileFormat.AEF2_PORTABLE_PASSPHRASE -> return@withContext EncryptedContainerKind.AEF2_PORTABLE
+                AetherFileFormat.AEF1_KEYSTORE -> return@withContext EncryptedContainerKind.AEF1_DEVICE_VAULT
+                AetherFileFormat.AEF3_VAULT_DEK -> return@withContext EncryptedContainerKind.AEF3_DEK_VAULT
+                AetherFileFormat.UNKNOWN -> Unit
+            }
+            val name = (displayNameHint ?: queryDisplayName(uri) ?: "").lowercase()
+            if (name.endsWith(".zip") || ArchiveManager.isZipEncrypted(context, uri)) {
+                if (ArchiveManager.isZipEncrypted(context, uri)) {
+                    return@withContext EncryptedContainerKind.AES_ENCRYPTED_ZIP
+                }
+            }
+            EncryptedContainerKind.NOT_ENCRYPTED
+        }
+
+    suspend fun decodePortableToPreview(
+        uri: Uri,
+        passphrase: String
+    ): Result<DecodedPortableResult> = withContext(Dispatchers.IO) {
+        val chars = passphrase.toCharArray()
+        try {
+            runCatching {
+                require(chars.isNotEmpty()) { "Enter the password or keyword" }
+                val kind = inspectEncryptedContainer(uri)
+                val decodeSessionDir = File(previewDir.apply { mkdirs() }, "decoded_${UUID.randomUUID()}").apply { mkdirs() }
+                when (kind) {
+                    EncryptedContainerKind.AEF2_PORTABLE -> {
+                        var destFile: File? = null
+                        val meta = openInputStreamForUri(uri)?.use { input ->
+                            CryptoManager.decryptPortableStream(input, chars) { meta ->
+                                val out = resolveUniqueFile(decodeSessionDir, meta.displayName)
+                                destFile = out
+                                out.outputStream().buffered()
+                            }
+                        } ?: error("Unable to open encrypted container")
+                        val primary = destFile ?: error("Decoded file missing")
+                        val text = extractQuickTextPreview(primary, meta.mimeType)
+                        DecodedPortableResult(
+                            displayName = meta.displayName,
+                            mimeType = meta.mimeType,
+                            extractedFiles = listOf(primary),
+                            primaryFile = primary,
+                            shareableUri = getShareableUri("", primary),
+                            textPreview = text
+                        )
+                    }
+
+                    EncryptedContainerKind.AES_ENCRYPTED_ZIP -> {
+                        val extracted = ArchiveManager.decryptAesZipToDir(
+                            context = context,
+                            uri = uri,
+                            password = chars,
+                            targetDir = decodeSessionDir
+                        ).getOrThrow()
+                        val primary = extracted.firstOrNull() ?: error("Encrypted archive contained no files")
+                        val mime = MimeDetector.detectMime(primary)
+                        val text = if (extracted.size == 1) extractQuickTextPreview(primary, mime) else null
+                        DecodedPortableResult(
+                            displayName = if (extracted.size == 1) primary.name else "${extracted.size} Unlocked Files",
+                            mimeType = mime,
+                            extractedFiles = extracted,
+                            primaryFile = primary,
+                            shareableUri = getShareableUri("", primary),
+                            textPreview = text
+                        )
+                    }
+
+                    EncryptedContainerKind.AEF1_DEVICE_VAULT,
+                    EncryptedContainerKind.AEF3_DEK_VAULT -> {
+                        error("This file uses device-bound Vault encryption and must be unlocked from the originating Vault")
+                    }
+
+                    EncryptedContainerKind.NOT_ENCRYPTED -> {
+                        error("This file is not encrypted with a password")
+                    }
+                }
+            }
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
+    private fun extractQuickTextPreview(file: File, mimeType: String): String? {
+        if (!file.exists() || !file.isFile) return null
+        val isText = mimeType.startsWith("text/") ||
+            mimeType == "application/json" ||
+            mimeType == "application/xml" ||
+            file.extension.lowercase() in setOf("txt", "md", "csv", "json", "xml", "log", "kt", "java", "py", "yaml")
+        if (!isText) return null
+        return runCatching {
+            file.bufferedReader().use { reader ->
+                val buf = CharArray(12_000)
+                val count = reader.read(buf)
+                if (count > 0) String(buf, 0, count) else ""
+            }
+        }.getOrNull()
+    }
+
+    suspend fun saveDecodedFilesToWorkspace(
+        decodedFiles: List<File>,
+        targetSubFolder: String = "Unlocked"
+    ): List<IndexedFileEntity> = withContext(Dispatchers.IO) {
+        val targetDir = File(workspaceDir, targetSubFolder).apply { mkdirs() }
+        val saved = mutableListOf<IndexedFileEntity>()
+        decodedFiles.forEach { src ->
+            if (src.exists() && src.isFile) {
+                val dest = resolveUniqueFile(targetDir, src.name)
+                src.inputStream().use { input ->
+                    dest.outputStream().use { out -> input.copyTo(out) }
+                }
+                val mime = MimeDetector.detectMime(dest)
+                val entity = IndexedFileEntity(
+                    uriString = Uri.fromFile(dest).toString(),
+                    displayName = dest.name,
+                    parentPath = targetSubFolder,
+                    sourceType = "LOCAL_WORKSPACE",
+                    sourceId = "internal",
+                    mimeType = mime,
+                    category = MimeDetector.categorize(mime, dest.name, false).name,
+                    sizeBytes = dest.length(),
+                    lastModified = dest.lastModified(),
+                    lastAccessedAt = System.currentTimeMillis(),
+                    sha256Hash = runCatching { dest.inputStream().use { CryptoManager.sha256Hex(it) } }.getOrDefault(""),
+                    isEncrypted = false,
+                    isStarred = false,
+                    isHiddenOrTemp = false
+                )
+                dao.upsertFile(entity)
+                saved += entity
+            }
+        }
+        saved
+    }
+
+    suspend fun importDecodedFilesToVault(
+        decodedFiles: List<File>,
+        vaultScopeId: String,
+        vaultDek: SecretKey?
+    ): Int = withContext(Dispatchers.IO) {
+        val uris = decodedFiles.filter { it.exists() && it.isFile }.map { Uri.fromFile(it).toString() }
+        encryptFilesToVault(
+            uris = uris,
+            deleteOriginal = false,
+            vaultScopeId = vaultScopeId,
+            vaultDek = vaultDek
+        )
+    }
+
+    suspend fun stageEncryptedForCloudUpload(
+        localFile: File,
+        displayName: String,
+        mimeType: String,
+        passphrase: String
+    ): File = withContext(Dispatchers.IO) {
+        val chars = passphrase.toCharArray()
+        try {
+            require(chars.isNotEmpty()) { "Cloud E2EE passphrase is required" }
+            shareExportDir.mkdirs()
+            val stagedName = if (displayName.endsWith(".aethervault", ignoreCase = true)) {
+                displayName
+            } else {
+                "$displayName.aethervault"
+            }
+            val stagedFile = resolveUniqueFile(shareExportDir, stagedName)
+            localFile.inputStream().use { input ->
+                CryptoManager.encryptPortableToFile(
+                    input = input,
+                    destFile = stagedFile,
+                    passphrase = chars,
+                    originalName = displayName,
+                    mimeType = mimeType,
+                    originalSizeBytes = localFile.length()
+                )
+            }
+            stagedFile
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
+    suspend fun tryDecryptDownloadedCloudFile(
+        downloadedFile: File,
+        passphrase: String
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val chars = passphrase.toCharArray()
+        try {
+            runCatching {
+                val fmt = downloadedFile.inputStream().use { CryptoManager.inspectFormat(it) }
+                if (fmt != AetherFileFormat.AEF2_PORTABLE_PASSPHRASE) {
+                    return@runCatching downloadedFile
+                }
+                require(chars.isNotEmpty()) { "Cloud E2EE passphrase required to decrypt ${downloadedFile.name}" }
+                val targetDir = downloadedFile.parentFile ?: File(workspaceDir, "CloudDownloads").apply { mkdirs() }
+                var outFile: File? = null
+                downloadedFile.inputStream().use { input ->
+                    CryptoManager.decryptPortableStream(input, chars) { meta ->
+                        val dest = resolveUniqueFile(targetDir, meta.displayName)
+                        outFile = dest
+                        dest.outputStream().buffered()
+                    }
+                }
+                val decrypted = outFile ?: error("Decryption produced no output")
+                downloadedFile.delete()
+                decrypted
+            }
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
     fun getShareableUri(uriString: String, tempDecryptedFile: File? = null): Uri? {
         val targetFile = tempDecryptedFile ?: run {
             val parsed = Uri.parse(uriString)
@@ -2033,9 +2451,12 @@ class FileRepository(
         }
     }
 
-    suspend fun resolvePickerResultUri(item: IndexedFileEntity): Uri? = withContext(Dispatchers.IO) {
+    suspend fun resolvePickerResultUri(
+        item: IndexedFileEntity,
+        vaultDek: SecretKey? = null
+    ): Uri? = withContext(Dispatchers.IO) {
         if (item.isEncrypted) {
-            val decrypted = decryptForPreview(item.uriString) ?: return@withContext null
+            val decrypted = decryptForPreview(item.uriString, vaultDek) ?: return@withContext null
             getShareableUri(item.uriString, decrypted)
         } else {
             getShareableUri(item.uriString)
@@ -2058,14 +2479,14 @@ class FileRepository(
                 put("origDirPath", meta.origDirPath ?: "")
                 put("sha256Hash", meta.sha256Hash)
             }.toString()
-            val metaFile = File(vaultDir, "${vaultFile.name}.meta")
+            val metaFile = File(vaultFile.parentFile ?: vaultDir, "${vaultFile.name}.meta")
             metaFile.writeText(CryptoManager.encryptString(json))
         }
     }
 
     private fun readVaultMeta(vaultFile: File): VaultMeta? {
         return runCatching {
-            val metaFile = File(vaultDir, "${vaultFile.name}.meta")
+            val metaFile = File(vaultFile.parentFile ?: vaultDir, "${vaultFile.name}.meta")
             if (!metaFile.exists()) return null
             val decrypted = CryptoManager.decryptString(metaFile.readText())
             val obj = JSONObject(decrypted)

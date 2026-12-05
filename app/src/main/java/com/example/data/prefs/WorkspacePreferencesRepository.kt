@@ -53,6 +53,16 @@ data class WorkspacePreferences(
     val vaultPasscodeHash: String = "",
     val vaultPasscodeSalt: String = "",
     val biometricEnabled: Boolean = false,
+    // Hardened Vault: Auto-lock, Screenshot Blocking, PIN-Wrapped DEK & Decoy Vault
+    val vaultAutoLockSeconds: Int = 30, // 0 = immediate on leave/background, 30, 60, 300
+    val vaultFlagSecureEnabled: Boolean = true,
+    val wrappedRealDek: String = "",
+    val realDekKeystoreWrapped: String = "",
+    val realPinKdfSalt: String = "",
+    val decoyPasscodeHash: String = "",
+    val decoyPasscodeSalt: String = "",
+    val wrappedDecoyDek: String = "",
+    val decoyPinKdfSalt: String = "",
     // Glance Widget customization
     val widgetFolderSource: String = "All Workspace",
     val widgetMimeFilter: String = "ALL", // ALL, DOCUMENTS, IMAGES, VIDEO, AUDIO, ARCHIVES
@@ -70,6 +80,7 @@ data class WorkspacePreferences(
     val customBorderColor: Long? = null
 ) {
     val hasVaultPin: Boolean get() = vaultPasscodeHash.isNotEmpty()
+    val hasDecoyPin: Boolean get() = decoyPasscodeHash.isNotEmpty()
     val isVaultAuthRequired: Boolean get() = hasVaultPin || biometricEnabled
     val hasCustomColors: Boolean
         get() = customBackgroundColor != null ||
@@ -96,6 +107,15 @@ class WorkspacePreferencesRepository(private val context: Context) {
         val VAULT_HASH = stringPreferencesKey("vault_hash")
         val VAULT_SALT = stringPreferencesKey("vault_salt")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val VAULT_AUTO_LOCK_SECONDS = intPreferencesKey("vault_auto_lock_seconds")
+        val VAULT_FLAG_SECURE = booleanPreferencesKey("vault_flag_secure")
+        val WRAPPED_REAL_DEK = stringPreferencesKey("wrapped_real_dek")
+        val REAL_DEK_KEYSTORE_WRAPPED = stringPreferencesKey("real_dek_keystore_wrapped")
+        val REAL_PIN_KDF_SALT = stringPreferencesKey("real_pin_kdf_salt")
+        val DECOY_HASH = stringPreferencesKey("decoy_hash")
+        val DECOY_SALT = stringPreferencesKey("decoy_salt")
+        val WRAPPED_DECOY_DEK = stringPreferencesKey("wrapped_decoy_dek")
+        val DECOY_PIN_KDF_SALT = stringPreferencesKey("decoy_pin_kdf_salt")
         val WIDGET_SOURCE = stringPreferencesKey("widget_source")
         val WIDGET_MIME = stringPreferencesKey("widget_mime")
         val WIDGET_LIMIT = intPreferencesKey("widget_limit")
@@ -125,6 +145,15 @@ class WorkspacePreferencesRepository(private val context: Context) {
             vaultPasscodeHash = prefs[Keys.VAULT_HASH] ?: "",
             vaultPasscodeSalt = prefs[Keys.VAULT_SALT] ?: "",
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+            vaultAutoLockSeconds = (prefs[Keys.VAULT_AUTO_LOCK_SECONDS] ?: 30).coerceIn(0, 1800),
+            vaultFlagSecureEnabled = prefs[Keys.VAULT_FLAG_SECURE] ?: true,
+            wrappedRealDek = prefs[Keys.WRAPPED_REAL_DEK] ?: "",
+            realDekKeystoreWrapped = prefs[Keys.REAL_DEK_KEYSTORE_WRAPPED] ?: "",
+            realPinKdfSalt = prefs[Keys.REAL_PIN_KDF_SALT] ?: "",
+            decoyPasscodeHash = prefs[Keys.DECOY_HASH] ?: "",
+            decoyPasscodeSalt = prefs[Keys.DECOY_SALT] ?: "",
+            wrappedDecoyDek = prefs[Keys.WRAPPED_DECOY_DEK] ?: "",
+            decoyPinKdfSalt = prefs[Keys.DECOY_PIN_KDF_SALT] ?: "",
             widgetFolderSource = prefs[Keys.WIDGET_SOURCE] ?: "All Workspace",
             widgetMimeFilter = prefs[Keys.WIDGET_MIME] ?: "ALL",
             widgetRecentLimit = prefs[Keys.WIDGET_LIMIT] ?: 4,
@@ -204,24 +233,73 @@ class WorkspacePreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setVaultPin(pin: String) {
+    suspend fun setVaultPinAndWrapDek(
+        pin: String,
+        existingRawDek: ByteArray?
+    ): ByteArray {
         val salt = CryptoManager.generateSaltHex()
         val hash = CryptoManager.hashPasscode(pin, salt)
+        val rawDek = existingRawDek ?: CryptoManager.generateRandomDekBytes()
+        val kdfSalt = CryptoManager.generateSaltHex()
+        val wrappedWithPin = CryptoManager.wrapDekWithPassphrase(rawDek, pin, kdfSalt)
+        val wrappedWithKeystore = CryptoManager.wrapDekWithMasterKey(rawDek)
         context.dataStore.edit {
             it[Keys.VAULT_SALT] = salt
             it[Keys.VAULT_HASH] = hash
+            it[Keys.REAL_PIN_KDF_SALT] = kdfSalt
+            it[Keys.WRAPPED_REAL_DEK] = wrappedWithPin
+            it[Keys.REAL_DEK_KEYSTORE_WRAPPED] = wrappedWithKeystore
         }
+        return rawDek
+    }
+
+    suspend fun setVaultPin(pin: String) {
+        setVaultPinAndWrapDek(pin, existingRawDek = null)
     }
 
     suspend fun clearVaultPin() {
         context.dataStore.edit {
             it.remove(Keys.VAULT_SALT)
             it.remove(Keys.VAULT_HASH)
+            it.remove(Keys.WRAPPED_REAL_DEK)
+            it.remove(Keys.REAL_PIN_KDF_SALT)
+        }
+    }
+
+    suspend fun setDecoyPinAndWrapDek(pin: String): ByteArray {
+        val salt = CryptoManager.generateSaltHex()
+        val hash = CryptoManager.hashPasscode(pin, salt)
+        val rawDecoyDek = CryptoManager.generateRandomDekBytes()
+        val kdfSalt = CryptoManager.generateSaltHex()
+        val wrappedWithPin = CryptoManager.wrapDekWithPassphrase(rawDecoyDek, pin, kdfSalt)
+        context.dataStore.edit {
+            it[Keys.DECOY_SALT] = salt
+            it[Keys.DECOY_HASH] = hash
+            it[Keys.DECOY_PIN_KDF_SALT] = kdfSalt
+            it[Keys.WRAPPED_DECOY_DEK] = wrappedWithPin
+        }
+        return rawDecoyDek
+    }
+
+    suspend fun clearDecoyPin() {
+        context.dataStore.edit {
+            it.remove(Keys.DECOY_SALT)
+            it.remove(Keys.DECOY_HASH)
+            it.remove(Keys.WRAPPED_DECOY_DEK)
+            it.remove(Keys.DECOY_PIN_KDF_SALT)
         }
     }
 
     suspend fun setBiometricEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled }
+    }
+
+    suspend fun setVaultAutoLockSeconds(seconds: Int) {
+        context.dataStore.edit { it[Keys.VAULT_AUTO_LOCK_SECONDS] = seconds.coerceIn(0, 1800) }
+    }
+
+    suspend fun setVaultFlagSecureEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VAULT_FLAG_SECURE] = enabled }
     }
 
     suspend fun updateWidgetConfig(

@@ -6,6 +6,12 @@ import android.util.Xml
 import com.github.junrar.Archive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionLevel
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FileOutputStream
@@ -22,6 +28,94 @@ data class ArchiveEntryInfo(
 )
 
 object ArchiveManager {
+
+    suspend fun isZipEncrypted(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val tempFile = copyUriToTempIfNeeded(context, uri, "check_enc_${System.nanoTime()}.zip")
+            ?: return@withContext false
+        try {
+            ZipFile(tempFile).use { zip ->
+                zip.isValidZipFile && zip.isEncrypted
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            if (uri.scheme != "file") tempFile.delete()
+        }
+    }
+
+    suspend fun createEncryptedAesZip(
+        sourceFiles: List<Pair<File, String>>,
+        destZip: File,
+        password: CharArray
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(password.isNotEmpty()) { "ZIP password cannot be empty" }
+            destZip.parentFile?.mkdirs()
+            if (destZip.exists()) destZip.delete()
+
+            ZipFile(destZip, password).use { zipFile ->
+                sourceFiles.forEach { (file, entryName) ->
+                    if (file.exists() && file.isFile) {
+                        val safeEntryName = entryName
+                            .replace('\\', '/')
+                            .substringAfterLast('/')
+                            .ifBlank { file.name }
+                        val params = ZipParameters().apply {
+                            isEncryptFiles = true
+                            encryptionMethod = EncryptionMethod.AES
+                            aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                            compressionMethod = CompressionMethod.DEFLATE
+                            compressionLevel = CompressionLevel.NORMAL
+                            fileNameInZip = safeEntryName
+                        }
+                        zipFile.addFile(file, params)
+                    }
+                }
+            }
+            destZip
+        }
+    }
+
+    suspend fun decryptAesZipToDir(
+        context: Context,
+        uri: Uri,
+        password: CharArray,
+        targetDir: File
+    ): Result<List<File>> = withContext(Dispatchers.IO) {
+        val tempFile = copyUriToTempIfNeeded(context, uri, "unlock_${System.nanoTime()}.zip")
+            ?: return@withContext Result.failure(IllegalStateException("Unable to read ZIP file"))
+        try {
+            runCatching {
+                targetDir.mkdirs()
+                val canonicalTarget = targetDir.canonicalPath + File.separator
+                val extractedFiles = mutableListOf<File>()
+
+                ZipFile(tempFile, password).use { zipFile ->
+                    require(zipFile.isValidZipFile) { "Invalid ZIP archive" }
+                    val headers = zipFile.fileHeaders
+                    headers.forEach { header ->
+                        val cleanRel = header.fileName.replace('\\', '/')
+                        val candidate = File(targetDir, cleanRel)
+                        if (!candidate.canonicalPath.startsWith(canonicalTarget)) {
+                            throw SecurityException("Blocked unsafe ZIP entry path: $cleanRel")
+                        }
+                    }
+                    zipFile.extractAll(targetDir.absolutePath)
+                    headers.forEach { header ->
+                        if (!header.isDirectory) {
+                            val out = File(targetDir, header.fileName.replace('\\', '/'))
+                            if (out.exists() && out.isFile) {
+                                extractedFiles += out
+                            }
+                        }
+                    }
+                }
+                extractedFiles
+            }
+        } finally {
+            if (uri.scheme != "file") tempFile.delete()
+        }
+    }
 
     suspend fun listEntries(context: Context, uriString: String, fileName: String): List<ArchiveEntryInfo> =
         withContext(Dispatchers.IO) {
@@ -125,6 +219,25 @@ object ArchiveManager {
 
     private fun listZipEntries(context: Context, uri: Uri): List<ArchiveEntryInfo> {
         val result = mutableListOf<ArchiveEntryInfo>()
+        val temp = copyUriToTempIfNeeded(context, uri, "list_zip_${System.nanoTime()}.zip")
+        if (temp != null) {
+            val zip4jResult = runCatching {
+                ZipFile(temp).use { zip ->
+                    if (zip.isValidZipFile) {
+                        zip.fileHeaders.take(100).map { h ->
+                            ArchiveEntryInfo(
+                                name = h.fileName.replace('\\', '/'),
+                                sizeBytes = h.uncompressedSize.coerceAtLeast(0L),
+                                isDirectory = h.isDirectory
+                            )
+                        }
+                    } else emptyList()
+                }
+            }.getOrDefault(emptyList())
+            if (uri.scheme != "file") temp.delete()
+            if (zip4jResult.isNotEmpty()) return zip4jResult
+        }
+
         runCatching {
             openUriStream(context, uri)?.use { stream ->
                 ZipInputStream(stream.buffered()).use { zis ->

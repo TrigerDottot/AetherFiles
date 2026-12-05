@@ -140,7 +140,9 @@ data class CloudConnectionEntity(
     val autoSyncEnabled: Boolean,
     val syncIntervalMinutes: Int,
     val lastSyncedAt: Long,
-    val statusMessage: String
+    val statusMessage: String,
+    val encryptBeforeUpload: Boolean = false,
+    val encryptedCloudPassphrase: String = ""
 )
 
 @Entity(tableName = "transfer_records")

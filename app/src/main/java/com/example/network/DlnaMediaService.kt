@@ -39,8 +39,10 @@ import java.util.UUID
 
 data class DlnaServerStatus(
     val isRunning: Boolean = false,
+    val isInitializing: Boolean = false,
     val streamUrl: String = "",
-    val sharedMediaCount: Int = 0
+    val sharedMediaCount: Int = 0,
+    val statusMessage: String = ""
 )
 
 /**
@@ -60,6 +62,13 @@ class DlnaMediaService : Service() {
         val status: StateFlow<DlnaServerStatus> = _status.asStateFlow()
 
         fun start(context: Context) {
+            if (!_status.value.isRunning) {
+                _status.value = DlnaServerStatus(
+                    isRunning = false,
+                    isInitializing = true,
+                    statusMessage = "Initializing DLNA service..."
+                )
+            }
             val intent = Intent(context, DlnaMediaService::class.java).apply { action = ACTION_START }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -69,6 +78,7 @@ class DlnaMediaService : Service() {
         }
 
         fun stop(context: Context) {
+            _status.value = DlnaServerStatus()
             val intent = Intent(context, DlnaMediaService::class.java).apply { action = ACTION_STOP }
             context.startService(intent)
         }
@@ -146,35 +156,53 @@ class DlnaMediaService : Service() {
         if (currentBaseUrl.isNotEmpty()) {
             _status.value = DlnaServerStatus(
                 isRunning = true,
+                isInitializing = false,
                 streamUrl = "$currentBaseUrl/device.xml",
-                sharedMediaCount = items.size
+                sharedMediaCount = items.size,
+                statusMessage = "Streaming ${items.size} media item(s)"
             )
         }
         return items
     }
 
     private fun startServer() {
-        if (_status.value.isRunning) return
+        if (_status.value.isRunning || httpServer != null) return
+        _status.value = DlnaServerStatus(
+            isRunning = false,
+            isInitializing = true,
+            statusMessage = "Initializing DLNA service..."
+        )
         scope.launch {
-            val initialMedia = refreshCatalog()
+            try {
+                val initialMedia = refreshCatalog()
 
-            val (netIf, ip) = resolveLocalInterfaceAndIp()
-            val socket = runCatching { ServerSocket(8200) }.getOrElse { ServerSocket(0) }
-            httpServer = socket
-            val port = socket.localPort
-            val baseUrl = "http://$ip:$port"
-            currentBaseUrl = baseUrl
+                val (netIf, ip) = resolveLocalInterfaceAndIp()
+                val socket = runCatching { ServerSocket(8200) }.getOrElse { ServerSocket(0) }
+                httpServer = socket
+                val port = socket.localPort
+                val baseUrl = "http://$ip:$port"
+                currentBaseUrl = baseUrl
 
-            _status.value = DlnaServerStatus(
-                isRunning = true,
-                streamUrl = "$baseUrl/device.xml",
-                sharedMediaCount = initialMedia.size
-            )
+                _status.value = DlnaServerStatus(
+                    isRunning = true,
+                    isInitializing = false,
+                    streamUrl = "$baseUrl/device.xml",
+                    sharedMediaCount = initialMedia.size,
+                    statusMessage = "Streaming ${initialMedia.size} media item(s)"
+                )
 
-            launch { runSsdpResponder(baseUrl, netIf) }
-            while (!socket.isClosed) {
-                val client = runCatching { socket.accept() }.getOrNull() ?: break
-                launch { handleHttpClient(client, baseUrl) }
+                launch { runSsdpResponder(baseUrl, netIf) }
+                while (!socket.isClosed) {
+                    val client = runCatching { socket.accept() }.getOrNull() ?: break
+                    launch { handleHttpClient(client, baseUrl) }
+                }
+            } catch (t: Throwable) {
+                _status.value = DlnaServerStatus(
+                    isRunning = false,
+                    isInitializing = false,
+                    statusMessage = t.message ?: "Unable to initialize DLNA service"
+                )
+                stopSelf()
             }
         }
     }

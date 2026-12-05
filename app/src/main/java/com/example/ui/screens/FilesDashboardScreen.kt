@@ -10,9 +10,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,9 +36,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -88,6 +95,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -117,6 +126,8 @@ import com.example.ui.components.BrowserNodeCard
 import com.example.ui.components.FileGridTile
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.GridFastScrollSlider
+import com.example.ui.components.ListFastScrollSlider
 import com.example.ui.components.MediaPickerTile
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
@@ -124,6 +135,7 @@ import com.example.ui.components.categoryVisual
 import com.example.ui.components.formatBytes
 import com.example.ui.components.staggeredEntrance
 import com.example.ui.theme.LocalLiquidGlass
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 import java.util.zip.Deflater
@@ -206,7 +218,29 @@ fun FilesDashboardScreen(
     val glass = LocalLiquidGlass.current
     val headerIconTint = glass.customIconTint ?: MaterialTheme.colorScheme.onBackground
     val listState = rememberLazyListState()
+    val dirListState = rememberLazyListState()
+    val cloudListState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    var isFiltersCollapsed by remember { mutableStateOf(false) }
+    var searchFocusToken by remember { mutableIntStateOf(0) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    val isDirectoryMode = browseTrail.isNotEmpty()
+    val isCloudMode = activeSource is StorageSource.CloudSource
+    val isGridActive = isMediaPicker || (!isCloudMode && !isDirectoryMode && preferences.layoutMode == WorkspaceLayoutMode.GRID)
+
+    ScrollCollapseObserver(
+        isCloudMode = isCloudMode,
+        isDirectoryMode = isDirectoryMode,
+        isGridActive = isGridActive,
+        searchQuery = searchQuery,
+        listState = listState,
+        dirListState = dirListState,
+        cloudListState = cloudListState,
+        gridState = gridState,
+        onCollapseChange = { collapsed -> isFiltersCollapsed = collapsed }
+    )
+
     LaunchedEffect(listState, hasMoreFiles) {
         if (!hasMoreFiles) return@LaunchedEffect
         snapshotFlow {
@@ -276,9 +310,6 @@ fun FilesDashboardScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri -> uri?.let(onLinkSafCustomFolder) }
 
-    val isDirectoryMode = browseTrail.isNotEmpty()
-    val isCloudMode = activeSource is StorageSource.CloudSource
-
     if (activeCustomFolderId != null || browseTrail.isNotEmpty() || activeSource != StorageSource.AllIndexed) {
         BackHandler { onNavigateUp() }
     }
@@ -340,6 +371,7 @@ fun FilesDashboardScreen(
             }
 
             // Top Header & Source Picker
+            val showExpandedControls = !isFiltersCollapsed || searchQuery.isNotBlank()
             FilesTopControlsHeader(
                 activeFolder = activeFolder,
                 browseTrail = browseTrail,
@@ -348,6 +380,9 @@ fun FilesDashboardScreen(
                 isCloudMode = isCloudMode,
                 isMediaPicker = isMediaPicker,
                 isScanning = isScanning,
+                showExpandedControls = showExpandedControls,
+                searchFocusRequester = searchFocusRequester,
+                searchFocusToken = searchFocusToken,
                 preferences = preferences,
                 headerIconTint = headerIconTint,
                 activeCustomFolderId = activeCustomFolderId,
@@ -361,6 +396,10 @@ fun FilesDashboardScreen(
                 selectedTagId = selectedTagId,
                 tags = tags,
                 onNavigateUp = onNavigateUp,
+                onExpandSearchFromHeader = {
+                    isFiltersCollapsed = false
+                    searchFocusToken += 1
+                },
                 onToggleLayoutMode = onToggleLayoutMode,
                 onRescan = onRescan,
                 onSelectSource = onSelectSource,
@@ -375,595 +414,108 @@ fun FilesDashboardScreen(
             // Content Switcher: Cloud Browser | Folder Navigator | Indexed Dashboard
             when {
                 isCloudMode -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (isRemoteLoading) {
-                            item(key = "cloud_loading") {
-                                Row(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                    Text("Connecting to ${activeSource.label}...", style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
-                        } else if (remoteEntries.isEmpty()) {
-                            item(key = "cloud_empty_source") {
-                                GlassCard(shape = RoundedCornerShape(40.dp)) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Remote Directory Empty", style = MaterialTheme.typography.titleLarge)
-                                        Text(
-                                            text = activeRemoteConn?.statusMessage ?: "No entries returned from ${activeSource.label}.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            items(remoteEntries, key = { "rem_${it.remotePathOrId}_${it.name}" }) { entry ->
-                                GlassCard(shape = RoundedCornerShape(24.dp), shadowElevation = 10.dp) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                            Icon(
-                                                imageVector = if (entry.isDirectory) Icons.Filled.Folder else Icons.Filled.Cloud,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                            Spacer(Modifier.width(10.dp))
-                                            Column {
-                                                Text(entry.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(
-                                                    text = (if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes)).uppercase(),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        if (!entry.isDirectory) {
-                                            SecondaryOutlineButton(
-                                                onClick = { onDownloadRemoteEntry(entry) },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                            ) {
-                                                Text("Download", style = MaterialTheme.typography.labelMedium)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    FilesCloudBrowserBody(
+                        cloudListState = cloudListState,
+                        isRemoteLoading = isRemoteLoading,
+                        activeSourceLabel = activeSource.label,
+                        remoteEntries = remoteEntries,
+                        activeRemoteStatusMessage = activeRemoteConn?.statusMessage,
+                        onDownloadRemoteEntry = onDownloadRemoteEntry,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
                 }
 
                 isDirectoryMode -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (isDirectoryLoading) {
-                            item(key = "dir_loading") {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                            }
-                        }
-                        if (displayedNodes.isEmpty() && !isDirectoryLoading) {
-                            item(key = "dir_empty") {
-                                GlassCard(shape = RoundedCornerShape(40.dp)) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-                                        Text("Empty folder", style = MaterialTheme.typography.titleLarge)
-                                        Text(
-                                            text = if (!hasAllFilesPermission && activeSource is StorageSource.InternalStorage) {
-                                                "Grant All Files Access to browse device folders outside app memory."
-                                            } else {
-                                                "No files or subdirectories here yet."
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (!hasAllFilesPermission && activeSource is StorageSource.InternalStorage) {
-                                            PrimaryCtaButton(
-                                                onClick = { requestAllFilesAccess() },
-                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                                            ) {
-                                                Text("Allow All Files")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            items(displayedNodes, key = { it.id }) { node ->
-                                val nodeUri = node.fileItem?.file?.uriString
-                                    ?: node.localPath?.let { Uri.fromFile(File(it)).toString() }
-                                    ?: node.id
-                                if (node.isDirectory) {
-                                    BrowserNodeCard(
-                                        node = node,
-                                        isSelected = nodeUri in selectedUris,
-                                        onTap = {
-                                            if (selectedUris.isEmpty()) {
-                                                onNavigateIntoFolder(node)
-                                            } else {
-                                                onToggleFolderOrFileSelection(nodeUri, onFileLongPress, node)
-                                            }
-                                        },
-                                        onLongPress = {
-                                            onToggleFolderOrFileSelection(nodeUri, onFileLongPress, node)
-                                        }
-                                    )
-                                } else {
-                                    val resolvedItem = node.fileItem ?: FileWithTags(
-                                        IndexedFileEntity(
-                                            uriString = nodeUri,
-                                            displayName = node.name,
-                                            parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
-                                            sourceType = "DEVICE_STORAGE",
-                                            sourceId = "browse",
-                                            mimeType = node.mimeType,
-                                            category = MimeDetector.categorize(node.mimeType, node.name, false).name,
-                                            sizeBytes = node.sizeBytes,
-                                            lastModified = node.lastModified,
-                                            lastAccessedAt = node.lastModified,
-                                            sha256Hash = "",
-                                            isEncrypted = false,
-                                            isStarred = false,
-                                            isHiddenOrTemp = false
-                                        ),
-                                        emptyList()
-                                    )
-                                    FileRowCard(
-                                        item = resolvedItem,
-                                        isSelected = resolvedItem.file.uriString in selectedUris,
-                                        isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
-                                        rightAction = preferences.rightSwipeAction,
-                                        leftAction = preferences.leftSwipeAction,
-                                        onTap = { onFileTap(resolvedItem, dirFileSiblings) },
-                                        onLongPress = { onFileLongPress(resolvedItem) },
-                                        onStarToggle = { onToggleStar(resolvedItem) },
-                                        onRightGesture = {
-                                            when (preferences.rightSwipeAction) {
-                                                SwipeGestureAction.STAR -> onToggleStar(resolvedItem)
-                                                SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(resolvedItem.file.uriString)
-                                                SwipeGestureAction.TAG_QUICK -> quickTagTargetUri = resolvedItem.file.uriString
-                                                SwipeGestureAction.NONE -> {}
-                                            }
-                                        },
-                                        onLeftGesture = {
-                                            when (preferences.leftSwipeAction) {
-                                                SwipeGestureAction.STAR -> onToggleStar(resolvedItem)
-                                                SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(resolvedItem.file.uriString)
-                                                SwipeGestureAction.TAG_QUICK -> quickTagTargetUri = resolvedItem.file.uriString
-                                                SwipeGestureAction.NONE -> {}
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    FilesDirectoryBrowserBody(
+                        dirListState = dirListState,
+                        displayedNodes = displayedNodes,
+                        isDirectoryLoading = isDirectoryLoading,
+                        hasAllFilesPermission = hasAllFilesPermission,
+                        isInternalSource = activeSource is StorageSource.InternalStorage,
+                        browseTrail = browseTrail,
+                        dirFileSiblings = dirFileSiblings,
+                        selectedUris = selectedUris,
+                        allowMultiplePick = allowMultiplePick,
+                        preferences = preferences,
+                        onRequestAllFilesAccess = { requestAllFilesAccess() },
+                        onNavigateIntoFolder = onNavigateIntoFolder,
+                        onFileTap = onFileTap,
+                        onFileLongPress = onFileLongPress,
+                        onToggleStar = onToggleStar,
+                        onEncryptFile = onEncryptFile,
+                        onQuickTagUri = { quickTagTargetUri = it },
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
                 }
 
                 isMediaPicker -> {
-                    if (files.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            GlassCard(shape = RoundedCornerShape(40.dp)) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(26.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Text("No matching media", style = MaterialTheme.typography.titleLarge)
-                                    Text(
-                                        text = "Import photos/videos or grant All Files Access to browse device media.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        PrimaryCtaButton(onClick = {
-                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                                        }) { Text("Import Media") }
-                                        if (!hasAllFilesPermission) {
-                                            SecondaryOutlineButton(onClick = { requestAllFilesAccess() }) { Text("Allow Files") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        LazyVerticalGrid(
-                            state = gridState,
-                            columns = GridCells.Adaptive(minSize = 112.dp),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("media_picker_grid")
-                        ) {
-                            itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
-                                MediaPickerTile(
-                                    item = item,
-                                    isSelected = item.file.uriString in selectedUris,
-                                    onTap = { onFileTap(item, files) },
-                                    onLongPress = { onFileLongPress(item) },
-                                    modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
-                                )
-                            }
-                            if (hasMoreFiles) {
-                                item(key = "media_load_more", span = { GridItemSpan(maxLineSpan) }) {
-                                    SecondaryOutlineButton(
-                                        onClick = onLoadMoreFiles,
-                                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-                                    ) {
-                                        Text("Load More (${files.size} / $totalFilteredCount)")
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    FilesMediaPickerGridBody(
+                        gridState = gridState,
+                        files = files,
+                        totalFilteredCount = totalFilteredCount,
+                        hasMoreFiles = hasMoreFiles,
+                        hasAllFilesPermission = hasAllFilesPermission,
+                        selectedUris = selectedUris,
+                        onImportMediaClick = {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        },
+                        onRequestAllFilesAccess = { requestAllFilesAccess() },
+                        onLoadMoreFiles = onLoadMoreFiles,
+                        onFileTap = onFileTap,
+                        onFileLongPress = onFileLongPress,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
                 }
 
                 preferences.layoutMode == WorkspaceLayoutMode.GRID -> {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Adaptive(minSize = 160.dp),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
-                            FileGridTile(
-                                item = item,
-                                isSelected = item.file.uriString in selectedUris,
-                                onTap = { onFileTap(item, files) },
-                                onLongPress = { onFileLongPress(item) },
-                                modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
-                            )
-                        }
-                        if (hasMoreFiles) {
-                            item(key = "grid_load_more", span = { GridItemSpan(maxLineSpan) }) {
-                                SecondaryOutlineButton(
-                                    onClick = onLoadMoreFiles,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-                                ) {
-                                    Text("Load More (${files.size} / $totalFilteredCount)")
-                                }
-                            }
-                        }
-                    }
+                    FilesIndexedGridBody(
+                        gridState = gridState,
+                        files = files,
+                        totalFilteredCount = totalFilteredCount,
+                        hasMoreFiles = hasMoreFiles,
+                        selectedUris = selectedUris,
+                        onLoadMoreFiles = onLoadMoreFiles,
+                        onFileTap = onFileTap,
+                        onFileLongPress = onFileLongPress,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
                 }
 
                 else -> {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (!hasAllFilesPermission && !preferences.permissionRundownDismissed) {
-                            item(key = "all_files_rundown") {
-                                GlassCard(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 14.dp),
-                                    shape = RoundedCornerShape(40.dp),
-                                    elevated = true
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(22.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text("See all your device files", style = MaterialTheme.typography.titleLarge)
-                                        Text(
-                                            text = "Grant All Files Access to browse device folders, detect duplicates, compress ZIP/extract RAR, and pick any file from other apps.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            PrimaryCtaButton(
-                                                onClick = { requestAllFilesAccess() },
-                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                                modifier = Modifier.weight(1f).testTag("grant_all_files_btn")
-                                            ) {
-                                                Text("Allow All Files")
-                                            }
-                                            SecondaryOutlineButton(
-                                                onClick = onDismissPermissionRundown,
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                                modifier = Modifier.testTag("skip_rundown_btn")
-                                            ) {
-                                                Text("Not Now")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (activeCustomFolderId == null && searchQuery.isBlank() && selectedCategory == null && selectedTagId == null) {
-                            if (preferences.showStorageBanner && storageHealth != null) {
-                                item(key = "storage_ribbon") {
-                                    val usedRatio = if (storageHealth.totalDeviceBytes > 0) {
-                                        (storageHealth.usedDeviceBytes.toFloat() / storageHealth.totalDeviceBytes).coerceIn(0f, 1f)
-                                    } else 0f
-                                    GlassCard(
-                                        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                                        shape = RoundedCornerShape(40.dp)
-                                    ) {
-                                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column {
-                                                    Text("Device Storage", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    Text("${storageHealth.usedPercent}% used — ${storageHealth.healthStatus}", style = MaterialTheme.typography.titleLarge)
-                                                }
-                                                Text(
-                                                    text = "${formatBytes(storageHealth.availableDeviceBytes)} free",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            LinearProgressIndicator(
-                                                progress = { usedRatio },
-                                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
-                                            )
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "${storageHealth.volumes.size} volumes / Vault ${formatBytes(storageHealth.vaultBytes)}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                SecondaryOutlineButton(
-                                                    onClick = { onSelectSource(StorageSource.InternalStorage) },
-                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                                    modifier = Modifier.testTag("explore_storage_btn")
-                                                ) {
-                                                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text("Explore", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (preferences.showRecentModule && recentFiles.isNotEmpty()) {
-                                item(key = "recent_module") {
-                                    Column(modifier = Modifier.padding(bottom = 14.dp)) {
-                                        Text(
-                                            text = "Recent Files",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(bottom = 8.dp)
-                                        )
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            items(recentFiles, key = { "rec_${it.file.uriString}" }) { rec ->
-                                                val (icon, tint) = categoryVisual(rec.file.category)
-                                                GlassCard(
-                                                    modifier = Modifier.width(154.dp),
-                                                    shape = RoundedCornerShape(24.dp),
-                                                    shadowElevation = 12.dp,
-                                                    onClick = { onFileTap(rec, recentFiles) }
-                                                ) {
-                                                    Column(
-                                                        modifier = Modifier.padding(14.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                    ) {
-                                                        Icon(icon, contentDescription = rec.file.category, tint = tint)
-                                                        Text(
-                                                            text = rec.file.displayName,
-                                                            style = MaterialTheme.typography.titleSmall,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = formatBytes(rec.file.sizeBytes).uppercase(),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (preferences.showFoldersModule) {
-                                item(key = "custom_folders_module") {
-                                    Column(modifier = Modifier.padding(bottom = 14.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text("Custom Folders", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            TextButton(onClick = { showNewFolderDialog = true }) {
-                                                Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Add / Link")
-                                            }
-                                        }
-                                        if (customFolders.isEmpty()) {
-                                            GlassCard(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(24.dp),
-                                                shadowElevation = 10.dp,
-                                                onClick = { showNewFolderDialog = true }
-                                            ) {
-                                                Text(
-                                                    text = "Create custom folders or link existing device folders for one-tap access.",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(16.dp)
-                                                )
-                                            }
-                                        } else {
-                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                items(customFolders, key = { "cf_${it.folder.id}" }) { cf ->
-                                                    val color = Color(cf.folder.colorHex)
-                                                    val subtitle = if (!cf.folder.linkedPathOrUri.isNullOrBlank()) {
-                                                        "LINKED FOLDER"
-                                                    } else {
-                                                        "${cf.itemCount} ITEMS"
-                                                    }
-                                                    GlassCard(
-                                                        modifier = Modifier.width(166.dp),
-                                                        shape = RoundedCornerShape(24.dp),
-                                                        shadowElevation = 10.dp,
-                                                        onClick = { onOpenCustomFolder(cf.folder.id) }
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(14.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Icon(Icons.Filled.Folder, contentDescription = null, tint = color)
-                                                            Spacer(Modifier.width(10.dp))
-                                                            Column {
-                                                                Text(
-                                                                    text = cf.folder.name,
-                                                                    style = MaterialTheme.typography.titleSmall,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                                Text(
-                                                                    text = subtitle,
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (files.isEmpty()) {
-                            item(key = "empty_state") {
-                                GlassCard(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                    shape = RoundedCornerShape(40.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(26.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
-                                        Text("No matching files", style = MaterialTheme.typography.titleLarge)
-                                        Text(
-                                            text = "Grant All Files Access above or import photos, documents, and external folders.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            SecondaryOutlineButton(onClick = {
-                                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                                            }) { Text("Import Media") }
-                                            PrimaryCtaButton(onClick = { docPicker.launch(arrayOf("*/*")) }) {
-                                                Text("Import File")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            item(key = "files_section_header") {
-                                val countLabel = if (hasMoreFiles) "${files.size} of $totalFilteredCount" else "${files.size}"
-                                Text(
-                                    text = if (activeFolder != null) "Folder Contents" else "Indexed Files ($countLabel)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                )
-                            }
-                            itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
-                                FileRowCard(
-                                    item = item,
-                                    isSelected = item.file.uriString in selectedUris,
-                                    isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
-                                    rightAction = preferences.rightSwipeAction,
-                                    leftAction = preferences.leftSwipeAction,
-                                    onTap = { onFileTap(item, files) },
-                                    onLongPress = { onFileLongPress(item) },
-                                    onStarToggle = { onToggleStar(item) },
-                                    onRightGesture = {
-                                        when (preferences.rightSwipeAction) {
-                                            SwipeGestureAction.STAR -> onToggleStar(item)
-                                            SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(item.file.uriString)
-                                            SwipeGestureAction.TAG_QUICK -> quickTagTargetUri = item.file.uriString
-                                            SwipeGestureAction.NONE -> {}
-                                        }
-                                    },
-                                    onLeftGesture = {
-                                        when (preferences.leftSwipeAction) {
-                                            SwipeGestureAction.STAR -> onToggleStar(item)
-                                            SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(item.file.uriString)
-                                            SwipeGestureAction.TAG_QUICK -> quickTagTargetUri = item.file.uriString
-                                            SwipeGestureAction.NONE -> {}
-                                        }
-                                    },
-                                    modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
-                                )
-                            }
-                            if (hasMoreFiles) {
-                                item(key = "list_load_more") {
-                                    SecondaryOutlineButton(
-                                        onClick = onLoadMoreFiles,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp)
-                                            .testTag("load_more_files_btn")
-                                    ) {
-                                        Text("Load Next ${preferences.itemsPerPage} (${files.size} / $totalFilteredCount)")
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    FilesIndexedListBody(
+                        listState = listState,
+                        files = files,
+                        totalFilteredCount = totalFilteredCount,
+                        hasMoreFiles = hasMoreFiles,
+                        recentFiles = recentFiles,
+                        customFolders = customFolders,
+                        activeCustomFolderId = activeCustomFolderId,
+                        activeFolderExists = activeFolder != null,
+                        searchQuery = searchQuery,
+                        selectedCategory = selectedCategory,
+                        selectedTagId = selectedTagId,
+                        selectedUris = selectedUris,
+                        allowMultiplePick = allowMultiplePick,
+                        preferences = preferences,
+                        storageHealth = storageHealth,
+                        hasAllFilesPermission = hasAllFilesPermission,
+                        onRequestAllFilesAccess = { requestAllFilesAccess() },
+                        onDismissPermissionRundown = onDismissPermissionRundown,
+                        onSelectSource = onSelectSource,
+                        onShowNewFolderDialog = { showNewFolderDialog = true },
+                        onOpenCustomFolder = onOpenCustomFolder,
+                        onImportMediaClick = {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        },
+                        onImportDocClick = { docPicker.launch(arrayOf("*/*")) },
+                        onLoadMoreFiles = onLoadMoreFiles,
+                        onFileTap = onFileTap,
+                        onFileLongPress = onFileLongPress,
+                        onToggleStar = onToggleStar,
+                        onEncryptFile = onEncryptFile,
+                        onQuickTagUri = { quickTagTargetUri = it },
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
                 }
             }
         }
@@ -989,82 +541,22 @@ fun FilesDashboardScreen(
             }
 
             if (selectedUris.isEmpty()) {
-                Box(
+                FilesActionFab(
+                    fabMenuOpen = fabMenuOpen,
+                    onSetFabMenuOpen = { fabMenuOpen = it },
+                    onNewDoc = { showNewDocDialog = true },
+                    onNewDir = { showNewDirDialog = true },
+                    onImportMedia = {
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    },
+                    onOpenInAppMediaPicker = onOpenInAppMediaPicker,
+                    onImportDoc = { docPicker.launch(arrayOf("*/*")) },
+                    onExploreSaf = { treeExplorerPicker.launch(null) },
+                    onNewCustomFolder = { showNewFolderDialog = true },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(16.dp)
-                ) {
-                    FloatingActionButton(
-                        onClick = { fabMenuOpen = true },
-                        shape = RoundedCornerShape(24.dp),
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("add_file_fab")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add or import files")
-                    }
-                    DropdownMenu(
-                        expanded = fabMenuOpen,
-                        onDismissRequest = { fabMenuOpen = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("New Document / Note") },
-                            leadingIcon = { Icon(Icons.Filled.NoteAdd, null) },
-                            onClick = {
-                                fabMenuOpen = false
-                                showNewDocDialog = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("New Subfolder") },
-                            leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
-                            onClick = {
-                                fabMenuOpen = false
-                                showNewDirDialog = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Import Photos / Videos") },
-                            leadingIcon = { Icon(Icons.Filled.PhotoLibrary, null) },
-                            onClick = {
-                                fabMenuOpen = false
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Open Media Picker") },
-                            leadingIcon = { Icon(Icons.Filled.GridView, null) },
-                            onClick = {
-                                fabMenuOpen = false
-                                onOpenInAppMediaPicker()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Import Document") },
-                            leadingIcon = { Icon(Icons.Filled.UploadFile, null) },
-                            onClick = {
-                                fabMenuOpen = false
-                                docPicker.launch(arrayOf("*/*"))
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Explore External Storage / SD") },
-                            leadingIcon = { Icon(Icons.Filled.SdStorage, null) },
-                            onClick = {
-                                fabMenuOpen = false
-                                treeExplorerPicker.launch(null)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Add / Link Custom Folder") },
-                            leadingIcon = { Icon(Icons.Filled.Folder, null) },
-                            onClick = {
-                                fabMenuOpen = false
-                                showNewFolderDialog = true
-                            }
-                        )
-                    }
-                }
+                )
             }
         }
     }
@@ -1203,6 +695,51 @@ private fun FilesPickerModeBanner(
 }
 
 @Composable
+private fun ScrollCollapseObserver(
+    isCloudMode: Boolean,
+    isDirectoryMode: Boolean,
+    isGridActive: Boolean,
+    searchQuery: String,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    dirListState: androidx.compose.foundation.lazy.LazyListState,
+    cloudListState: androidx.compose.foundation.lazy.LazyListState,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    onCollapseChange: (Boolean) -> Unit
+) {
+    val modeKey = when {
+        isCloudMode -> 1
+        isDirectoryMode -> 2
+        isGridActive -> 3
+        else -> 4
+    }
+    LaunchedEffect(modeKey, searchQuery.isNotEmpty()) {
+        var prevIndex = 0
+        var prevOffset = 0
+        snapshotFlow {
+            when (modeKey) {
+                1 -> cloudListState.firstVisibleItemIndex to cloudListState.firstVisibleItemScrollOffset
+                2 -> dirListState.firstVisibleItemIndex to dirListState.firstVisibleItemScrollOffset
+                3 -> gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                else -> listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            }
+        }.collect { (currIndex, currOffset) ->
+            if (searchQuery.isNotEmpty()) {
+                onCollapseChange(false)
+            } else if (currIndex == 0 && currOffset < 28) {
+                onCollapseChange(false)
+            } else {
+                val scrolledDown = currIndex > prevIndex || (currIndex == prevIndex && currOffset - prevOffset > 28)
+                val scrolledUp = currIndex < prevIndex || (currIndex == prevIndex && prevOffset - currOffset > 36)
+                if (scrolledDown) onCollapseChange(true)
+                else if (scrolledUp) onCollapseChange(false)
+            }
+            prevIndex = currIndex
+            prevOffset = currOffset
+        }
+    }
+}
+
+@Composable
 private fun FilesTopControlsHeader(
     activeFolder: CustomFolderWithCount?,
     browseTrail: List<BrowseCrumb>,
@@ -1211,6 +748,9 @@ private fun FilesTopControlsHeader(
     isCloudMode: Boolean,
     isMediaPicker: Boolean,
     isScanning: Boolean,
+    showExpandedControls: Boolean,
+    searchFocusRequester: FocusRequester,
+    searchFocusToken: Int,
     preferences: WorkspacePreferences,
     headerIconTint: Color,
     activeCustomFolderId: Long?,
@@ -1224,6 +764,7 @@ private fun FilesTopControlsHeader(
     selectedTagId: Long?,
     tags: List<TagEntity>,
     onNavigateUp: () -> Boolean,
+    onExpandSearchFromHeader: () -> Unit,
     onToggleLayoutMode: () -> Unit,
     onRescan: () -> Unit,
     onSelectSource: (StorageSource) -> Unit,
@@ -1234,6 +775,13 @@ private fun FilesTopControlsHeader(
     onSelectTag: (Long?) -> Unit,
     onShowNewTagDialog: () -> Unit
 ) {
+    LaunchedEffect(searchFocusToken, showExpandedControls) {
+        if (searchFocusToken > 0 && showExpandedControls) {
+            delay(180L)
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1250,8 +798,8 @@ private fun FilesTopControlsHeader(
                 AnimatedContent(
                     targetState = showBack,
                     transitionSpec = {
-                        fadeIn(tween(180, easing = AetherMotion.EaseOut)) togetherWith
-                            fadeOut(tween(140, easing = AetherMotion.EaseOut))
+                        fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) togetherWith
+                            fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
                     },
                     label = "files_header_leading"
                 ) { isBack ->
@@ -1291,7 +839,25 @@ private fun FilesTopControlsHeader(
                 }
             }
 
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedVisibility(
+                    visible = !showExpandedControls,
+                    enter = fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                        scaleIn(initialScale = 0.95f, animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
+                    exit = fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) +
+                        scaleOut(targetScale = 0.95f, animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                ) {
+                    IconButton(
+                        onClick = onExpandSearchFromHeader,
+                        modifier = Modifier.testTag("header_search_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Search and filter files",
+                            tint = headerIconTint
+                        )
+                    }
+                }
                 IconButton(onClick = onToggleLayoutMode, modifier = Modifier.testTag("toggle_layout_btn")) {
                     Icon(
                         imageVector = if (preferences.layoutMode == WorkspaceLayoutMode.LIST)
@@ -1328,6 +894,18 @@ private fun FilesTopControlsHeader(
                     .height(2.dp)
             )
         }
+
+        AnimatedVisibility(
+            visible = showExpandedControls,
+            enter = expandVertically(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
+            exit = shrinkVertically(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) +
+                fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
 
         // Top Source Picker Bar (All Indexed, Workspace, Internal, SAF External, Cloud endpoints)
         Row(
@@ -1447,6 +1025,7 @@ private fun FilesTopControlsHeader(
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .focusRequester(searchFocusRequester)
                 .testTag("search_input")
         )
 
@@ -1511,6 +1090,8 @@ private fun FilesTopControlsHeader(
                     Spacer(Modifier.width(4.dp))
                     Text("New Tag")
                 }
+            }
+        }
             }
         }
     }
@@ -1808,6 +1389,827 @@ private fun FilesDialogsOverlay(
                 TextButton(onClick = onDismissZipDialog) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun FilesCloudBrowserBody(
+    cloudListState: LazyListState,
+    isRemoteLoading: Boolean,
+    activeSourceLabel: String,
+    remoteEntries: List<RemoteEntry>,
+    activeRemoteStatusMessage: String?,
+    onDownloadRemoteEntry: (RemoteEntry) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        LazyColumn(
+            state = cloudListState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = if (remoteEntries.size > 6) 30.dp else 16.dp,
+                bottom = 96.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (isRemoteLoading) {
+                item(key = "cloud_loading") {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Connecting to $activeSourceLabel...", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            } else if (remoteEntries.isEmpty()) {
+                item(key = "cloud_empty_source") {
+                    GlassCard(shape = RoundedCornerShape(40.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Remote Directory Empty", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = activeRemoteStatusMessage ?: "No entries returned from $activeSourceLabel.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(remoteEntries, key = { "rem_${it.remotePathOrId}_${it.name}" }) { entry ->
+                    GlassCard(shape = RoundedCornerShape(24.dp), shadowElevation = 10.dp) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = if (entry.isDirectory) Icons.Filled.Folder else Icons.Filled.Cloud,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(entry.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = (if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes)).uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (!entry.isDirectory) {
+                                SecondaryOutlineButton(
+                                    onClick = { onDownloadRemoteEntry(entry) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Download", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ListFastScrollSlider(
+            listState = cloudListState,
+            totalItemCount = remoteEntries.size,
+            labelForIndex = { idx -> remoteEntries.getOrNull(idx)?.name ?: "#${idx + 1}" },
+            modifier = Modifier.align(Alignment.CenterEnd)
+        )
+    }
+}
+
+@Composable
+private fun FilesDirectoryBrowserBody(
+    dirListState: LazyListState,
+    displayedNodes: List<BrowserNode>,
+    isDirectoryLoading: Boolean,
+    hasAllFilesPermission: Boolean,
+    isInternalSource: Boolean,
+    browseTrail: List<BrowseCrumb>,
+    dirFileSiblings: List<FileWithTags>,
+    selectedUris: Set<String>,
+    allowMultiplePick: Boolean,
+    preferences: WorkspacePreferences,
+    onRequestAllFilesAccess: () -> Unit,
+    onNavigateIntoFolder: (BrowserNode) -> Unit,
+    onFileTap: (FileWithTags, List<FileWithTags>) -> Unit,
+    onFileLongPress: (FileWithTags) -> Unit,
+    onToggleStar: (FileWithTags) -> Unit,
+    onEncryptFile: (String) -> Unit,
+    onQuickTagUri: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        LazyColumn(
+            state = dirListState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = if (displayedNodes.size > 6) 30.dp else 16.dp,
+                bottom = 96.dp
+            ),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (isDirectoryLoading) {
+                item(key = "dir_loading") {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                }
+            }
+            if (displayedNodes.isEmpty() && !isDirectoryLoading) {
+                item(key = "dir_empty") {
+                    GlassCard(shape = RoundedCornerShape(40.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("Empty folder", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = if (!hasAllFilesPermission && isInternalSource) {
+                                    "Grant All Files Access to browse device folders outside app memory."
+                                } else {
+                                    "No files or subdirectories here yet."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (!hasAllFilesPermission && isInternalSource) {
+                                PrimaryCtaButton(
+                                    onClick = onRequestAllFilesAccess,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Text("Allow All Files")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(displayedNodes, key = { it.id }) { node ->
+                    val nodeUri = node.fileItem?.file?.uriString
+                        ?: node.localPath?.let { Uri.fromFile(File(it)).toString() }
+                        ?: node.id
+                    if (node.isDirectory) {
+                        BrowserNodeCard(
+                            node = node,
+                            isSelected = nodeUri in selectedUris,
+                            onTap = {
+                                if (selectedUris.isEmpty()) {
+                                    onNavigateIntoFolder(node)
+                                } else {
+                                    onToggleFolderOrFileSelection(nodeUri, onFileLongPress, node)
+                                }
+                            },
+                            onLongPress = {
+                                onToggleFolderOrFileSelection(nodeUri, onFileLongPress, node)
+                            }
+                        )
+                    } else {
+                        val resolvedItem = node.fileItem ?: FileWithTags(
+                            IndexedFileEntity(
+                                uriString = nodeUri,
+                                displayName = node.name,
+                                parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
+                                sourceType = "DEVICE_STORAGE",
+                                sourceId = "browse",
+                                mimeType = node.mimeType,
+                                category = MimeDetector.categorize(node.mimeType, node.name, false).name,
+                                sizeBytes = node.sizeBytes,
+                                lastModified = node.lastModified,
+                                lastAccessedAt = node.lastModified,
+                                sha256Hash = "",
+                                isEncrypted = false,
+                                isStarred = false,
+                                isHiddenOrTemp = false
+                            ),
+                            emptyList()
+                        )
+                        FileRowCard(
+                            item = resolvedItem,
+                            isSelected = resolvedItem.file.uriString in selectedUris,
+                            isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
+                            rightAction = preferences.rightSwipeAction,
+                            leftAction = preferences.leftSwipeAction,
+                            onTap = { onFileTap(resolvedItem, dirFileSiblings) },
+                            onLongPress = { onFileLongPress(resolvedItem) },
+                            onStarToggle = { onToggleStar(resolvedItem) },
+                            onRightGesture = {
+                                when (preferences.rightSwipeAction) {
+                                    SwipeGestureAction.STAR -> onToggleStar(resolvedItem)
+                                    SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(resolvedItem.file.uriString)
+                                    SwipeGestureAction.TAG_QUICK -> onQuickTagUri(resolvedItem.file.uriString)
+                                    SwipeGestureAction.NONE -> {}
+                                }
+                            },
+                            onLeftGesture = {
+                                when (preferences.leftSwipeAction) {
+                                    SwipeGestureAction.STAR -> onToggleStar(resolvedItem)
+                                    SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(resolvedItem.file.uriString)
+                                    SwipeGestureAction.TAG_QUICK -> onQuickTagUri(resolvedItem.file.uriString)
+                                    SwipeGestureAction.NONE -> {}
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        ListFastScrollSlider(
+            listState = dirListState,
+            totalItemCount = displayedNodes.size,
+            labelForIndex = { idx -> displayedNodes.getOrNull(idx)?.name ?: "#${idx + 1}" },
+            modifier = Modifier.align(Alignment.CenterEnd)
+        )
+    }
+}
+
+@Composable
+private fun FilesMediaPickerGridBody(
+    gridState: LazyGridState,
+    files: List<FileWithTags>,
+    totalFilteredCount: Int,
+    hasMoreFiles: Boolean,
+    hasAllFilesPermission: Boolean,
+    selectedUris: Set<String>,
+    onImportMediaClick: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
+    onLoadMoreFiles: () -> Unit,
+    onFileTap: (FileWithTags, List<FileWithTags>) -> Unit,
+    onFileLongPress: (FileWithTags) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (files.isEmpty()) {
+        Box(
+            modifier = modifier.padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            GlassCard(shape = RoundedCornerShape(40.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text("No matching media", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Import photos/videos or grant All Files Access to browse device media.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryCtaButton(onClick = onImportMediaClick) { Text("Import Media") }
+                        if (!hasAllFilesPermission) {
+                            SecondaryOutlineButton(onClick = onRequestAllFilesAccess) { Text("Allow Files") }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        Box(modifier = modifier) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(minSize = 112.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = if (files.size > 6) 30.dp else 16.dp,
+                    bottom = 96.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("media_picker_grid")
+            ) {
+                itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
+                    MediaPickerTile(
+                        item = item,
+                        isSelected = item.file.uriString in selectedUris,
+                        onTap = { onFileTap(item, files) },
+                        onLongPress = { onFileLongPress(item) },
+                        modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
+                    )
+                }
+                if (hasMoreFiles) {
+                    item(key = "media_load_more", span = { GridItemSpan(maxLineSpan) }) {
+                        SecondaryOutlineButton(
+                            onClick = onLoadMoreFiles,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        ) {
+                            Text("Load More (${files.size} / $totalFilteredCount)")
+                        }
+                    }
+                }
+            }
+            GridFastScrollSlider(
+                gridState = gridState,
+                totalItemCount = files.size,
+                labelForIndex = { idx -> files.getOrNull(idx)?.file?.displayName ?: "#${idx + 1}" },
+                onNearEnd = { if (hasMoreFiles) onLoadMoreFiles() },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilesIndexedGridBody(
+    gridState: LazyGridState,
+    files: List<FileWithTags>,
+    totalFilteredCount: Int,
+    hasMoreFiles: Boolean,
+    selectedUris: Set<String>,
+    onLoadMoreFiles: () -> Unit,
+    onFileTap: (FileWithTags, List<FileWithTags>) -> Unit,
+    onFileLongPress: (FileWithTags) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = 160.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = if (files.size > 6) 30.dp else 16.dp,
+                bottom = 96.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
+                FileGridTile(
+                    item = item,
+                    isSelected = item.file.uriString in selectedUris,
+                    onTap = { onFileTap(item, files) },
+                    onLongPress = { onFileLongPress(item) },
+                    modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
+                )
+            }
+            if (hasMoreFiles) {
+                item(key = "grid_load_more", span = { GridItemSpan(maxLineSpan) }) {
+                    SecondaryOutlineButton(
+                        onClick = onLoadMoreFiles,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    ) {
+                        Text("Load More (${files.size} / $totalFilteredCount)")
+                    }
+                }
+            }
+        }
+        GridFastScrollSlider(
+            gridState = gridState,
+            totalItemCount = files.size,
+            labelForIndex = { idx -> files.getOrNull(idx)?.file?.displayName ?: "#${idx + 1}" },
+            onNearEnd = { if (hasMoreFiles) onLoadMoreFiles() },
+            modifier = Modifier.align(Alignment.CenterEnd)
+        )
+    }
+}
+
+@Composable
+private fun FilesIndexedListBody(
+    listState: LazyListState,
+    files: List<FileWithTags>,
+    totalFilteredCount: Int,
+    hasMoreFiles: Boolean,
+    recentFiles: List<FileWithTags>,
+    customFolders: List<CustomFolderWithCount>,
+    activeCustomFolderId: Long?,
+    activeFolderExists: Boolean,
+    searchQuery: String,
+    selectedCategory: FileCategory?,
+    selectedTagId: Long?,
+    selectedUris: Set<String>,
+    allowMultiplePick: Boolean,
+    preferences: WorkspacePreferences,
+    storageHealth: StorageHealthSummary?,
+    hasAllFilesPermission: Boolean,
+    onRequestAllFilesAccess: () -> Unit,
+    onDismissPermissionRundown: () -> Unit,
+    onSelectSource: (StorageSource) -> Unit,
+    onShowNewFolderDialog: () -> Unit,
+    onOpenCustomFolder: (Long) -> Unit,
+    onImportMediaClick: () -> Unit,
+    onImportDocClick: () -> Unit,
+    onLoadMoreFiles: () -> Unit,
+    onFileTap: (FileWithTags, List<FileWithTags>) -> Unit,
+    onFileLongPress: (FileWithTags) -> Unit,
+    onToggleStar: (FileWithTags) -> Unit,
+    onEncryptFile: (String) -> Unit,
+    onQuickTagUri: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = if (files.size > 6) 30.dp else 16.dp,
+                bottom = 96.dp
+            ),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (!hasAllFilesPermission && !preferences.permissionRundownDismissed) {
+                item(key = "all_files_rundown") {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                        shape = RoundedCornerShape(40.dp),
+                        elevated = true
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("See all your device files", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = "Grant All Files Access to browse device folders, detect duplicates, compress ZIP/extract RAR, and pick any file from other apps.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                PrimaryCtaButton(
+                                    onClick = onRequestAllFilesAccess,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier.weight(1f).testTag("grant_all_files_btn")
+                                ) {
+                                    Text("Allow All Files")
+                                }
+                                SecondaryOutlineButton(
+                                    onClick = onDismissPermissionRundown,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier.testTag("skip_rundown_btn")
+                                ) {
+                                    Text("Not Now")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (activeCustomFolderId == null && searchQuery.isBlank() && selectedCategory == null && selectedTagId == null) {
+                if (preferences.showStorageBanner && storageHealth != null) {
+                    item(key = "storage_ribbon") {
+                        val usedRatio = if (storageHealth.totalDeviceBytes > 0) {
+                            (storageHealth.usedDeviceBytes.toFloat() / storageHealth.totalDeviceBytes).coerceIn(0f, 1f)
+                        } else 0f
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                            shape = RoundedCornerShape(40.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("Device Storage", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${storageHealth.usedPercent}% used — ${storageHealth.healthStatus}", style = MaterialTheme.typography.titleLarge)
+                                    }
+                                    Text(
+                                        text = "${formatBytes(storageHealth.availableDeviceBytes)} free",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { usedRatio },
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${storageHealth.volumes.size} volumes / Vault ${formatBytes(storageHealth.vaultBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    SecondaryOutlineButton(
+                                        onClick = { onSelectSource(StorageSource.InternalStorage) },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.testTag("explore_storage_btn")
+                                    ) {
+                                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Explore", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (preferences.showRecentModule && recentFiles.isNotEmpty()) {
+                    item(key = "recent_module") {
+                        Column(modifier = Modifier.padding(bottom = 14.dp)) {
+                            Text(
+                                text = "Recent Files",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(recentFiles, key = { "rec_${it.file.uriString}" }) { rec ->
+                                    val (icon, tint) = categoryVisual(rec.file.category)
+                                    GlassCard(
+                                        modifier = Modifier.width(154.dp),
+                                        shape = RoundedCornerShape(24.dp),
+                                        shadowElevation = 12.dp,
+                                        onClick = { onFileTap(rec, recentFiles) }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(icon, contentDescription = rec.file.category, tint = tint)
+                                            Text(
+                                                text = rec.file.displayName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = formatBytes(rec.file.sizeBytes).uppercase(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (preferences.showFoldersModule) {
+                    item(key = "custom_folders_module") {
+                        Column(modifier = Modifier.padding(bottom = 14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Custom Folders", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = onShowNewFolderDialog) {
+                                    Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add / Link")
+                                }
+                            }
+                            if (customFolders.isEmpty()) {
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(24.dp),
+                                    shadowElevation = 10.dp,
+                                    onClick = onShowNewFolderDialog
+                                ) {
+                                    Text(
+                                        text = "Create custom folders or link existing device folders for one-tap access.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            } else {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(customFolders, key = { "cf_${it.folder.id}" }) { cf ->
+                                        val color = Color(cf.folder.colorHex)
+                                        val subtitle = if (!cf.folder.linkedPathOrUri.isNullOrBlank()) {
+                                            "LINKED FOLDER"
+                                        } else {
+                                            "${cf.itemCount} ITEMS"
+                                        }
+                                        GlassCard(
+                                            modifier = Modifier.width(166.dp),
+                                            shape = RoundedCornerShape(24.dp),
+                                            shadowElevation = 10.dp,
+                                            onClick = { onOpenCustomFolder(cf.folder.id) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(14.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Filled.Folder, contentDescription = null, tint = color)
+                                                Spacer(Modifier.width(10.dp))
+                                                Column {
+                                                    Text(
+                                                        text = cf.folder.name,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (files.isEmpty()) {
+                item(key = "empty_state") {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                        shape = RoundedCornerShape(40.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("No matching files", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = "Grant All Files Access above or import photos, documents, and external folders.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SecondaryOutlineButton(onClick = onImportMediaClick) { Text("Import Media") }
+                                PrimaryCtaButton(onClick = onImportDocClick) { Text("Import File") }
+                            }
+                        }
+                    }
+                }
+            } else {
+                item(key = "files_section_header") {
+                    val countLabel = if (hasMoreFiles) "${files.size} of $totalFilteredCount" else "${files.size}"
+                    Text(
+                        text = if (activeFolderExists) "Folder Contents" else "Indexed Files ($countLabel)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+                itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
+                    FileRowCard(
+                        item = item,
+                        isSelected = item.file.uriString in selectedUris,
+                        isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
+                        rightAction = preferences.rightSwipeAction,
+                        leftAction = preferences.leftSwipeAction,
+                        onTap = { onFileTap(item, files) },
+                        onLongPress = { onFileLongPress(item) },
+                        onStarToggle = { onToggleStar(item) },
+                        onRightGesture = {
+                            when (preferences.rightSwipeAction) {
+                                SwipeGestureAction.STAR -> onToggleStar(item)
+                                SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(item.file.uriString)
+                                SwipeGestureAction.TAG_QUICK -> onQuickTagUri(item.file.uriString)
+                                SwipeGestureAction.NONE -> {}
+                            }
+                        },
+                        onLeftGesture = {
+                            when (preferences.leftSwipeAction) {
+                                SwipeGestureAction.STAR -> onToggleStar(item)
+                                SwipeGestureAction.ENCRYPT_VAULT -> onEncryptFile(item.file.uriString)
+                                SwipeGestureAction.TAG_QUICK -> onQuickTagUri(item.file.uriString)
+                                SwipeGestureAction.NONE -> {}
+                            }
+                        },
+                        modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
+                    )
+                }
+                if (hasMoreFiles) {
+                    item(key = "list_load_more") {
+                        SecondaryOutlineButton(
+                            onClick = onLoadMoreFiles,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .testTag("load_more_files_btn")
+                        ) {
+                            Text("Load Next ${preferences.itemsPerPage} (${files.size} / $totalFilteredCount)")
+                        }
+                    }
+                }
+            }
+        }
+        ListFastScrollSlider(
+            listState = listState,
+            totalItemCount = files.size,
+            labelForIndex = { idx -> files.getOrNull(idx)?.file?.displayName ?: "#${idx + 1}" },
+            onNearEnd = { if (hasMoreFiles) onLoadMoreFiles() },
+            modifier = Modifier.align(Alignment.CenterEnd)
+        )
+    }
+}
+
+@Composable
+private fun FilesActionFab(
+    fabMenuOpen: Boolean,
+    onSetFabMenuOpen: (Boolean) -> Unit,
+    onNewDoc: () -> Unit,
+    onNewDir: () -> Unit,
+    onImportMedia: () -> Unit,
+    onOpenInAppMediaPicker: () -> Unit,
+    onImportDoc: () -> Unit,
+    onExploreSaf: () -> Unit,
+    onNewCustomFolder: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        FloatingActionButton(
+            onClick = { onSetFabMenuOpen(true) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.testTag("add_file_fab")
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = "Add or import files")
+        }
+        DropdownMenu(
+            expanded = fabMenuOpen,
+            onDismissRequest = { onSetFabMenuOpen(false) }
+        ) {
+            DropdownMenuItem(
+                text = { Text("New Document / Note") },
+                leadingIcon = { Icon(Icons.Filled.NoteAdd, null) },
+                onClick = {
+                    onSetFabMenuOpen(false)
+                    onNewDoc()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("New Subfolder") },
+                leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
+                onClick = {
+                    onSetFabMenuOpen(false)
+                    onNewDir()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Import Photos / Videos") },
+                leadingIcon = { Icon(Icons.Filled.PhotoLibrary, null) },
+                onClick = {
+                    onSetFabMenuOpen(false)
+                    onImportMedia()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Open Media Picker") },
+                leadingIcon = { Icon(Icons.Filled.GridView, null) },
+                onClick = {
+                    onSetFabMenuOpen(false)
+                    onOpenInAppMediaPicker()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Import Document") },
+                leadingIcon = { Icon(Icons.Filled.UploadFile, null) },
+                onClick = {
+                    onSetFabMenuOpen(false)
+                    onImportDoc()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Explore External Storage / SD") },
+                leadingIcon = { Icon(Icons.Filled.SdStorage, null) },
+                onClick = {
+                    onSetFabMenuOpen(false)
+                    onExploreSaf()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Add / Link Custom Folder") },
+                leadingIcon = { Icon(Icons.Filled.Folder, null) },
+                onClick = {
+                    onSetFabMenuOpen(false)
+                    onNewCustomFolder()
+                }
+            )
+        }
     }
 }
 
