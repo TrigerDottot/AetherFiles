@@ -22,6 +22,10 @@ import com.example.data.db.AetherDatabase
 import com.example.data.db.TransferRecordEntity
 import com.example.network.RemoteStorageService
 import com.example.widget.AetherWidget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.TimeUnit
 
 class CloudSyncWorker(
@@ -60,32 +64,36 @@ class CloudSyncWorker(
         val remoteService = RemoteStorageService()
         val connections = dao.getAutoSyncConnections()
 
-        connections.forEach { conn ->
-            val result = remoteService.testAndList(conn)
-            result.onSuccess { entries ->
-                dao.updateCloudConnection(
-                    conn.copy(
-                        lastSyncedAt = System.currentTimeMillis(),
-                        statusMessage = "Synced (${entries.size} remote items)"
-                    )
-                )
-                dao.insertTransferRecord(
-                    TransferRecordEntity(
-                        direction = "SYNC",
-                        fileName = "${conn.displayName} (${entries.size} items)",
-                        sizeBytes = entries.sumOf { it.sizeBytes },
-                        peerOrProvider = conn.provider,
-                        isEncrypted = conn.hostOrEndpoint.startsWith("https") || conn.provider == "SFTP",
-                        status = "Completed"
-                    )
-                )
-            }.onFailure { err ->
-                dao.updateCloudConnection(
-                    conn.copy(
-                        statusMessage = "Sync failed: ${err.message?.take(60) ?: "Network error"}"
-                    )
-                )
-            }
+        coroutineScope {
+            connections.map { conn ->
+                async(Dispatchers.IO) {
+                    val result = remoteService.testAndList(conn)
+                    result.onSuccess { entries ->
+                        dao.updateCloudConnection(
+                            conn.copy(
+                                lastSyncedAt = System.currentTimeMillis(),
+                                statusMessage = "Synced (${entries.size} remote items)"
+                            )
+                        )
+                        dao.insertTransferRecord(
+                            TransferRecordEntity(
+                                direction = "SYNC",
+                                fileName = "${conn.displayName} (${entries.size} items)",
+                                sizeBytes = entries.sumOf { it.sizeBytes },
+                                peerOrProvider = conn.provider,
+                                isEncrypted = conn.hostOrEndpoint.startsWith("https") || conn.provider == "SFTP",
+                                status = "Completed"
+                            )
+                        )
+                    }.onFailure { err ->
+                        dao.updateCloudConnection(
+                            conn.copy(
+                                statusMessage = "Sync failed: ${err.message?.take(60) ?: "Network error"}"
+                            )
+                        )
+                    }
+                }
+            }.awaitAll()
         }
 
         runCatching { AetherWidget().updateAll(applicationContext) }

@@ -142,8 +142,14 @@ interface AetherDao {
     @Query("SELECT * FROM indexed_files WHERE sourceType = :sourceType AND sourceId = :sourceId")
     suspend fun getFilesForSourceSnapshot(sourceType: String, sourceId: String): List<IndexedFileEntity>
 
+    @Query("SELECT * FROM indexed_files WHERE uriString IN (:uris)")
+    suspend fun getFilesByUris(uris: List<String>): List<IndexedFileEntity>
+
     @Query("SELECT tagId FROM file_tag_cross_ref WHERE uriString = :uriString")
     suspend fun getTagIdsForFile(uriString: String): List<Long>
+
+    @Query("SELECT * FROM file_tag_cross_ref WHERE uriString IN (:uris)")
+    suspend fun getTagRefsForFiles(uris: List<String>): List<FileTagCrossRef>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFiles(files: List<IndexedFileEntity>)
@@ -199,8 +205,14 @@ interface AetherDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun attachTag(crossRef: FileTagCrossRef)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun attachTags(crossRefs: List<FileTagCrossRef>)
+
     @Query("DELETE FROM file_tag_cross_ref WHERE uriString = :uriString AND tagId = :tagId")
     suspend fun detachTag(uriString: String, tagId: Long)
+
+    @Query("DELETE FROM file_tag_cross_ref WHERE uriString IN (:uris) AND tagId = :tagId")
+    suspend fun detachTagFromFiles(uris: List<String>, tagId: Long)
 
     @Query("DELETE FROM tags WHERE id = :tagId")
     suspend fun deleteTag(tagId: Long)
@@ -222,6 +234,9 @@ interface AetherDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addFileToCustomFolder(ref: CustomFolderItemCrossRef)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addFilesToCustomFolderBatch(refs: List<CustomFolderItemCrossRef>)
 
     @Query("UPDATE custom_folder_items SET uriString = :newUri WHERE uriString = :oldUri")
     suspend fun updateCustomFolderItemUri(oldUri: String, newUri: String)

@@ -13,7 +13,9 @@ import androidx.room.Relation
     indices = [
         Index(value = ["sha256Hash"]),
         Index(value = ["category"]),
-        Index(value = ["lastAccessedAt"])
+        Index(value = ["lastAccessedAt"]),
+        Index(value = ["isEncrypted", "isHiddenOrTemp", "lastModified"]),
+        Index(value = ["sourceType", "sourceId"])
     ]
 )
 data class IndexedFileEntity(

@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.LaunchedEffect
+import com.example.ui.components.DashboardLoadingSkeleton
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ads.LiquidGlassNativeAdCard
@@ -110,7 +111,9 @@ fun DashboardScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri -> uri?.let(onExploreSafUri) }
 
-    val dupeGroups = duplicates.groupBy { it.sha256Hash }.filter { it.value.size > 1 }.values.toList()
+    val dupeGroups = remember(duplicates) {
+        duplicates.groupBy { it.sha256Hash }.filter { it.value.size > 1 }.values.toList()
+    }
     val latestIo = ioHistory.lastOrNull()
     var renameTarget by remember { mutableStateOf<IndexedFileEntity?>(null) }
 
@@ -119,7 +122,7 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize()
     ) {
-        item(key = "dash_header") {
+        item(key = "dash_header", contentType = { "dash_header" }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -139,8 +142,12 @@ fun DashboardScreen(
             }
         }
 
-        if (health != null) {
-            item(key = "dash_capacity_donut") {
+        if (health == null) {
+            item(key = "dash_loading_skeleton", contentType = { "skeleton" }) {
+                DashboardLoadingSkeleton()
+            }
+        } else {
+            item(key = "dash_capacity_donut", contentType = { "dash_health" }) {
                 GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
                     Row(
                         modifier = Modifier
@@ -621,7 +628,11 @@ fun DashboardScreen(
                 )
             }
         } else {
-            items(dupeGroups, key = { it.first().sha256Hash }) { group ->
+            items(
+                items = dupeGroups,
+                key = { it.first().sha256Hash },
+                contentType = { "dupe_group" }
+            ) { group ->
                 val reclaimBytes = group.drop(1).sumOf { it.sizeBytes }
                 GlassCard(shape = RoundedCornerShape(28.dp), shadowElevation = 12.dp) {
                     Column(

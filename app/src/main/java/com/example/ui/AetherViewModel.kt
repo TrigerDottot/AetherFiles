@@ -23,6 +23,8 @@ import com.example.data.db.TagEntity
 import com.example.data.db.TransferRecordEntity
 import com.example.data.mime.FileCategory
 import com.example.data.prefs.CustomColorSlot
+import com.example.data.prefs.HomeScreenSnapshot
+import com.example.data.prefs.HomeScreenSnapshotCache
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.TrustedLanPeer
 import com.example.data.prefs.WorkspaceLayoutMode
@@ -53,6 +55,8 @@ import com.example.ui.theme.GlassIntensity
 import com.example.ui.theme.ThemeMode
 import com.example.widget.AetherWidget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,9 +64,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -142,6 +150,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as AetherFilesApp
     private val repo = app.fileRepository
     private val prefsRepo = app.prefsRepository
+    private val homeSnapshotCache = HomeScreenSnapshotCache(application)
     private val dao = app.database.aetherDao()
     private val remoteService = app.remoteStorageService
     private val lanManager = app.lanTransferManager
@@ -152,8 +161,22 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     private val _isPreferencesLoaded = MutableStateFlow(false)
     val isPreferencesLoaded: StateFlow<Boolean> = _isPreferencesLoaded.asStateFlow()
 
+    private val _homeSnapshot = MutableStateFlow<HomeScreenSnapshot?>(null)
+    private val _snapshotLoaded = MutableStateFlow(false)
+    private val _hasLiveFilesEmitted = MutableStateFlow(false)
+    private val _hasLiveTagsEmitted = MutableStateFlow(false)
+    private val _hasLiveFoldersEmitted = MutableStateFlow(false)
+    private val _hasLiveRecentEmitted = MutableStateFlow(false)
+    private val _hasLiveStorageEmitted = MutableStateFlow(false)
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    @OptIn(FlowPreview::class)
+    private val debouncedSearchQuery: StateFlow<String> = _searchQuery
+        .debounce { q -> if (q.isBlank()) 0L else 180L }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     private val _selectedCategory = MutableStateFlow<FileCategory?>(null)
     val selectedCategory: StateFlow<FileCategory?> = _selectedCategory.asStateFlow()
@@ -260,20 +283,47 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     private val _hasAllFilesPermission = MutableStateFlow(repo.hasAllFilesAccess())
     val hasAllFilesPermission: StateFlow<Boolean> = _hasAllFilesPermission.asStateFlow()
 
-    val tags: StateFlow<List<TagEntity>> = repo.observeTags()
+    private val liveTagsFlow = repo.observeTags()
+        .onEach { _hasLiveTagsEmitted.value = true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val customFolders: StateFlow<List<CustomFolderWithCount>> = repo.observeCustomFolders()
+    val tags: StateFlow<List<TagEntity>> = combine(
+        liveTagsFlow,
+        _homeSnapshot,
+        _hasLiveTagsEmitted
+    ) { live, snap, hasLive ->
+        if (hasLive || snap == null) live else snap.toTags()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val liveCustomFoldersFlow = repo.observeCustomFolders()
+        .onEach { _hasLiveFoldersEmitted.value = true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val recentFiles: StateFlow<List<FileWithTags>> = repo.observeRecentFiles(10)
+    val customFolders: StateFlow<List<CustomFolderWithCount>> = combine(
+        liveCustomFoldersFlow,
+        _homeSnapshot,
+        _hasLiveFoldersEmitted
+    ) { live, snap, hasLive ->
+        if (hasLive || snap == null) live else snap.toCustomFoldersWithCount()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val liveRecentFilesFlow = repo.observeRecentFiles(10)
+        .onEach { _hasLiveRecentEmitted.value = true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val recentFiles: StateFlow<List<FileWithTags>> = combine(
+        liveRecentFilesFlow,
+        _homeSnapshot,
+        _hasLiveRecentEmitted
+    ) { live, snap, hasLive ->
+        if (hasLive || snap == null) live else snap.toRecentFilesWithTags(snap.toTags().associateBy { it.id })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     val vaultFiles: StateFlow<List<FileWithTags>> = combine(
         _vaultSessionScope,
-        preferences
-    ) { scope, pref -> scope to pref.isVaultAuthRequired }
+        preferences.map { it.isVaultAuthRequired }.distinctUntilChanged()
+    ) { scope, authRequired -> scope to authRequired }
         .flatMapLatest { (scope, authRequired) ->
             if (scope == VaultSessionScope.LOCKED && authRequired) {
                 flowOf(emptyList())
@@ -303,35 +353,84 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     val connectNativeAd: StateFlow<NativeAd?> = app.adMobCoordinator.connectNativeAd
     val admobBannerUnitId: String get() = app.adMobCoordinator.bannerUnitId
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val filteredFiles: StateFlow<List<FileWithTags>> = combine(
-        preferences,
-        _searchQuery,
+    private val queryPrefsFlow = preferences
+        .map { it.showHiddenFiles to it.itemsPerPage }
+        .distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val liveFilteredFiles: StateFlow<List<FileWithTags>> = combine(
+        queryPrefsFlow,
+        debouncedSearchQuery,
         _selectedCategory,
         _selectedTagId,
         _pageMultiplier
-    ) { pref, query, cat, tagId, mult ->
+    ) { (showHidden, itemsPerPage), query, cat, tagId, mult ->
         PagedQueryParams(
-            includeHidden = pref.showHiddenFiles,
+            includeHidden = showHidden,
             category = cat,
             tagId = tagId,
             query = query,
-            limit = (pref.itemsPerPage * mult).coerceAtLeast(20)
+            limit = (itemsPerPage * mult).coerceAtLeast(20)
         )
     }.flatMapLatest { p ->
         repo.observePagedFiles(p.includeHidden, p.category, p.tagId, p.query, p.limit)
+            .onEach { _hasLiveFilesEmitted.value = true }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val totalFilteredCount: StateFlow<Int> = combine(
-        preferences,
-        _searchQuery,
+    val filteredFiles: StateFlow<List<FileWithTags>> = combine(
+        liveFilteredFiles,
+        _homeSnapshot,
+        _hasLiveFilesEmitted,
+        debouncedSearchQuery,
         _selectedCategory,
         _selectedTagId
-    ) { pref, query, cat, tagId ->
-        PagedQueryParams(pref.showHiddenFiles, cat, tagId, query, pref.itemsPerPage)
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        val live = arr[0] as List<FileWithTags>
+        val snap = arr[1] as HomeScreenSnapshot?
+        val hasLive = arr[2] as Boolean
+        val query = arr[3] as String
+        val cat = arr[4] as FileCategory?
+        val tagId = arr[5] as Long?
+        val isUnfilteredHome = query.isBlank() && cat == null && tagId == null
+        if (hasLive || snap == null || !isUnfilteredHome) {
+            live
+        } else {
+            snap.toFilesWithTags(snap.toTags().associateBy { it.id })
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val liveTotalFilteredCount: StateFlow<Int> = combine(
+        queryPrefsFlow,
+        debouncedSearchQuery,
+        _selectedCategory,
+        _selectedTagId
+    ) { (showHidden, itemsPerPage), query, cat, tagId ->
+        PagedQueryParams(showHidden, cat, tagId, query, itemsPerPage)
     }.flatMapLatest { p ->
         repo.observeFilteredFileCount(p.includeHidden, p.category, p.tagId, p.query)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val totalFilteredCount: StateFlow<Int> = combine(
+        liveTotalFilteredCount,
+        _homeSnapshot,
+        _hasLiveFilesEmitted,
+        debouncedSearchQuery,
+        _selectedCategory,
+        _selectedTagId
+    ) { arr ->
+        val liveCount = arr[0] as Int
+        val snap = arr[1] as HomeScreenSnapshot?
+        val hasLive = arr[2] as Boolean
+        val query = arr[3] as String
+        val cat = arr[4] as FileCategory?
+        val tagId = arr[5] as Long?
+        if (hasLive || snap == null || query.isNotBlank() || cat != null || tagId != null) {
+            liveCount
+        } else {
+            snap.totalIndexedCount
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val hasMoreFiles: StateFlow<Boolean> = combine(
@@ -342,18 +441,41 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         customFolderId == null && list.size < total
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class)
     val activeFolderFiles: StateFlow<List<FileWithTags>> = _activeCustomFolderId.flatMapLatest { folderId ->
         if (folderId == null) filteredFiles else repo.observeFilesInCustomFolder(folderId)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val storageHealth: StateFlow<StorageHealthSummary?> = combine(
-        repo.observeCategoryStats(),
+    @OptIn(FlowPreview::class)
+    private val liveStorageHealth: StateFlow<StorageHealthSummary?> = combine(
+        repo.observeCategoryStats().distinctUntilChanged(),
         duplicates,
         mountedRoots
     ) { stats, dupes, mounts ->
-        repo.computeStorageHealth(stats, dupes, mounts)
+        Triple(stats, dupes, mounts)
+    }
+        .distinctUntilChanged()
+        .debounce(120L)
+        .map { (stats, dupes, mounts) -> repo.computeStorageHealth(stats, dupes, mounts) }
+        .flowOn(Dispatchers.IO)
+        .onEach { _hasLiveStorageEmitted.value = true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val storageHealth: StateFlow<StorageHealthSummary?> = combine(
+        liveStorageHealth,
+        _homeSnapshot,
+        _hasLiveStorageEmitted
+    ) { live, snap, hasLive ->
+        if (hasLive && live != null) live else (live ?: snap?.toStorageHealthSummary())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val isInitialHomeLoading: StateFlow<Boolean> = combine(
+        _snapshotLoaded,
+        _homeSnapshot,
+        _hasLiveFilesEmitted
+    ) { snapLoaded, snap, liveEmitted ->
+        !liveEmitted && (!snapLoaded || snap == null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     init {
         lanManager.onFilesReceivedListener = {
@@ -361,6 +483,58 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 repo.rescanAllSources()
                 refreshWidget()
             }
+        }
+        // Hydrate cached home snapshot immediately before Room queries & disk scans settle
+        viewModelScope.launch {
+            val loaded = homeSnapshotCache.load()
+            _homeSnapshot.value = loaded
+            _snapshotLoaded.value = true
+        }
+        // Persist refreshed home screen snapshot whenever unfiltered live data settles
+        viewModelScope.launch {
+            @OptIn(FlowPreview::class)
+            combine(
+                liveFilteredFiles,
+                liveTotalFilteredCount,
+                liveRecentFilesFlow,
+                liveCustomFoldersFlow,
+                liveTagsFlow,
+                liveStorageHealth,
+                debouncedSearchQuery,
+                _selectedCategory,
+                _selectedTagId
+            ) { arr ->
+                @Suppress("UNCHECKED_CAST")
+                val files = arr[0] as List<FileWithTags>
+                val total = arr[1] as Int
+                @Suppress("UNCHECKED_CAST")
+                val recent = arr[2] as List<FileWithTags>
+                @Suppress("UNCHECKED_CAST")
+                val folders = arr[3] as List<CustomFolderWithCount>
+                @Suppress("UNCHECKED_CAST")
+                val tagList = arr[4] as List<TagEntity>
+                val health = arr[5] as StorageHealthSummary?
+                val query = arr[6] as String
+                val cat = arr[7] as FileCategory?
+                val tagId = arr[8] as Long?
+                if (_hasLiveFilesEmitted.value && query.isBlank() && cat == null && tagId == null) {
+                    HomeScreenSnapshot.fromLive(
+                        totalIndexedCount = total,
+                        files = files,
+                        recentFiles = recent,
+                        customFolders = folders,
+                        tags = tagList,
+                        storageHealth = health
+                    )
+                } else null
+            }
+                .debounce(800L)
+                .flowOn(Dispatchers.IO)
+                .collect { snap ->
+                    if (snap != null) {
+                        homeSnapshotCache.save(snap)
+                    }
+                }
         }
         // Sync Vault session state cleanly when persisted preferences arrive
         viewModelScope.launch {
@@ -387,7 +561,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             _hasAllFilesPermission.value = repo.hasAllFilesAccess()
             isInitialBootComplete = true
         }
-        // Delay heavy indexing, external root discovery, and I/O benchmark until after initial frame + cached rows render
+        // Delay heavy indexing, external root discovery, and I/O benchmark until after initial frame + cached snapshot render
         viewModelScope.launch {
             delay(1600L)
             scanMutex.withLock {

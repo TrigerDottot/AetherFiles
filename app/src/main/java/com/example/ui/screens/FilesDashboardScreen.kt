@@ -125,11 +125,14 @@ import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.BatchActionBar
 import com.example.ui.components.BrowserNodeCard
+import com.example.ui.components.CloudRemoteLoadingSkeleton
+import com.example.ui.components.DirectoryLoadingSkeleton
 import com.example.ui.components.FileGridTile
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GridFastScrollSlider
 import com.example.ui.components.HelpTopicId
+import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.ListFastScrollSlider
 import com.example.ui.components.MediaPickerTile
 import com.example.ui.components.PrimaryCtaButton
@@ -160,6 +163,7 @@ fun FilesDashboardScreen(
     browserNodes: List<BrowserNode>,
     isDirectoryLoading: Boolean,
     isScanning: Boolean = false,
+    isInitialHomeLoading: Boolean = false,
     existingDeviceFolders: List<File>,
     activeRemoteConn: CloudConnectionEntity?,
     remoteEntries: List<RemoteEntry>,
@@ -330,33 +334,6 @@ fun FilesDashboardScreen(
         }
     }
 
-    val dirFileSiblings = remember(displayedNodes, browseTrail) {
-        displayedNodes.filter { !it.isDirectory }.map { n ->
-            val nUri = n.fileItem?.file?.uriString
-                ?: n.localPath?.let { Uri.fromFile(File(it)).toString() }
-                ?: n.id
-            n.fileItem ?: FileWithTags(
-                IndexedFileEntity(
-                    uriString = nUri,
-                    displayName = n.name,
-                    parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
-                    sourceType = "DEVICE_STORAGE",
-                    sourceId = "browse",
-                    mimeType = n.mimeType,
-                    category = MimeDetector.categorize(n.mimeType, n.name, false).name,
-                    sizeBytes = n.sizeBytes,
-                    lastModified = n.lastModified,
-                    lastAccessedAt = n.lastModified,
-                    sha256Hash = "",
-                    isEncrypted = false,
-                    isStarred = false,
-                    isHiddenOrTemp = false
-                ),
-                emptyList()
-            )
-        }
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Picker / Media Picker Mode Banner
@@ -440,7 +417,6 @@ fun FilesDashboardScreen(
                         hasAllFilesPermission = hasAllFilesPermission,
                         isInternalSource = activeSource is StorageSource.InternalStorage,
                         browseTrail = browseTrail,
-                        dirFileSiblings = dirFileSiblings,
                         selectedUris = selectedUris,
                         allowMultiplePick = allowMultiplePick,
                         preferences = preferences,
@@ -480,6 +456,7 @@ fun FilesDashboardScreen(
                         files = files,
                         totalFilteredCount = totalFilteredCount,
                         hasMoreFiles = hasMoreFiles,
+                        isInitialHomeLoading = isInitialHomeLoading && activeCustomFolderId == null && searchQuery.isBlank() && selectedCategory == null && selectedTagId == null,
                         selectedUris = selectedUris,
                         onLoadMoreFiles = onLoadMoreFiles,
                         onFileTap = onFileTap,
@@ -494,6 +471,7 @@ fun FilesDashboardScreen(
                         files = files,
                         totalFilteredCount = totalFilteredCount,
                         hasMoreFiles = hasMoreFiles,
+                        isInitialHomeLoading = isInitialHomeLoading,
                         recentFiles = recentFiles,
                         customFolders = customFolders,
                         activeCustomFolderId = activeCustomFolderId,
@@ -1440,18 +1418,11 @@ private fun FilesCloudBrowserBody(
             modifier = Modifier.fillMaxSize()
         ) {
             if (isRemoteLoading) {
-                item(key = "cloud_loading") {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text("Connecting to $activeSourceLabel...", style = MaterialTheme.typography.bodyMedium)
-                    }
+                item(key = "cloud_loading", contentType = { "skeleton" }) {
+                    CloudRemoteLoadingSkeleton()
                 }
             } else if (remoteEntries.isEmpty()) {
-                item(key = "cloud_empty_source") {
+                item(key = "cloud_empty_source", contentType = { "empty" }) {
                     GlassCard(shape = RoundedCornerShape(40.dp)) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -1467,7 +1438,11 @@ private fun FilesCloudBrowserBody(
                     }
                 }
             } else {
-                items(remoteEntries, key = { "rem_${it.remotePathOrId}_${it.name}" }) { entry ->
+                items(
+                    items = remoteEntries,
+                    key = { "rem_${it.remotePathOrId}_${it.name}" },
+                    contentType = { "remote_entry" }
+                ) { entry ->
                     GlassCard(shape = RoundedCornerShape(24.dp), shadowElevation = 10.dp) {
                         Row(
                             modifier = Modifier
@@ -1514,6 +1489,37 @@ private fun FilesCloudBrowserBody(
     }
 }
 
+private fun buildDirFileSiblings(
+    displayedNodes: List<BrowserNode>,
+    browseTrail: List<BrowseCrumb>
+): List<FileWithTags> {
+    val fallbackParent = browseTrail.lastOrNull()?.label ?: "Folder"
+    return displayedNodes.filter { !it.isDirectory }.map { n ->
+        val nUri = n.fileItem?.file?.uriString
+            ?: n.localPath?.let { Uri.fromFile(File(it)).toString() }
+            ?: n.id
+        n.fileItem ?: FileWithTags(
+            IndexedFileEntity(
+                uriString = nUri,
+                displayName = n.name,
+                parentPath = fallbackParent,
+                sourceType = "DEVICE_STORAGE",
+                sourceId = "browse",
+                mimeType = n.mimeType,
+                category = MimeDetector.categorize(n.mimeType, n.name, false).name,
+                sizeBytes = n.sizeBytes,
+                lastModified = n.lastModified,
+                lastAccessedAt = n.lastModified,
+                sha256Hash = "",
+                isEncrypted = false,
+                isStarred = false,
+                isHiddenOrTemp = false
+            ),
+            emptyList()
+        )
+    }
+}
+
 @Composable
 private fun FilesDirectoryBrowserBody(
     dirListState: LazyListState,
@@ -1522,7 +1528,6 @@ private fun FilesDirectoryBrowserBody(
     hasAllFilesPermission: Boolean,
     isInternalSource: Boolean,
     browseTrail: List<BrowseCrumb>,
-    dirFileSiblings: List<FileWithTags>,
     selectedUris: Set<String>,
     allowMultiplePick: Boolean,
     preferences: WorkspacePreferences,
@@ -1535,23 +1540,41 @@ private fun FilesDirectoryBrowserBody(
     onQuickTagUri: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var dirVisibleLimit by remember(browseTrail) { mutableIntStateOf(100) }
+    val pagedNodes = remember(displayedNodes, dirVisibleLimit) {
+        if (displayedNodes.size <= dirVisibleLimit) displayedNodes else displayedNodes.take(dirVisibleLimit)
+    }
+    val hasMoreDirNodes = pagedNodes.size < displayedNodes.size
+
+    LaunchedEffect(dirListState, hasMoreDirNodes) {
+        if (!hasMoreDirNodes) return@LaunchedEffect
+        snapshotFlow {
+            val info = dirListState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd && hasMoreDirNodes) {
+                dirVisibleLimit += 100
+            }
+        }
+    }
+
     Box(modifier = modifier) {
         LazyColumn(
             state = dirListState,
             contentPadding = PaddingValues(
                 start = 16.dp,
-                end = if (displayedNodes.size > 6) 30.dp else 16.dp,
+                end = if (pagedNodes.size > 6) 30.dp else 16.dp,
                 bottom = 96.dp
             ),
             modifier = Modifier.fillMaxSize()
         ) {
-            if (isDirectoryLoading) {
-                item(key = "dir_loading") {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            if (isDirectoryLoading && displayedNodes.isEmpty()) {
+                item(key = "dir_loading_skeleton", contentType = { "skeleton" }) {
+                    DirectoryLoadingSkeleton()
                 }
-            }
-            if (displayedNodes.isEmpty() && !isDirectoryLoading) {
-                item(key = "dir_empty") {
+            } else if (displayedNodes.isEmpty()) {
+                item(key = "dir_empty", contentType = { "empty" }) {
                     GlassCard(shape = RoundedCornerShape(40.dp)) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -1581,7 +1604,16 @@ private fun FilesDirectoryBrowserBody(
                     }
                 }
             } else {
-                items(displayedNodes, key = { it.id }) { node ->
+                if (isDirectoryLoading) {
+                    item(key = "dir_loading_bar", contentType = { "progress" }) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    }
+                }
+                items(
+                    items = pagedNodes,
+                    key = { it.id },
+                    contentType = { if (it.isDirectory) "dir_folder" else "dir_file" }
+                ) { node ->
                     val nodeUri = node.fileItem?.file?.uriString
                         ?: node.localPath?.let { Uri.fromFile(File(it)).toString() }
                         ?: node.id
@@ -1626,7 +1658,10 @@ private fun FilesDirectoryBrowserBody(
                             isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
                             rightAction = preferences.rightSwipeAction,
                             leftAction = preferences.leftSwipeAction,
-                            onTap = { onFileTap(resolvedItem, dirFileSiblings) },
+                            onTap = {
+                                val siblings = buildDirFileSiblings(displayedNodes, browseTrail)
+                                onFileTap(resolvedItem, siblings)
+                            },
                             onLongPress = { onFileLongPress(resolvedItem) },
                             onStarToggle = { onToggleStar(resolvedItem) },
                             onRightGesture = {
@@ -1648,12 +1683,26 @@ private fun FilesDirectoryBrowserBody(
                         )
                     }
                 }
+                if (hasMoreDirNodes) {
+                    item(key = "dir_load_more", contentType = { "load_more" }) {
+                        SecondaryOutlineButton(
+                            onClick = { dirVisibleLimit += 100 },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .testTag("dir_load_more_btn")
+                        ) {
+                            Text("Show Next 100 (${pagedNodes.size} / ${displayedNodes.size})")
+                        }
+                    }
+                }
             }
         }
         ListFastScrollSlider(
             listState = dirListState,
-            totalItemCount = displayedNodes.size,
-            labelForIndex = { idx -> displayedNodes.getOrNull(idx)?.name ?: "#${idx + 1}" },
+            totalItemCount = pagedNodes.size,
+            labelForIndex = { idx -> pagedNodes.getOrNull(idx)?.name ?: "#${idx + 1}" },
+            onNearEnd = { if (hasMoreDirNodes) dirVisibleLimit += 100 },
             modifier = Modifier.align(Alignment.CenterEnd)
         )
     }
@@ -1719,7 +1768,11 @@ private fun FilesMediaPickerGridBody(
                     .fillMaxSize()
                     .testTag("media_picker_grid")
             ) {
-                itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
+                itemsIndexed(
+                    items = files,
+                    key = { _, it -> it.file.uriString },
+                    contentType = { _, _ -> "media_tile" }
+                ) { idx, item ->
                     MediaPickerTile(
                         item = item,
                         isSelected = item.file.uriString in selectedUris,
@@ -1729,7 +1782,7 @@ private fun FilesMediaPickerGridBody(
                     )
                 }
                 if (hasMoreFiles) {
-                    item(key = "media_load_more", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "media_load_more", span = { GridItemSpan(maxLineSpan) }, contentType = { "load_more" }) {
                         SecondaryOutlineButton(
                             onClick = onLoadMoreFiles,
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
@@ -1756,12 +1809,17 @@ private fun FilesIndexedGridBody(
     files: List<FileWithTags>,
     totalFilteredCount: Int,
     hasMoreFiles: Boolean,
+    isInitialHomeLoading: Boolean,
     selectedUris: Set<String>,
     onLoadMoreFiles: () -> Unit,
     onFileTap: (FileWithTags, List<FileWithTags>) -> Unit,
     onFileLongPress: (FileWithTags) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (isInitialHomeLoading && files.isEmpty()) {
+        HomeLoadingSkeleton(modifier = modifier)
+        return
+    }
     Box(modifier = modifier) {
         LazyVerticalGrid(
             state = gridState,
@@ -1775,7 +1833,11 @@ private fun FilesIndexedGridBody(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
+            itemsIndexed(
+                items = files,
+                key = { _, it -> it.file.uriString },
+                contentType = { _, _ -> "grid_file" }
+            ) { idx, item ->
                 FileGridTile(
                     item = item,
                     isSelected = item.file.uriString in selectedUris,
@@ -1785,7 +1847,7 @@ private fun FilesIndexedGridBody(
                 )
             }
             if (hasMoreFiles) {
-                item(key = "grid_load_more", span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "grid_load_more", span = { GridItemSpan(maxLineSpan) }, contentType = { "load_more" }) {
                     SecondaryOutlineButton(
                         onClick = onLoadMoreFiles,
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
@@ -1811,6 +1873,7 @@ private fun FilesIndexedListBody(
     files: List<FileWithTags>,
     totalFilteredCount: Int,
     hasMoreFiles: Boolean,
+    isInitialHomeLoading: Boolean,
     recentFiles: List<FileWithTags>,
     customFolders: List<CustomFolderWithCount>,
     activeCustomFolderId: Long?,
@@ -2063,8 +2126,12 @@ private fun FilesIndexedListBody(
                 }
             }
 
-            if (files.isEmpty()) {
-                item(key = "empty_state") {
+            if (isInitialHomeLoading && files.isEmpty() && activeCustomFolderId == null && searchQuery.isBlank() && selectedCategory == null && selectedTagId == null) {
+                item(key = "home_loading_skeleton", contentType = { "skeleton" }) {
+                    HomeLoadingSkeleton()
+                }
+            } else if (files.isEmpty()) {
+                item(key = "empty_state", contentType = { "empty" }) {
                     GlassCard(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
                         shape = RoundedCornerShape(40.dp)
@@ -2089,7 +2156,7 @@ private fun FilesIndexedListBody(
                     }
                 }
             } else {
-                item(key = "files_section_header") {
+                item(key = "files_section_header", contentType = { "section_header" }) {
                     val countLabel = if (hasMoreFiles) "${files.size} of $totalFilteredCount" else "${files.size}"
                     Text(
                         text = if (activeFolderExists) "Folder Contents" else "Indexed Files ($countLabel)",
@@ -2098,7 +2165,11 @@ private fun FilesIndexedListBody(
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }
-                itemsIndexed(files, key = { _, it -> it.file.uriString }) { idx, item ->
+                itemsIndexed(
+                    items = files,
+                    key = { _, it -> it.file.uriString },
+                    contentType = { _, _ -> "indexed_file" }
+                ) { idx, item ->
                     FileRowCard(
                         item = item,
                         isSelected = item.file.uriString in selectedUris,
@@ -2128,7 +2199,7 @@ private fun FilesIndexedListBody(
                     )
                 }
                 if (hasMoreFiles) {
-                    item(key = "list_load_more") {
+                    item(key = "list_load_more", contentType = { "load_more" }) {
                         SecondaryOutlineButton(
                             onClick = onLoadMoreFiles,
                             modifier = Modifier

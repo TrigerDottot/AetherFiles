@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.LocalLiquidGlass
+import kotlinx.coroutines.delay
 
 enum class HelpCategory(val label: String) {
     ALL("All"),
@@ -328,11 +330,21 @@ fun HelpCenterDialog(
 ) {
     val glass = LocalLiquidGlass.current
     var query by remember { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(HelpCategory.ALL) }
     var expandedTopicId by remember(initialTopicId) { mutableStateOf(initialTopicId) }
 
-    val filteredTopics = remember(query, selectedCategory) {
-        val q = query.trim().lowercase()
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            debouncedQuery = ""
+        } else {
+            delay(140L)
+            debouncedQuery = query
+        }
+    }
+
+    val filteredTopics = remember(debouncedQuery, selectedCategory) {
+        val q = debouncedQuery.trim().lowercase()
         AetherHelpCatalog.filter { topic ->
             val catOk = selectedCategory == HelpCategory.ALL || topic.category == selectedCategory
             val qOk = q.isEmpty() ||
@@ -435,7 +447,11 @@ fun HelpCenterDialog(
                             }
                         }
                     } else {
-                        items(filteredTopics, key = { it.id.name }) { topic ->
+                        items(
+                            items = filteredTopics,
+                            key = { it.id.name },
+                            contentType = { "help_topic" }
+                        ) { topic ->
                             val isExpanded = expandedTopicId == topic.id
                             GlassCard(
                                 shape = RoundedCornerShape(24.dp),

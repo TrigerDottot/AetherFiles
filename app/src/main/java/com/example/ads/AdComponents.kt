@@ -95,7 +95,6 @@ fun AnchoredAdaptiveBannerSlot(
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(observer)
-                    view.destroy()
                 }
             }
         }
@@ -146,6 +145,12 @@ fun AnchoredAdaptiveBannerSlot(
                             }
                             loadAd(AdRequest.Builder().build())
                             adViewRef = this
+                        }
+                    },
+                    onRelease = { view ->
+                        view.destroy()
+                        if (adViewRef === view) {
+                            adViewRef = null
                         }
                     }
                 )

@@ -36,6 +36,9 @@ import com.example.data.mime.MimeDetector
 import com.example.security.AetherFileFormat
 import com.example.security.CryptoManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -166,6 +169,25 @@ class FileRepository(
     val previewDir: File = File(context.filesDir, "decrypted_preview").apply { mkdirs() }
     val shareExportDir: File = File(context.cacheDir, "secure_shares").apply { mkdirs() }
 
+    private val storageCacheTtlMs = 15_000L
+    @Volatile private var cachedExternalRoots: List<ExternalRootDescriptor>? = null
+    @Volatile private var cachedExternalRootsAtMs: Long = 0L
+    @Volatile private var cachedExternalRootsPerm: Boolean? = null
+    @Volatile private var cachedPrimaryBytes: Pair<Long, Long>? = null
+    @Volatile private var cachedPrimaryBytesAtMs: Long = 0L
+    @Volatile private var cachedDeviceFolders: List<File>? = null
+    @Volatile private var cachedDeviceFoldersAtMs: Long = 0L
+    @Volatile private var cachedVolumes: List<StorageVolumeInfo>? = null
+    @Volatile private var cachedVolumesKey: String = ""
+    @Volatile private var cachedVolumesAtMs: Long = 0L
+
+    fun invalidateStorageCache() {
+        cachedExternalRoots = null
+        cachedPrimaryBytes = null
+        cachedDeviceFolders = null
+        cachedVolumes = null
+    }
+
     private fun vaultDirForScope(sourceId: String): File =
         if (sourceId == "vault_decoy") decoyVaultDir else vaultDir
 
@@ -275,7 +297,7 @@ class FileRepository(
 
     fun hasAllFilesAccess(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
         } else {
             ContextCompat.checkSelfPermission(
                 context,
@@ -285,8 +307,22 @@ class FileRepository(
     }
 
     suspend fun getDiscoverableExternalRoots(): List<ExternalRootDescriptor> = withContext(Dispatchers.IO) {
-        if (!hasAllFilesAccess()) return@withContext emptyList()
-        discoverExternalStorageRoots()
+        val granted = hasAllFilesAccess()
+        if (!granted) {
+            cachedExternalRoots = emptyList()
+            cachedExternalRootsPerm = false
+            return@withContext emptyList()
+        }
+        val now = System.currentTimeMillis()
+        val cached = cachedExternalRoots
+        if (cached != null && cachedExternalRootsPerm == true && (now - cachedExternalRootsAtMs) < storageCacheTtlMs) {
+            return@withContext cached
+        }
+        val discovered = discoverExternalStorageRoots()
+        cachedExternalRoots = discovered
+        cachedExternalRootsPerm = true
+        cachedExternalRootsAtMs = now
+        discovered
     }
 
     private fun File.isBrowsableDirectory(): Boolean {
@@ -378,91 +414,146 @@ class FileRepository(
         return result
     }
 
+    private data class PartitionScanOutcome(
+        val seenUris: Set<String>,
+        val toUpsert: List<IndexedFileEntity>,
+        val added: Int,
+        val updated: Int,
+        val sourceKey: String,
+        val deviceSourceId: String? = null,
+        val hitCap: Boolean = false
+    )
+
     suspend fun rescanAllSources(): IndexSyncStats = withContext(Dispatchers.IO) {
+        invalidateStorageCache()
         val existingAll = dao.getAllFilesSnapshot().associateBy { it.uriString }
-        val seenUris = HashSet<String>(existingAll.size + 128)
-        val toUpsert = mutableListOf<IndexedFileEntity>()
-        var addedCount = 0
-        var updatedCount = 0
-        val targetSources = mutableSetOf(
-            "LOCAL_WORKSPACE:internal",
-            "VAULT:vault"
-        )
-        val cappedDeviceSources = mutableSetOf<String>()
+        val mountedRootsSnapshot = dao.getMountedRootsSnapshot()
+        val hasAccess = hasAllFilesAccess()
+        val externalRoots = if (hasAccess) discoverExternalStorageRoots() else emptyList()
 
-        // 1. Scan internal workspace incrementally
-        val wsResult = scanDirectoryIncremental(
-            root = workspaceDir,
-            baseForRelative = workspaceDir,
-            defaultParentLabel = "Workspace",
-            sourceType = "LOCAL_WORKSPACE",
-            sourceId = "internal",
-            existingMap = existingAll,
-            seenUris = seenUris,
-            toUpsert = toUpsert,
-            maxFiles = 2500
-        )
-        addedCount += wsResult.added
-        updatedCount += wsResult.updated
-
-        // 2. Scan primary & removable device external storage volumes when All Files Access is granted
-        val activeDeviceSourceIds = mutableSetOf<String>()
-        if (hasAllFilesAccess()) {
-            val externalRoots = discoverExternalStorageRoots()
-            externalRoots.forEach { ext ->
-                activeDeviceSourceIds += ext.sourceId
-                val devResult = scanDirectoryIncremental(
-                    root = ext.rootDir,
-                    baseForRelative = ext.rootDir,
-                    defaultParentLabel = ext.label,
-                    sourceType = "DEVICE_STORAGE",
-                    sourceId = ext.sourceId,
+        val (localOutcomes, safOutcomes) = coroutineScope {
+            val wsDeferred = async(Dispatchers.IO) {
+                val localSeen = HashSet<String>(128)
+                val localUpsert = ArrayList<IndexedFileEntity>(128)
+                val wsResult = scanDirectoryIncremental(
+                    root = workspaceDir,
+                    baseForRelative = workspaceDir,
+                    defaultParentLabel = "Workspace",
+                    sourceType = "LOCAL_WORKSPACE",
+                    sourceId = "internal",
                     existingMap = existingAll,
-                    seenUris = seenUris,
-                    toUpsert = toUpsert,
-                    skipAndroidAppDirs = true,
-                    maxFiles = 3000
+                    seenUris = localSeen,
+                    toUpsert = localUpsert,
+                    maxFiles = 2500
                 )
-                addedCount += devResult.added
-                updatedCount += devResult.updated
-                val sourceKey = "DEVICE_STORAGE:${ext.sourceId}"
-                targetSources += sourceKey
-                if (devResult.hitCap) {
-                    cappedDeviceSources += sourceKey
+                PartitionScanOutcome(
+                    seenUris = localSeen,
+                    toUpsert = localUpsert,
+                    added = wsResult.added,
+                    updated = wsResult.updated,
+                    sourceKey = "LOCAL_WORKSPACE:internal"
+                )
+            }
+
+            val extDeferreds = externalRoots.map { ext ->
+                async(Dispatchers.IO) {
+                    val localSeen = HashSet<String>(256)
+                    val localUpsert = ArrayList<IndexedFileEntity>(256)
+                    val devResult = scanDirectoryIncremental(
+                        root = ext.rootDir,
+                        baseForRelative = ext.rootDir,
+                        defaultParentLabel = ext.label,
+                        sourceType = "DEVICE_STORAGE",
+                        sourceId = ext.sourceId,
+                        existingMap = existingAll,
+                        seenUris = localSeen,
+                        toUpsert = localUpsert,
+                        skipAndroidAppDirs = true,
+                        maxFiles = 3000
+                    )
+                    PartitionScanOutcome(
+                        seenUris = localSeen,
+                        toUpsert = localUpsert,
+                        added = devResult.added,
+                        updated = devResult.updated,
+                        sourceKey = "DEVICE_STORAGE:${ext.sourceId}",
+                        deviceSourceId = ext.sourceId,
+                        hitCap = devResult.hitCap
+                    )
                 }
             }
+
+            val vaultDeferred = async(Dispatchers.IO) {
+                val localSeen = HashSet<String>(64)
+                val localUpsert = ArrayList<IndexedFileEntity>(64)
+                var vaultAdded = 0
+                vaultDir.listFiles()
+                    ?.filter { it.isFile && it.name.endsWith(".aethervault") }
+                    ?.forEach { file ->
+                        val uriStr = Uri.fromFile(file).toString()
+                        localSeen += uriStr
+                        val existing = existingAll[uriStr]
+                        if (existing != null && existing.lastModified > 0L) {
+                            return@forEach
+                        }
+                        val meta = readVaultMeta(file)
+                        val originalName = meta?.displayName ?: existing?.displayName ?: file.name.removeSuffix(".aethervault")
+                        localUpsert += IndexedFileEntity(
+                            uriString = uriStr,
+                            displayName = originalName,
+                            parentPath = "Encrypted Vault",
+                            sourceType = "VAULT",
+                            sourceId = "vault",
+                            mimeType = meta?.mimeType ?: existing?.mimeType ?: "application/x-aether-vault",
+                            category = FileCategory.VAULT.name,
+                            sizeBytes = existing?.sizeBytes ?: file.length(),
+                            lastModified = file.lastModified(),
+                            lastAccessedAt = existing?.lastAccessedAt ?: file.lastModified(),
+                            sha256Hash = meta?.sha256Hash ?: existing?.sha256Hash ?: "",
+                            isEncrypted = true,
+                            isStarred = existing?.isStarred ?: false,
+                            isHiddenOrTemp = false
+                        )
+                        vaultAdded++
+                    }
+                PartitionScanOutcome(
+                    seenUris = localSeen,
+                    toUpsert = localUpsert,
+                    added = vaultAdded,
+                    updated = 0,
+                    sourceKey = "VAULT:vault"
+                )
+            }
+
+            val safDeferreds = mountedRootsSnapshot.map { root ->
+                async(Dispatchers.IO) {
+                    scanSafRootDetailed(root.treeUri, root.label)
+                }
+            }
+
+            val allLocal = listOf(wsDeferred, vaultDeferred) + extDeferreds
+            allLocal.awaitAll() to safDeferreds.awaitAll()
         }
 
-        // 3. Scan encrypted vault incrementally (skip .meta sidecars)
-        vaultDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".aethervault") }
-            ?.forEach { file ->
-                val uriStr = Uri.fromFile(file).toString()
-                seenUris += uriStr
-                val existing = existingAll[uriStr]
-                if (existing != null && existing.lastModified > 0L) {
-                    return@forEach
-                }
-                val meta = readVaultMeta(file)
-                val originalName = meta?.displayName ?: existing?.displayName ?: file.name.removeSuffix(".aethervault")
-                toUpsert += IndexedFileEntity(
-                    uriString = uriStr,
-                    displayName = originalName,
-                    parentPath = "Encrypted Vault",
-                    sourceType = "VAULT",
-                    sourceId = "vault",
-                    mimeType = meta?.mimeType ?: existing?.mimeType ?: "application/x-aether-vault",
-                    category = FileCategory.VAULT.name,
-                    sizeBytes = existing?.sizeBytes ?: file.length(),
-                    lastModified = file.lastModified(),
-                    lastAccessedAt = existing?.lastAccessedAt ?: file.lastModified(),
-                    sha256Hash = meta?.sha256Hash ?: existing?.sha256Hash ?: "",
-                    isEncrypted = true,
-                    isStarred = existing?.isStarred ?: false,
-                    isHiddenOrTemp = false
-                )
-                addedCount++
+        val seenUris = HashSet<String>(existingAll.size + 128)
+        val toUpsert = ArrayList<IndexedFileEntity>(256)
+        val targetSources = HashSet<String>(localOutcomes.size + 2)
+        val cappedDeviceSources = HashSet<String>()
+        val activeDeviceSourceIds = HashSet<String>()
+        var addedCount = 0
+        var updatedCount = 0
+
+        localOutcomes.forEach { outcome ->
+            seenUris.addAll(outcome.seenUris)
+            toUpsert.addAll(outcome.toUpsert)
+            addedCount += outcome.added
+            updatedCount += outcome.updated
+            targetSources += outcome.sourceKey
+            outcome.deviceSourceId?.let { activeDeviceSourceIds += it }
+            if (outcome.hitCap) {
+                cappedDeviceSources += outcome.sourceKey
             }
+        }
 
         val urisToDelete = existingAll.values
             .filter { item ->
@@ -473,7 +564,7 @@ class FileRepository(
                         path == null || !File(path).exists()
                     }
                     key in targetSources -> item.uriString !in seenUris
-                    hasAllFilesAccess() && item.sourceType == "DEVICE_STORAGE" && item.sourceId !in activeDeviceSourceIds -> true
+                    hasAccess && item.sourceType == "DEVICE_STORAGE" && item.sourceId !in activeDeviceSourceIds -> true
                     else -> false
                 }
             }
@@ -481,20 +572,18 @@ class FileRepository(
 
         dao.syncSourceFiles(toUpsert = toUpsert, urisToDelete = urisToDelete)
 
-        // 4. Scan all persisted SAF external trees directly from DAO snapshot (no cold StateFlow race)
         var safTotal = 0
         var safAdded = 0
         var safUpdated = 0
         var safRemoved = 0
-        dao.getMountedRootsSnapshot().forEach { root ->
-            val stats = scanSafRootDetailed(root.treeUri, root.label)
+        safOutcomes.forEach { stats ->
             safAdded += stats.added
             safUpdated += stats.updated
             safRemoved += stats.removed
             safTotal += stats.total
         }
 
-        // 5. Phase 2 lazy duplicate hashing strictly for files sharing identical byte size
+        // Phase 2 lazy duplicate hashing strictly for files sharing identical byte size
         computePendingDuplicateHashes(maxCandidates = 250)
 
         IndexSyncStats(
@@ -675,6 +764,7 @@ class FileRepository(
                 isRemovable = isRemovable
             )
         )
+        invalidateStorageCache()
         scanSafRoot(docTree, uriStr, label).total
     }
 
@@ -767,6 +857,7 @@ class FileRepository(
     suspend fun unmountSafRoot(treeUri: String) = withContext(Dispatchers.IO) {
         dao.deleteFilesForSource("SAF_EXTERNAL", treeUri)
         dao.deleteMountedRoot(treeUri)
+        invalidateStorageCache()
     }
 
     suspend fun importUriToWorkspace(
@@ -892,11 +983,23 @@ class FileRepository(
         vaultDek: SecretKey? = null
     ): Int =
         withContext(Dispatchers.IO) {
+            if (uris.isEmpty()) return@withContext 0
             val targetVaultDir = vaultDirForScope(vaultScopeId)
+            val existingByUri = uris.chunked(400)
+                .flatMap { dao.getFilesByUris(it) }
+                .associateBy { it.uriString }
+            val tagsByUri = uris.chunked(400)
+                .flatMap { dao.getTagRefsForFiles(it) }
+                .groupBy({ it.uriString }, { it.tagId })
+
+            val vaultEntitiesToUpsert = ArrayList<IndexedFileEntity>(uris.size)
+            val origUrisToDelete = ArrayList<String>(uris.size)
+            val newTagRefs = ArrayList<FileTagCrossRef>()
             var count = 0
+
             uris.forEach { uriStr ->
                 val uri = Uri.parse(uriStr)
-                val existingItem = dao.getFileByUri(uriStr)
+                val existingItem = existingByUri[uriStr]
                 if (existingItem?.isEncrypted == true) return@forEach
 
                 val localOrigFile = if (uri.scheme == "file" || uri.scheme == null) {
@@ -927,7 +1030,6 @@ class FileRepository(
                     val deleted = deletePhysicalUri(uri)
                     val stillExistsOnDisk = localOrigFile?.exists() == true
                     if (!deleted || stillExistsOnDisk) {
-                        // Roll back encrypted copy so we never create duplicate copies
                         destFile.delete()
                         return@forEach
                     }
@@ -944,9 +1046,8 @@ class FileRepository(
                     )
                 )
 
-                val attachedTags = dao.getTagIdsForFile(uriStr)
                 val vaultUriStr = Uri.fromFile(destFile).toString()
-                val vaultEntity = IndexedFileEntity(
+                vaultEntitiesToUpsert += IndexedFileEntity(
                     uriString = vaultUriStr,
                     displayName = displayName,
                     parentPath = "Encrypted Vault",
@@ -962,15 +1063,20 @@ class FileRepository(
                     isStarred = existingItem?.isStarred ?: false,
                     isHiddenOrTemp = false
                 )
-
                 if (deleteOriginal) {
-                    dao.deleteFileByUri(uriStr)
+                    origUrisToDelete += uriStr
                 }
-                dao.upsertFile(vaultEntity)
-                attachedTags.forEach { tagId ->
-                    dao.attachTag(FileTagCrossRef(vaultUriStr, tagId))
+                tagsByUri[uriStr].orEmpty().forEach { tagId ->
+                    newTagRefs += FileTagCrossRef(vaultUriStr, tagId)
                 }
                 count++
+            }
+
+            if (origUrisToDelete.isNotEmpty() || vaultEntitiesToUpsert.isNotEmpty()) {
+                dao.syncSourceFiles(toUpsert = vaultEntitiesToUpsert, urisToDelete = origUrisToDelete)
+            }
+            if (newTagRefs.isNotEmpty()) {
+                newTagRefs.chunked(450).forEach { dao.attachTags(it) }
             }
             count
         }
@@ -1074,8 +1180,8 @@ class FileRepository(
                 isHiddenOrTemp = false
             )
             dao.upsertFile(restoredEntity)
-            attachedTags.forEach { tagId ->
-                dao.attachTag(FileTagCrossRef(outUriStr, tagId))
+            if (attachedTags.isNotEmpty()) {
+                dao.attachTags(attachedTags.map { tagId -> FileTagCrossRef(outUriStr, tagId) })
             }
             outFile
         }
@@ -1195,8 +1301,11 @@ class FileRepository(
         val safeName = (if (archiveName.endsWith(".zip", true)) archiveName else "$archiveName.zip")
             .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
         val destZip = resolveUniqueFile(archivesDir, safeName)
+        val existingByUri = uris.chunked(400)
+            .flatMap { dao.getFilesByUris(it) }
+            .associateBy { it.uriString }
         val pairs = uris.mapNotNull { uriStr ->
-            val item = dao.getFileByUri(uriStr)
+            val item = existingByUri[uriStr]
             if (item != null && !item.isEncrypted) {
                 item.displayName to Uri.parse(uriStr)
             } else {
@@ -1448,9 +1557,13 @@ class FileRepository(
             return@withContext Result.failure(IllegalStateException("Destination folder is not writable"))
         }
 
+        val existingByUri = uris.chunked(400)
+            .flatMap { dao.getFilesByUris(it) }
+            .associateBy { it.uriString }
+
         for (uriStr in uris) {
             val parsed = Uri.parse(uriStr)
-            val existing = dao.getFileByUri(uriStr)
+            val existing = existingByUri[uriStr]
             if (existing?.isEncrypted == true) continue
 
             val srcFile = if (parsed.scheme == "file" || parsed.scheme == null) parsed.path?.let { File(it) } else null
@@ -1599,8 +1712,8 @@ class FileRepository(
             dao.deleteFileByUri(oldUri)
         }
         dao.upsertFile(newEntity)
-        tagIds.forEach { tid ->
-            dao.attachTag(FileTagCrossRef(newEntity.uriString, tid))
+        if (tagIds.isNotEmpty()) {
+            dao.attachTags(tagIds.map { tid -> FileTagCrossRef(newEntity.uriString, tid) })
         }
         if (oldUri != newEntity.uriString) {
             dao.updateCustomFolderItemUri(oldUri, newEntity.uriString)
@@ -1650,9 +1763,11 @@ class FileRepository(
     }
 
     suspend fun toggleTagOnFiles(uris: List<String>, tagId: Long, attach: Boolean) {
-        uris.forEach { uri ->
-            if (attach) dao.attachTag(FileTagCrossRef(uri, tagId))
-            else dao.detachTag(uri, tagId)
+        if (uris.isEmpty()) return
+        if (attach) {
+            uris.map { FileTagCrossRef(it, tagId) }.chunked(450).forEach { dao.attachTags(it) }
+        } else {
+            uris.chunked(450).forEach { dao.detachTagFromFiles(it, tagId) }
         }
     }
 
@@ -1673,9 +1788,10 @@ class FileRepository(
     }
 
     suspend fun addFilesToCustomFolder(folderId: Long, uris: List<String>) {
-        uris.forEach { uri ->
-            dao.addFileToCustomFolder(CustomFolderItemCrossRef(folderId, uri))
-        }
+        if (uris.isEmpty()) return
+        uris.map { CustomFolderItemCrossRef(folderId, it) }
+            .chunked(450)
+            .forEach { dao.addFilesToCustomFolderBatch(it) }
     }
 
     suspend fun deleteCustomFolder(folderId: Long) {
@@ -1683,7 +1799,12 @@ class FileRepository(
     }
 
     private fun readPrimaryDeviceStorageBytes(): Pair<Long, Long> {
-        return runCatching {
+        val now = System.currentTimeMillis()
+        val cached = cachedPrimaryBytes
+        if (cached != null && (now - cachedPrimaryBytesAtMs) < storageCacheTtlMs) {
+            return cached
+        }
+        val computed = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val stats = context.getSystemService(Context.STORAGE_STATS_SERVICE) as StorageStatsManager
                 val total = stats.getTotalBytes(StorageManager.UUID_DEFAULT)
@@ -1696,6 +1817,9 @@ class FileRepository(
             val dataStat = StatFs(Environment.getDataDirectory().path)
             dataStat.totalBytes to dataStat.availableBytes
         }
+        cachedPrimaryBytes = computed
+        cachedPrimaryBytesAtMs = now
+        return computed
     }
 
     private fun querySqlitePageStats(): Pair<Int, Int> {
@@ -1825,10 +1949,27 @@ class FileRepository(
     }
 
     private fun collectStorageVolumes(mountedRoots: List<MountedRootEntity>): List<StorageVolumeInfo> {
+        val cacheKey = "${hasAllFilesAccess()}|${mountedRoots.joinToString(",") { it.treeUri }}"
+        val now = System.currentTimeMillis()
+        val cached = cachedVolumes
+        if (cached != null && cachedVolumesKey == cacheKey && (now - cachedVolumesAtMs) < storageCacheTtlMs) {
+            return cached
+        }
         val result = mutableListOf<StorageVolumeInfo>()
         val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
         val (primaryTotal, primaryAvail) = readPrimaryDeviceStorageBytes()
-        val discoveredRoots = if (hasAllFilesAccess()) discoverExternalStorageRoots() else emptyList()
+        val discoveredRoots = if (hasAllFilesAccess()) {
+            val cachedRoots = cachedExternalRoots
+            if (cachedRoots != null && cachedExternalRootsPerm == true && (now - cachedExternalRootsAtMs) < storageCacheTtlMs) {
+                cachedRoots
+            } else {
+                discoverExternalStorageRoots().also {
+                    cachedExternalRoots = it
+                    cachedExternalRootsPerm = true
+                    cachedExternalRootsAtMs = now
+                }
+            }
+        } else emptyList()
 
         if (sm != null) {
             sm.storageVolumes.forEachIndexed { index, vol ->
@@ -1905,6 +2046,9 @@ class FileRepository(
                 )
             }
         }
+        cachedVolumes = result
+        cachedVolumesKey = cacheKey
+        cachedVolumesAtMs = now
         return result
     }
 
@@ -2031,12 +2175,18 @@ class FileRepository(
         }
 
     suspend fun listExistingDeviceFolders(): List<File> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val cached = cachedDeviceFolders
+        if (cached != null && (now - cachedDeviceFoldersAtMs) < storageCacheTtlMs) {
+            return@withContext cached
+        }
         val dirs = mutableListOf<File>()
         workspaceDir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }?.let {
             dirs.addAll(it)
         }
         if (hasAllFilesAccess()) {
-            discoverExternalStorageRoots().forEach { ext ->
+            val extRoots = getDiscoverableExternalRoots()
+            extRoots.forEach { ext ->
                 runCatching { ext.rootDir.listFiles() }.getOrNull()
                     ?.filter {
                         it.isDirectory &&
@@ -2048,7 +2198,10 @@ class FileRepository(
                     ?.let { dirs.addAll(it) }
             }
         }
-        dirs.distinctBy { it.absolutePath }
+        val result = dirs.distinctBy { it.absolutePath }
+        cachedDeviceFolders = result
+        cachedDeviceFoldersAtMs = now
+        result
     }
 
     suspend fun runStorageIoBenchmark(): IoBenchmarkResult = withContext(Dispatchers.IO) {
@@ -2350,9 +2503,11 @@ class FileRepository(
                     isStarred = false,
                     isHiddenOrTemp = false
                 )
-                dao.upsertFile(entity)
                 saved += entity
             }
+        }
+        if (saved.isNotEmpty()) {
+            dao.upsertFiles(saved)
         }
         saved
     }

@@ -460,6 +460,7 @@ private fun AetherRootShell(
     val previewSiblings by viewModel.previewSiblings.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+    val isInitialHomeLoading by viewModel.isInitialHomeLoading.collectAsStateWithLifecycle()
     val hasAllFilesPermission by viewModel.hasAllFilesPermission.collectAsStateWithLifecycle()
     val adsConsentState by viewModel.adsConsentState.collectAsStateWithLifecycle()
     val dashboardNativeAd by viewModel.dashboardNativeAd.collectAsStateWithLifecycle()
@@ -708,6 +709,7 @@ private fun AetherRootShell(
                                 browserNodes = browserNodes,
                                 isDirectoryLoading = isDirectoryLoading,
                                 isScanning = isScanning,
+                                isInitialHomeLoading = isInitialHomeLoading,
                                 existingDeviceFolders = existingDeviceFolders,
                                 activeRemoteConn = activeRemoteConn,
                                 remoteEntries = remoteEntries,

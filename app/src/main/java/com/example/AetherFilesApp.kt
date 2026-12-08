@@ -8,9 +8,15 @@ import com.example.data.repo.FileRepository
 import com.example.network.LanTransferManager
 import com.example.network.RemoteStorageService
 import com.example.sync.CloudSyncWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 class AetherFilesApp : Application() {
+    private val appBackgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     lateinit var database: AetherDatabase
         private set
     lateinit var fileRepository: FileRepository
@@ -36,6 +42,8 @@ class AetherFilesApp : Application() {
             inboxDir = File(fileRepository.workspaceDir, "LAN_Inbox")
         )
         adMobCoordinator = AdMobCoordinator(this)
-        CloudSyncWorker.schedulePeriodicSync(this)
+        appBackgroundScope.launch {
+            CloudSyncWorker.schedulePeriodicSync(this@AetherFilesApp)
+        }
     }
 }

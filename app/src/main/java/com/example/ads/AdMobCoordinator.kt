@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class NativeAdPlacement {
@@ -81,9 +82,45 @@ class AdMobCoordinator(context: Context) {
 
     private var dashboardLoading = false
     private var connectLoading = false
+    private val webViewCacheLock = Any()
+
+    init {
+        bgScope.launch {
+            ensureWebViewCacheDirectories()
+        }
+    }
+
+    private fun ensureWebViewCacheDirectories() {
+        synchronized(webViewCacheLock) {
+            runCatching {
+                val cacheRoot = appContext.cacheDir
+                if (!cacheRoot.exists()) {
+                    cacheRoot.mkdirs()
+                }
+                val codeCacheRoot = appContext.codeCacheDir
+                if (!codeCacheRoot.exists()) {
+                    codeCacheRoot.mkdirs()
+                }
+                val targets = listOf(
+                    File(cacheRoot, "WebView/Default/HTTP Cache/Code Cache/js"),
+                    File(cacheRoot, "WebView/Default/HTTP Cache/Code Cache/wasm"),
+                    File(cacheRoot, "WebView/Default/HTTP Cache/Cache_Data")
+                )
+                targets.forEach { dir ->
+                    if (dir.exists() && !dir.isDirectory) {
+                        dir.delete()
+                    }
+                    if (!dir.exists()) {
+                        dir.mkdirs()
+                    }
+                }
+            }
+        }
+    }
 
     fun gatherConsentAndInitialize(activity: Activity) {
         if (!isConsentGatherInFlight.compareAndSet(false, true)) return
+        bgScope.launch { ensureWebViewCacheDirectories() }
 
         val params = ConsentRequestParameters.Builder()
             .setTagForUnderAgeOfConsent(false)
@@ -183,6 +220,7 @@ class AdMobCoordinator(context: Context) {
             return
         }
         bgScope.launch {
+            ensureWebViewCacheDirectories()
             runCatching {
                 MobileAds.initialize(appContext) {
                     _uiState.update { it.copy(isMobileAdsInitialized = true) }
