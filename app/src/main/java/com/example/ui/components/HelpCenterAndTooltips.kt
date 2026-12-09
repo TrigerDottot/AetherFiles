@@ -287,7 +287,7 @@ fun AetherInfoTooltipButton(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
@@ -435,7 +435,10 @@ fun HelpCenterDialog(
                 ) {
                     if (filteredTopics.isEmpty()) {
                         item(key = "help_empty") {
-                            GlassCard(shape = RoundedCornerShape(24.dp)) {
+                            ContentSurfaceCard(
+                                shape = RoundedCornerShape(20.dp),
+                                tonalContainer = true
+                            ) {
                                 Column(modifier = Modifier.padding(20.dp)) {
                                     Text("No matching tutorials", style = MaterialTheme.typography.titleSmall)
                                     Text(
@@ -453,15 +456,15 @@ fun HelpCenterDialog(
                             contentType = { "help_topic" }
                         ) { topic ->
                             val isExpanded = expandedTopicId == topic.id
-                            GlassCard(
-                                shape = RoundedCornerShape(24.dp),
-                                elevated = isExpanded,
+                            ContentSurfaceCard(
+                                shape = RoundedCornerShape(20.dp),
+                                tonalContainer = isExpanded,
+                                onClick = {
+                                    expandedTopicId = if (isExpanded) null else topic.id
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .animateContentSize(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut))
-                                    .clickable {
-                                        expandedTopicId = if (isExpanded) null else topic.id
-                                    }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -475,7 +478,7 @@ fun HelpCenterDialog(
                                         Icon(topic.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = topic.category.label.uppercase(),
+                                                text = topic.category.label,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
@@ -495,8 +498,10 @@ fun HelpCenterDialog(
 
                                     AnimatedVisibility(
                                         visible = isExpanded,
-                                        enter = fadeIn(tween(AetherMotion.EnterDurationMs)) + expandVertically(),
-                                        exit = fadeOut(tween(AetherMotion.ExitDurationMs)) + shrinkVertically()
+                                        enter = fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                                            expandVertically(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
+                                        exit = fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn)) +
+                                            shrinkVertically(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn))
                                     ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Box(

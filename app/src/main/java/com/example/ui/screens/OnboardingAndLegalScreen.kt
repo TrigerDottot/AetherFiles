@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -64,7 +63,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ads.AdsConsentUiState
 import com.example.data.prefs.CURRENT_LEGAL_VERSION
 import com.example.ui.components.AetherBrandBadge
-import com.example.ui.components.GlassCard
+import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.components.LiquidGlassBackground
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
@@ -82,7 +81,7 @@ private data class WelcomeSlide(
 
 private val WelcomeSlides = listOf(
     WelcomeSlide(
-        badgeLabel = "01 / WORKSPACE",
+        badgeLabel = "Workspace",
         title = "Meet AetherFiles",
         summary = "Your local-first, Liquid Glass file manager built for speed, clarity, and complete ownership of your storage.",
         highlights = listOf(
@@ -93,7 +92,7 @@ private val WelcomeSlides = listOf(
         icon = Icons.Filled.FolderOpen
     ),
     WelcomeSlide(
-        badgeLabel = "02 / ENCRYPTED VAULT",
+        badgeLabel = "Encrypted Vault",
         title = "Zero-Knowledge Vault & Safe Sharing",
         summary = "Encrypt files with hardware-backed AES-256-GCM keys, PIN-wrapped Vault DEKs, and plausible-deniability Decoy mode.",
         highlights = listOf(
@@ -104,7 +103,7 @@ private val WelcomeSlides = listOf(
         icon = Icons.Filled.Lock
     ),
     WelcomeSlide(
-        badgeLabel = "03 / CONNECT",
+        badgeLabel = "Connect",
         title = "Plug-n-Play LAN E2EE, Cloud & DLNA",
         summary = "Send files across Wi-Fi with zero manual PIN typing, mount encrypted cloud storage, or stream media to Smart TVs.",
         highlights = listOf(
@@ -115,7 +114,7 @@ private val WelcomeSlides = listOf(
         icon = Icons.Filled.WifiTethering
     ),
     WelcomeSlide(
-        badgeLabel = "04 / MEDIA PICKER",
+        badgeLabel = "Media Picker",
         title = "Use AetherFiles as Your Media Picker",
         summary = "Break out of Android's flat Photo Picker whenever apps let you browse files and choose your organized folders instead.",
         highlights = listOf(
@@ -267,8 +266,6 @@ fun OnboardingAndLegalScreen(
                                     "Continue"
                                 }
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     } else {
                         PrimaryCtaButton(
@@ -295,9 +292,8 @@ private fun WelcomeSlideCard(slide: WelcomeSlide) {
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        GlassCard(
-            shape = RoundedCornerShape(36.dp),
-            elevated = true,
+        ContentSurfaceCard(
+            shape = RoundedCornerShape(32.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 560.dp)
@@ -315,7 +311,7 @@ private fun WelcomeSlideCard(slide: WelcomeSlide) {
                     Box(
                         modifier = Modifier
                             .size(52.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -329,7 +325,7 @@ private fun WelcomeSlideCard(slide: WelcomeSlide) {
                     Column {
                         Text(
                             text = slide.badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
@@ -345,14 +341,12 @@ private fun WelcomeSlideCard(slide: WelcomeSlide) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     slide.highlights.forEach { bullet ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                                .padding(12.dp),
+                                .padding(horizontal = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.Top
                         ) {
@@ -360,7 +354,9 @@ private fun WelcomeSlideCard(slide: WelcomeSlide) {
                                 imageVector = Icons.Filled.CheckCircle,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(18.dp)
                             )
                             Text(
                                 text = bullet,
@@ -385,9 +381,8 @@ private fun LegalAgreementPage(
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val selectedTab = LegalTab.entries[selectedTabIndex]
 
-    GlassCard(
-        shape = RoundedCornerShape(36.dp),
-        elevated = true,
+    ContentSurfaceCard(
+        shape = RoundedCornerShape(32.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         Column(
@@ -404,7 +399,7 @@ private fun LegalAgreementPage(
                 Column {
                     Text("Legal, EULA & Advertising Terms", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = "Agreement v$CURRENT_LEGAL_VERSION • Please review before entering",
+                        text = "Agreement v$CURRENT_LEGAL_VERSION — Review before entering",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -425,7 +420,7 @@ private fun LegalAgreementPage(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f))
                     .padding(14.dp)
                     .verticalScroll(rememberScrollState()),

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,8 +55,8 @@ import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspacePreferences
 import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherSwitch
+import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.components.FileRowCard
-import com.example.ui.components.GlassCard
 import com.example.ui.components.HelpTopicId
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
@@ -171,7 +172,7 @@ fun VaultScreen(
 
         if (authRequired && !isUnlocked) {
             item(key = "vault_gate") {
-                GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -250,7 +251,7 @@ fun VaultScreen(
             }
         } else {
             item(key = "vault_controls") {
-                GlassCard(shape = RoundedCornerShape(40.dp)) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Column(
                         modifier = Modifier.padding(22.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -296,6 +297,8 @@ fun VaultScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("Unlock Received .aethervault or Encrypted .zip")
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -460,22 +463,25 @@ fun VaultScreen(
 
             if (vaultFiles.isEmpty()) {
                 item(key = "vault_empty") {
-                    GlassCard(shape = RoundedCornerShape(40.dp)) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(26.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(38.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("Vault is empty", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                text = "Encrypt sensitive contracts, keys, IDs, or private notes using hardware-backed AES-256-GCM.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(36.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text("Vault is empty", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "Encrypt sensitive contracts, keys, IDs, or private notes using hardware-backed AES-256-GCM.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             } else {

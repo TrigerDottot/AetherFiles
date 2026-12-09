@@ -229,7 +229,7 @@ class LanTransferManager(
                     listenPort = port,
                     deviceFingerprint = fp,
                     qrPairingUri = buildQrPairingUri(ip, port),
-                    statusMessage = "Ready on Wi-Fi ($ip:$port) • Show QR or tap a peer"
+                    statusMessage = "Ready on Wi-Fi ($ip:$port) — Show QR or tap a peer"
                 )
                 registerNsdService(port)
                 startNsdDiscovery()
@@ -719,7 +719,7 @@ class LanTransferManager(
                         matchCode4Digits = sasCode,
                         isTrustedPeer = senderFingerprint in trustedFingerprints
                     ),
-                    statusMessage = "$senderName wants to send ${fileNames.size} file(s) • Code $sasCode"
+                    statusMessage = "$senderName wants to send ${fileNames.size} file(s): Code $sasCode"
                 )
 
                 val accepted = withTimeoutOrNull(65_000L) { decisionDeferred.await() } ?: false

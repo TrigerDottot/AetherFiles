@@ -131,7 +131,7 @@ fun SecureShareDialog(
                                 style = MaterialTheme.typography.titleLarge
                             )
                             Text(
-                                text = "${item.file.displayName} • ${formatBytes(item.file.sizeBytes)}",
+                                text = "${item.file.displayName} (${formatBytes(item.file.sizeBytes)})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -156,9 +156,9 @@ fun SecureShareDialog(
                     )
 
                     // Option 1: Send Decrypted / Direct
-                    GlassCard(
-                        shape = RoundedCornerShape(24.dp),
-                        shadowElevation = 4.dp,
+                    ContentSurfaceCard(
+                        shape = RoundedCornerShape(16.dp),
+                        tonalContainer = true,
                         enabled = !isWorking,
                         onClick = {
                             scope.launch {
@@ -216,9 +216,9 @@ fun SecureShareDialog(
                     }
 
                     // Option 2: Password-Lock & Share
-                    GlassCard(
-                        shape = RoundedCornerShape(24.dp),
-                        shadowElevation = 4.dp,
+                    ContentSurfaceCard(
+                        shape = RoundedCornerShape(16.dp),
+                        tonalContainer = true,
                         enabled = !isWorking,
                         onClick = { showPasswordLockForm = !showPasswordLockForm },
                         modifier = Modifier
@@ -265,8 +265,8 @@ fun SecureShareDialog(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
 
                             Text(
-                                text = "EXPORT FORMAT",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "Export format",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(

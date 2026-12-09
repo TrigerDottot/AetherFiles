@@ -126,6 +126,7 @@ import com.example.ui.components.AetherMotion
 import com.example.ui.components.BatchActionBar
 import com.example.ui.components.BrowserNodeCard
 import com.example.ui.components.CloudRemoteLoadingSkeleton
+import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.components.DirectoryLoadingSkeleton
 import com.example.ui.components.FileGridTile
 import com.example.ui.components.FileRowCard
@@ -621,8 +622,8 @@ private fun FilesPickerModeBanner(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (isMediaPicker) "MEDIA PICKER MODE" else "FILE PICKER MODE",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = if (isMediaPicker) "Media Picker Mode" else "File Picker Mode",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     AetherInfoTooltipButton(
@@ -1363,7 +1364,7 @@ private fun FilesDialogsOverlay(
                         label = { Text("Archive Filename") },
                         singleLine = true
                     )
-                    Text("COMPRESSION LEVEL", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Compression level", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
                             selected = level == Deflater.BEST_SPEED,
@@ -1423,7 +1424,10 @@ private fun FilesCloudBrowserBody(
                 }
             } else if (remoteEntries.isEmpty()) {
                 item(key = "cloud_empty_source", contentType = { "empty" }) {
-                    GlassCard(shape = RoundedCornerShape(40.dp)) {
+                    ContentSurfaceCard(
+                        shape = RoundedCornerShape(28.dp),
+                        tonalContainer = true
+                    ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1443,7 +1447,7 @@ private fun FilesCloudBrowserBody(
                     key = { "rem_${it.remotePathOrId}_${it.name}" },
                     contentType = { "remote_entry" }
                 ) { entry ->
-                    GlassCard(shape = RoundedCornerShape(24.dp), shadowElevation = 10.dp) {
+                    ContentSurfaceCard(shape = RoundedCornerShape(24.dp)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1461,7 +1465,7 @@ private fun FilesCloudBrowserBody(
                                 Column {
                                     Text(entry.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        text = (if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes)).uppercase(),
+                                        text = if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1575,7 +1579,10 @@ private fun FilesDirectoryBrowserBody(
                 }
             } else if (displayedNodes.isEmpty()) {
                 item(key = "dir_empty", contentType = { "empty" }) {
-                    GlassCard(shape = RoundedCornerShape(40.dp)) {
+                    ContentSurfaceCard(
+                        shape = RoundedCornerShape(28.dp),
+                        tonalContainer = true
+                    ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1728,7 +1735,10 @@ private fun FilesMediaPickerGridBody(
             modifier = modifier.padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(
+                shape = RoundedCornerShape(28.dp),
+                tonalContainer = true
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1960,9 +1970,9 @@ private fun FilesIndexedListBody(
                         val usedRatio = if (storageHealth.totalDeviceBytes > 0) {
                             (storageHealth.usedDeviceBytes.toFloat() / storageHealth.totalDeviceBytes).coerceIn(0f, 1f)
                         } else 0f
-                        GlassCard(
+                        ContentSurfaceCard(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                            shape = RoundedCornerShape(40.dp)
+                            shape = RoundedCornerShape(28.dp)
                         ) {
                             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -2023,10 +2033,9 @@ private fun FilesIndexedListBody(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(recentFiles, key = { "rec_${it.file.uriString}" }) { rec ->
                                     val (icon, tint) = categoryVisual(rec.file.category)
-                                    GlassCard(
+                                    ContentSurfaceCard(
                                         modifier = Modifier.width(154.dp),
-                                        shape = RoundedCornerShape(24.dp),
-                                        shadowElevation = 12.dp,
+                                        shape = RoundedCornerShape(20.dp),
                                         onClick = { onFileTap(rec, recentFiles) }
                                     ) {
                                         Column(
@@ -2041,7 +2050,7 @@ private fun FilesIndexedListBody(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = formatBytes(rec.file.sizeBytes).uppercase(),
+                                                text = formatBytes(rec.file.sizeBytes),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -2069,10 +2078,10 @@ private fun FilesIndexedListBody(
                                 }
                             }
                             if (customFolders.isEmpty()) {
-                                GlassCard(
+                                ContentSurfaceCard(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(24.dp),
-                                    shadowElevation = 10.dp,
+                                    shape = RoundedCornerShape(20.dp),
+                                    tonalContainer = true,
                                     onClick = onShowNewFolderDialog
                                 ) {
                                     Text(
@@ -2087,14 +2096,13 @@ private fun FilesIndexedListBody(
                                     items(customFolders, key = { "cf_${it.folder.id}" }) { cf ->
                                         val color = Color(cf.folder.colorHex)
                                         val subtitle = if (!cf.folder.linkedPathOrUri.isNullOrBlank()) {
-                                            "LINKED FOLDER"
+                                            "Linked folder"
                                         } else {
-                                            "${cf.itemCount} ITEMS"
+                                            "${cf.itemCount} items"
                                         }
-                                        GlassCard(
+                                        ContentSurfaceCard(
                                             modifier = Modifier.width(166.dp),
-                                            shape = RoundedCornerShape(24.dp),
-                                            shadowElevation = 10.dp,
+                                            shape = RoundedCornerShape(20.dp),
                                             onClick = { onOpenCustomFolder(cf.folder.id) }
                                         ) {
                                             Row(
@@ -2132,9 +2140,10 @@ private fun FilesIndexedListBody(
                 }
             } else if (files.isEmpty()) {
                 item(key = "empty_state", contentType = { "empty" }) {
-                    GlassCard(
+                    ContentSurfaceCard(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                        shape = RoundedCornerShape(40.dp)
+                        shape = RoundedCornerShape(28.dp),
+                        tonalContainer = true
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(26.dp),

@@ -91,6 +91,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -227,15 +228,14 @@ fun BrowserNodeCard(
     else node.fileItem?.file?.category ?: FileCategory.OTHER.name
     val (icon, tint) = categoryVisual(category)
 
-    GlassCard(
+    ContentSurfaceCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .testTag("browser_node_${node.name}"),
         shape = RoundedCornerShape(24.dp),
-        elevated = isSelected,
-        shadowElevation = 10.dp,
-        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else null,
+        selected = isSelected,
+        shadowElevation = 4.dp,
         onClick = onTap,
         onLongClick = onLongPress
     ) {
@@ -249,7 +249,7 @@ fun BrowserNodeCard(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -266,7 +266,8 @@ fun BrowserNodeCard(
                     categoryIcon = icon,
                     tint = tint,
                     isSelected = isSelected,
-                    isEncrypted = false
+                    isEncrypted = false,
+                    cornerRadius = 12.dp
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -346,7 +347,7 @@ fun FileRowCard(
             }
         }
 
-        GlassCard(
+        ContentSurfaceCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(offsetX.value.roundToInt(), 0) }
@@ -381,9 +382,8 @@ fun FileRowCard(
                 }
                 .testTag("file_row_${item.file.displayName}"),
             shape = RoundedCornerShape(24.dp),
-            elevated = isSelected,
-            shadowElevation = 12.dp,
-            tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else null,
+            selected = isSelected,
+            shadowElevation = 4.dp,
             onClick = onTap,
             onLongClick = onLongPress
         ) {
@@ -399,7 +399,8 @@ fun FileRowCard(
                     categoryIcon = icon,
                     tint = tint,
                     isSelected = isSelected,
-                    isEncrypted = item.file.isEncrypted
+                    isEncrypted = item.file.isEncrypted,
+                    cornerRadius = 12.dp
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -435,7 +436,7 @@ fun FileRowCard(
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = tag.name.uppercase(),
+                                        text = tag.name,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = tagColor
                                     )
@@ -448,13 +449,16 @@ fun FileRowCard(
                 if (!isBatchMode) {
                     IconButton(
                         onClick = onStarToggle,
-                        modifier = Modifier.testTag("star_btn_${item.file.displayName}")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("star_btn_${item.file.displayName}")
                     ) {
                         AnimatedContent(
                             targetState = item.file.isStarred,
                             transitionSpec = {
-                                fadeIn(tween(180, easing = AetherMotion.EaseOut)) togetherWith
-                                    fadeOut(tween(140, easing = AetherMotion.EaseOut))
+                                (fadeIn(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)) +
+                                    scaleIn(initialScale = 0.85f, animationSpec = tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut))) togetherWith
+                                    fadeOut(tween(120, easing = AetherMotion.EaseIn))
                             },
                             label = "star_crossfade"
                         ) { starred ->
@@ -481,14 +485,13 @@ fun FileGridTile(
     modifier: Modifier = Modifier
 ) {
     val (icon, tint) = categoryVisual(item.file.category)
-    GlassCard(
+    ContentSurfaceCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("file_grid_${item.file.displayName}"),
         shape = RoundedCornerShape(24.dp),
-        elevated = isSelected,
-        shadowElevation = 12.dp,
-        tintOverride = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else null,
+        selected = isSelected,
+        shadowElevation = 4.dp,
         onClick = onTap,
         onLongClick = onLongPress
     ) {
@@ -509,7 +512,7 @@ fun FileGridTile(
                     isSelected = isSelected,
                     isEncrypted = item.file.isEncrypted,
                     boxSize = 44.dp,
-                    cornerRadius = 14.dp
+                    cornerRadius = 10.dp
                 )
                 if (item.file.isStarred) {
                     Icon(
@@ -1011,15 +1014,25 @@ fun FilePreviewDialog(
                                                             copiedHash = true
                                                         },
                                                         modifier = Modifier
-                                                            .size(36.dp)
+                                                            .minimumInteractiveComponentSize()
                                                             .testTag("copy_sha256_btn")
                                                     ) {
-                                                        Icon(
-                                                            imageVector = if (copiedHash) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                                                            contentDescription = if (copiedHash) "Hash copied" else "Copy SHA-256 hash",
-                                                            tint = if (copiedHash) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
+                                                        AnimatedContent(
+                                                            targetState = copiedHash,
+                                                            transitionSpec = {
+                                                                (fadeIn(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)) +
+                                                                    scaleIn(initialScale = 0.85f, animationSpec = tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut))) togetherWith
+                                                                    fadeOut(tween(120, easing = AetherMotion.EaseIn))
+                                                            },
+                                                            label = "copy_hash_icon_swap"
+                                                        ) { isCopied ->
+                                                            Icon(
+                                                                imageVector = if (isCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                                                contentDescription = if (isCopied) "Hash copied" else "Copy SHA-256 hash",
+                                                                tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
                                                     }
                                                     if (copiedHash) {
                                                         Text(

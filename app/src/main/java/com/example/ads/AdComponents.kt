@@ -40,7 +40,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.ui.components.AetherMotion
-import com.example.ui.components.GlassCard
+import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.theme.LocalLiquidGlass
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
@@ -174,10 +174,8 @@ fun LiquidGlassNativeAdCard(
     val badgeBgArgb = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f).toArgb()
     val borderArgb = glass.glassBorder.toArgb()
 
-    GlassCard(
-        shape = RoundedCornerShape(40.dp),
-        elevated = false,
-        shadowElevation = 14.dp,
+    ContentSurfaceCard(
+        shape = RoundedCornerShape(28.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("native_ad_glass_card")
@@ -224,7 +222,7 @@ fun LiquidGlassNativeAdCard(
 
                 (adView.advertiserView as? TextView)?.apply {
                     val advertiserText = nativeAd.advertiser ?: nativeAd.store ?: "Sponsored"
-                    text = advertiserText.uppercase()
+                    text = advertiserText
                     setTextColor(onSurfaceVarArgb)
                 }
 

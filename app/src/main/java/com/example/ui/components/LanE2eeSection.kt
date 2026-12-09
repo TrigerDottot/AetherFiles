@@ -89,7 +89,7 @@ fun LanE2eeSectionCard(
 ) {
     var showManualFallback by remember { mutableStateOf(false) }
 
-    GlassCard(shape = RoundedCornerShape(40.dp)) {
+    ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -179,7 +179,7 @@ fun LanE2eeSectionCard(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "${prog.currentFileName} • ${prog.peerName}",
+                                text = "${prog.currentFileName} -> ${prog.peerName}",
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -188,12 +188,12 @@ fun LanE2eeSectionCard(
                         prog.matchCode?.let { code ->
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.primary)
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = "CODE $code",
+                                    text = "Code $code",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold
@@ -215,7 +215,7 @@ fun LanE2eeSectionCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val speedLabel = if (prog.bytesPerSecond > 0) " • ${formatBytes(prog.bytesPerSecond)}/s" else ""
+                        val speedLabel = if (prog.bytesPerSecond > 0) " (${formatBytes(prog.bytesPerSecond)}/s)" else ""
                         Text(
                             text = "${formatBytes(prog.bytesTransferred)} / ${formatBytes(prog.totalBytes)}$speedLabel",
                             style = MaterialTheme.typography.labelSmall,
@@ -231,15 +231,15 @@ fun LanE2eeSectionCard(
             // Discovered Nearby Peers
             if (lanState.discoveredPeers.isNotEmpty()) {
                 Text(
-                    text = "NEARBY WIFI PEERS (ONE-TAP MATCH CODE)",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Nearby Wi-Fi peers (one-tap match code)",
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 lanState.discoveredPeers.forEach { peer ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                             .clickable { onSelectPeerForSend(peer) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -276,8 +276,8 @@ fun LanE2eeSectionCard(
             if (trustedPeers.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "TRUSTED DEVICES",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Trusted devices",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(
@@ -296,9 +296,9 @@ fun LanE2eeSectionCard(
                                 trailingIcon = {
                                     IconButton(
                                         onClick = { onRemoveTrustedPeer(trusted.publicKeyFingerprint) },
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(28.dp)
                                     ) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Forget ${trusted.deviceName}", modifier = Modifier.size(14.dp))
+                                        Icon(Icons.Filled.Close, contentDescription = "Forget ${trusted.deviceName}", modifier = Modifier.size(15.dp))
                                     }
                                 },
                                 label = { Text("${trusted.deviceName} (${trusted.publicKeyFingerprint.take(5)})", maxLines = 1) }
@@ -332,8 +332,10 @@ fun LanE2eeSectionCard(
 
             AnimatedVisibility(
                 visible = showManualFallback,
-                enter = fadeIn(tween(AetherMotion.EnterDurationMs)) + expandVertically(),
-                exit = fadeOut(tween(AetherMotion.ExitDurationMs)) + shrinkVertically()
+                enter = fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                    expandVertically(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
+                exit = fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn)) +
+                    shrinkVertically(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn))
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -343,7 +345,7 @@ fun LanE2eeSectionCard(
                     ) {
                         Column {
                             Text(
-                                text = "ENDPOINT: ${lanState.localIp}:${if (lanState.listenPort > 0) lanState.listenPort else "—"}",
+                                text = "Endpoint: ${lanState.localIp}:${if (lanState.listenPort > 0) lanState.listenPort else "—"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -351,7 +353,7 @@ fun LanE2eeSectionCard(
                                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "LEGACY PIN: ${lanState.pairingPin}",
+                                    text = "Legacy PIN: ${lanState.pairingPin}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -553,7 +555,7 @@ fun LegacyLanManualPinDialog(
                     OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.width(88.dp))
                 }
                 OutlinedTextField(value = pin, onValueChange = { pin = it }, label = { Text("Legacy 6-Digit PIN") }, singleLine = true)
-                Text("SELECT FILE", style = MaterialTheme.typography.labelSmall)
+                Text("Select file", style = MaterialTheme.typography.labelMedium)
                 localOnly.take(5).forEach { file ->
                     androidx.compose.material3.FilterChip(
                         selected = selectedFile?.uriString == file.uriString,

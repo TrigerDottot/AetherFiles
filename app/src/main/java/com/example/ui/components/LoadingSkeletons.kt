@@ -27,11 +27,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalLiquidGlass
 
 @Composable
 private fun rememberShimmerBrush(): Brush {
+    val glass = LocalLiquidGlass.current
+    val baseColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+    if (glass.reducedMotion) {
+        return SolidColor(baseColor)
+    }
     val transition = rememberInfiniteTransition(label = "aether_shimmer")
     val progress by transition.animateFloat(
         initialValue = 0f,
@@ -42,7 +49,6 @@ private fun rememberShimmerBrush(): Brush {
         ),
         label = "shimmer_offset"
     )
-    val baseColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
     val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
     return Brush.linearGradient(
         colors = listOf(baseColor, highlightColor, baseColor),
@@ -74,9 +80,9 @@ fun HomeLoadingSkeleton(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Storage ribbon skeleton
-        GlassCard(
+        ContentSurfaceCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(40.dp)
+            shape = RoundedCornerShape(28.dp)
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -100,10 +106,9 @@ fun HomeLoadingSkeleton(modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             repeat(3) {
-                GlassCard(
+                ContentSurfaceCard(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(24.dp),
-                    shadowElevation = 8.dp
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -156,7 +161,7 @@ fun CloudRemoteLoadingSkeleton(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         repeat(4) {
-            GlassCard(shape = RoundedCornerShape(24.dp), shadowElevation = 8.dp) {
+            ContentSurfaceCard(shape = RoundedCornerShape(24.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -197,7 +202,7 @@ fun DashboardLoadingSkeleton(modifier: Modifier = Modifier) {
             .testTag("dashboard_loading_skeleton"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
+        ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -221,7 +226,7 @@ fun DashboardLoadingSkeleton(modifier: Modifier = Modifier) {
                 }
             }
         }
-        GlassCard(shape = RoundedCornerShape(40.dp)) {
+        ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -237,10 +242,7 @@ fun DashboardLoadingSkeleton(modifier: Modifier = Modifier) {
 
 @Composable
 private fun SkeletonFileRow(brush: Brush) {
-    GlassCard(
-        shape = RoundedCornerShape(24.dp),
-        shadowElevation = 6.dp
-    ) {
+    ContentSurfaceCard(shape = RoundedCornerShape(24.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

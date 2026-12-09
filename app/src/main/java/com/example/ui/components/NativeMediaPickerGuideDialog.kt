@@ -176,7 +176,7 @@ fun NativeMediaPickerGuideDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -194,7 +194,7 @@ fun NativeMediaPickerGuideDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
 
-                Text("LIVE SYSTEM CHOOSER TEST", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Live System Chooser Test", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     text = "Launch a real Android chooser below and pick AetherFiles from the list to see how it behaves when another app asks for media.",
                     style = MaterialTheme.typography.bodySmall,

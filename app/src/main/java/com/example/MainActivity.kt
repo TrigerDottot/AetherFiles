@@ -589,8 +589,12 @@ private fun AetherRootShell(
                                         AnimatedContent(
                                             targetState = selected,
                                             transitionSpec = {
-                                                fadeIn(tween(180, easing = AetherMotion.EaseOut)) togetherWith
-                                                    fadeOut(tween(140, easing = AetherMotion.EaseOut))
+                                                (fadeIn(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)) +
+                                                    scaleIn(
+                                                        initialScale = 0.85f,
+                                                        animationSpec = tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)
+                                                    )) togetherWith
+                                                    fadeOut(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseIn))
                                             },
                                             label = "nav_icon_${tab.tag}"
                                         ) { isSel ->
@@ -633,8 +637,12 @@ private fun AetherRootShell(
                                     AnimatedContent(
                                         targetState = selected,
                                         transitionSpec = {
-                                            fadeIn(tween(180, easing = AetherMotion.EaseOut)) togetherWith
-                                                fadeOut(tween(140, easing = AetherMotion.EaseOut))
+                                            (fadeIn(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)) +
+                                                scaleIn(
+                                                    initialScale = 0.85f,
+                                                    animationSpec = tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)
+                                                )) togetherWith
+                                                fadeOut(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseIn))
                                         },
                                         label = "rail_icon_${tab.tag}"
                                     ) { isSel ->

@@ -511,36 +511,43 @@ fun ThemeCustomizerOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             PaletteSwatches.forEach { swatchHex ->
                                 val swatchColor = Color(swatchHex)
                                 val isCurrent = (swatchHex and 0xFFFFFFL) == (currentColorForSlot.toArgb().toLong() and 0xFFFFFFL)
                                 Box(
                                     modifier = Modifier
-                                        .pressScale()
-                                        .size(34.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(swatchColor)
-                                        .border(
-                                            width = if (isCurrent) 2.5.dp else 1.dp,
-                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else glass.glassBorder,
-                                            shape = CircleShape
-                                        )
                                         .clickable { onSetCustomColor(selectedSlot, swatchHex) },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (isCurrent) {
-                                        Icon(
-                                            Icons.Filled.Check,
-                                            contentDescription = "Selected color",
-                                            tint = if (swatchHex == 0xFFFFFFFFL || swatchHex == 0xFFF4F7FAL || swatchHex == 0xFFB7C6C2L) {
-                                                Color.Black
-                                            } else {
-                                                Color.White
-                                            },
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                    Box(
+                                        modifier = Modifier
+                                            .pressScale()
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                            .border(
+                                                width = if (isCurrent) 2.5.dp else 1.dp,
+                                                color = if (isCurrent) MaterialTheme.colorScheme.primary else glass.glassBorder,
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isCurrent) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = "Selected color",
+                                                tint = if (swatchHex == 0xFFFFFFFFL || swatchHex == 0xFFF4F7FAL || swatchHex == 0xFFB7C6C2L) {
+                                                    Color.Black
+                                                } else {
+                                                    Color.White
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

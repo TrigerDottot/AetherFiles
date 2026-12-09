@@ -55,7 +55,7 @@ import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import com.example.ui.components.AetherBrandBadge
 import com.example.ui.components.AetherSwitch
-import com.example.ui.components.GlassCard
+import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.theme.AccentPreset
@@ -156,7 +156,7 @@ fun WorkspaceSettingsScreen(
 
         // Storage Permissions Status Card
         item(key = "permissions_section") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -195,7 +195,7 @@ fun WorkspaceSettingsScreen(
 
         // System File & Media Picker Capability Card
         item(key = "media_picker_section") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -242,7 +242,7 @@ fun WorkspaceSettingsScreen(
 
         // Help Center, Tutorials & Welcome Rundown
         item(key = "help_tutorials_section") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -289,7 +289,7 @@ fun WorkspaceSettingsScreen(
 
         // Theme & Liquid Glass Aesthetics
         item(key = "theme_section") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -364,7 +364,7 @@ fun WorkspaceSettingsScreen(
 
         // Modular Workspace Layout
         item(key = "workspace_layout_section") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -422,7 +422,7 @@ fun WorkspaceSettingsScreen(
 
         // Gesture Shortcuts
         item(key = "gestures_section") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -468,7 +468,7 @@ fun WorkspaceSettingsScreen(
 
         // Home Screen Widget Studio
         item(key = "widget_studio_section") {
-            GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -556,7 +556,7 @@ fun WorkspaceSettingsScreen(
 
         // Legal, EULA & Ad Consent (UMP)
         item(key = "privacy_consent_section") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

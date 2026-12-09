@@ -89,7 +89,7 @@ import com.example.network.RemoteEntry
 import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.AetherSwitch
-import com.example.ui.components.GlassCard
+import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.components.HelpTopicId
 import com.example.ui.components.LanBatchFilePickerDialog
 import com.example.ui.components.LanBatchTarget
@@ -234,7 +234,10 @@ fun ConnectSyncScreen(
 
         if (cloudConnections.isEmpty()) {
             item(key = "cloud_empty") {
-                GlassCard(shape = RoundedCornerShape(24.dp)) {
+                ContentSurfaceCard(
+                    shape = RoundedCornerShape(24.dp),
+                    tonalContainer = true
+                ) {
                     Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("No linked cloud or server endpoints", style = MaterialTheme.typography.titleSmall)
                         Text(
@@ -259,7 +262,7 @@ fun ConnectSyncScreen(
             }
         } else {
             items(cloudConnections, key = { "conn_${it.id}" }) { conn ->
-                GlassCard(shape = RoundedCornerShape(24.dp)) {
+                ContentSurfaceCard(shape = RoundedCornerShape(24.dp)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -341,7 +344,7 @@ fun ConnectSyncScreen(
 
         if (activeRemoteConn != null) {
             item(key = "remote_browser") {
-                GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -373,7 +376,7 @@ fun ConnectSyncScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            text = (if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes)).uppercase(),
+                                            text = if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -412,7 +415,7 @@ fun ConnectSyncScreen(
         }
 
         item(key = "dlna_card") {
-            GlassCard(shape = RoundedCornerShape(40.dp)) {
+            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -486,7 +489,7 @@ fun ConnectSyncScreen(
                     }
                     if (dlnaStatus.isRunning && dlnaStatus.streamUrl.isNotEmpty()) {
                         Text(
-                            text = "UPNP DESCRIPTOR: ${dlnaStatus.streamUrl}",
+                            text = "UPnP descriptor: ${dlnaStatus.streamUrl}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -503,7 +506,7 @@ fun ConnectSyncScreen(
 
         if (transferRecords.isNotEmpty()) {
             item(key = "transfer_log_card") {
-                GlassCard(shape = RoundedCornerShape(32.dp), shadowElevation = 10.dp) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

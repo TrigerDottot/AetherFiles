@@ -253,7 +253,7 @@ fun EncryptedUnlockDialog(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("Decrypted Successfully", style = MaterialTheme.typography.titleLarge)
                                         Text(
-                                            text = "${decoded.displayName} • ${formatBytes(decoded.primaryFile.length())}",
+                                            text = "${decoded.displayName} (${formatBytes(decoded.primaryFile.length())})",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -294,13 +294,13 @@ fun EncryptedUnlockDialog(
                                 if (decoded.extractedFiles.size > 1) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
-                                            text = "CONTAINED FILES (${decoded.extractedFiles.size})",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "Contained files (${decoded.extractedFiles.size})",
+                                            style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         decoded.extractedFiles.take(8).forEach { f ->
                                             Text(
-                                                text = "• ${f.name} (${formatBytes(f.length())})",
+                                                text = "${f.name} (${formatBytes(f.length())})",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis

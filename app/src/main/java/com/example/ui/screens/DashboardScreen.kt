@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,9 +69,9 @@ import com.example.data.repo.FragmentationMetrics
 import com.example.data.repo.IoBenchmarkResult
 import com.example.data.repo.StorageHealthSummary
 import com.example.data.repo.StorageVolumeInfo
+import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.components.FileThumbnailBox
 import com.google.android.gms.ads.nativead.NativeAd
-import com.example.ui.components.GlassCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.SecondaryOutlineButton
@@ -148,7 +149,7 @@ fun DashboardScreen(
             }
         } else {
             item(key = "dash_capacity_donut", contentType = { "dash_health" }) {
-                GlassCard(shape = RoundedCornerShape(40.dp), elevated = true) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -233,7 +234,7 @@ fun DashboardScreen(
 
             // Read / Write Speed Telemetry Chart Card
             item(key = "dash_io_speeds") {
-                GlassCard(shape = RoundedCornerShape(40.dp)) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -325,7 +326,7 @@ fun DashboardScreen(
                         fragmentation.fragmentationPercent <= 55 -> StatusWarning
                         else -> MaterialTheme.colorScheme.primary
                     }
-                    GlassCard(shape = RoundedCornerShape(40.dp)) {
+                    ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -452,7 +453,7 @@ fun DashboardScreen(
             }
 
             item(key = "dash_cat_breakdown") {
-                GlassCard(shape = RoundedCornerShape(40.dp)) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Column(
                         modifier = Modifier.padding(22.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -499,7 +500,7 @@ fun DashboardScreen(
             }
 
             item(key = "dash_volumes_explore") {
-                GlassCard(shape = RoundedCornerShape(40.dp)) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Column(
                         modifier = Modifier.padding(22.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -634,7 +635,7 @@ fun DashboardScreen(
                 contentType = { "dupe_group" }
             ) { group ->
                 val reclaimBytes = group.drop(1).sumOf { it.sizeBytes }
-                GlassCard(shape = RoundedCornerShape(28.dp), shadowElevation = 12.dp) {
+                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -723,7 +724,7 @@ private fun DuplicateCopySideCard(
 ) {
     val (catIcon, catTint) = categoryVisual(copy.category)
     val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(16.dp)
     Column(
         modifier = modifier
             .pressScale(interactionSource = cardInteraction)
@@ -751,7 +752,7 @@ private fun DuplicateCopySideCard(
                 isSelected = false,
                 isEncrypted = copy.isEncrypted,
                 boxSize = 52.dp,
-                cornerRadius = 14.dp
+                cornerRadius = 10.dp
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -789,7 +790,9 @@ private fun DuplicateCopySideCard(
             TextButton(
                 onClick = onRename,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("dupe_rename_${copy.displayName}")
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("dupe_rename_${copy.displayName}")
             ) {
                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
@@ -798,7 +801,9 @@ private fun DuplicateCopySideCard(
             TextButton(
                 onClick = onDelete,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("dupe_delete_${copy.displayName}")
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("dupe_delete_${copy.displayName}")
             ) {
                 Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))

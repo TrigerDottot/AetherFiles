@@ -112,7 +112,7 @@ fun ReactiveFullImage(
                 .align(Alignment.BottomEnd)
                 .padding(10.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
                 .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -122,7 +122,7 @@ fun ReactiveFullImage(
                     modifier = Modifier.size(14.dp),
                     tint = MaterialTheme.colorScheme.onSurface
                 )
-                Text("ZOOM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text("Zoom", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
@@ -262,7 +262,7 @@ fun AudioMiniPlayer(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.AudioFile, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("AUDIO MINI PLAYER", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text("Audio Player", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
                     Text(
                         text = title,
@@ -289,7 +289,7 @@ fun AudioMiniPlayer(
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatDurationMs(positionMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(if (isPrepared) formatDurationMs(durationMs) else "BUFFERING...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (isPrepared) formatDurationMs(durationMs) else "Buffering...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -334,7 +334,7 @@ fun VideoMiniPlayer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
@@ -605,8 +605,8 @@ fun ArchiveInspectorSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isRar) "RAR ARCHIVE" else "ZIP ARCHIVE",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = if (isRar) "RAR Archive" else "ZIP Archive",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text("${entries.size} entry item(s)", style = MaterialTheme.typography.bodySmall)
