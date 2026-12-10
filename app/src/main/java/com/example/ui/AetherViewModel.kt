@@ -315,16 +315,25 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         if (hasLive || snap == null) live else snap.toTags()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val liveCustomFoldersFlow = repo.observeCustomFolders()
-        .onEach { _hasLiveFoldersEmitted.value = true }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val pinnedFolderOrderFlow = preferences
+        .map { it.pinnedFolderOrder }
+        .distinctUntilChanged()
+
+    private val liveCustomFoldersFlow = combine(
+        repo.observeCustomFolders().onEach { _hasLiveFoldersEmitted.value = true },
+        pinnedFolderOrderFlow
+    ) { folders, order ->
+        applyPinnedFolderOrder(folders, order)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val customFolders: StateFlow<List<CustomFolderWithCount>> = combine(
         liveCustomFoldersFlow,
         _homeSnapshot,
-        _hasLiveFoldersEmitted
-    ) { live, snap, hasLive ->
-        if (hasLive || snap == null) live else snap.toCustomFoldersWithCount()
+        _hasLiveFoldersEmitted,
+        pinnedFolderOrderFlow
+    ) { live, snap, hasLive, order ->
+        val base = if (hasLive || snap == null) live else snap.toCustomFoldersWithCount()
+        applyPinnedFolderOrder(base, order)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val liveRecentFilesFlow = repo.observeRecentFiles(10)
@@ -1278,6 +1287,21 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             if (_activeCustomFolderId.value == folderId) _activeCustomFolderId.value = null
             repo.deleteCustomFolder(folderId)
         }
+    }
+
+    fun reorderCustomFolders(orderedIds: List<Long>) {
+        viewModelScope.launch {
+            prefsRepo.setPinnedFolderOrder(orderedIds)
+        }
+    }
+
+    private fun applyPinnedFolderOrder(
+        folders: List<CustomFolderWithCount>,
+        order: List<Long>
+    ): List<CustomFolderWithCount> {
+        if (order.isEmpty() || folders.size <= 1) return folders
+        val rankById = order.withIndex().associate { it.value to it.index }
+        return folders.sortedWith(compareBy { rankById[it.folder.id] ?: Int.MAX_VALUE })
     }
 
     fun openPreviewEntity(entity: IndexedFileEntity, siblings: List<IndexedFileEntity> = emptyList()) {

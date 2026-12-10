@@ -71,12 +71,14 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import dev.chrisbanes.haze.HazeState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -135,6 +137,7 @@ import com.example.ui.theme.AetherFilesTheme
 import com.example.ui.theme.CrystalMotion
 import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.CustomThemeOverrides
+import com.example.ui.theme.LocalHazeState
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalFloatingChrome
 import com.example.ui.theme.pressScale
@@ -234,19 +237,22 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
+            val rootHazeState = remember { HazeState() }
             AetherFilesTheme(
                 themeMode = prefs.themeMode,
                 accentPreset = prefs.accentPreset,
                 glassIntensity = prefs.glassIntensity,
                 customOverrides = customOverrides
             ) {
-                AetherRootShell(
-                    viewModel = viewModel,
-                    widthSizeClass = widthSizeClass,
-                    initialTab = initialTabState,
-                    externalViewUri = externalViewUriState,
-                    onConsumedExternalViewUri = { externalViewUriState = null }
-                )
+                CompositionLocalProvider(LocalHazeState provides rootHazeState) {
+                    AetherRootShell(
+                        viewModel = viewModel,
+                        widthSizeClass = widthSizeClass,
+                        initialTab = initialTabState,
+                        externalViewUri = externalViewUriState,
+                        onConsumedExternalViewUri = { externalViewUriState = null }
+                    )
+                }
             }
         }
     }
@@ -597,6 +603,7 @@ private fun AetherRootShell(
                                 onSelectCategory = viewModel::selectCategory,
                                 onSelectTag = viewModel::selectTagFilter,
                                 onOpenCustomFolder = viewModel::openCustomFolder,
+                                onReorderCustomFolders = viewModel::reorderCustomFolders,
                                 onToggleLayoutMode = {
                                     val next = if (prefs.layoutMode == WorkspaceLayoutMode.LIST)
                                         WorkspaceLayoutMode.GRID else WorkspaceLayoutMode.LIST

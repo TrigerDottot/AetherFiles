@@ -113,18 +113,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.border
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.CustomFolderWithCount
 import com.example.data.db.FileWithTags
@@ -163,6 +167,7 @@ import com.example.ui.components.staggeredEntrance
 import com.example.ui.theme.CrystalMotion
 import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalHazeSource
 import com.example.ui.theme.crystalGroupedSurface
 import com.example.ui.theme.crystalPillSurface
 import com.example.ui.theme.pressScale
@@ -213,6 +218,7 @@ fun FilesDashboardScreen(
     onSelectCategory: (FileCategory?) -> Unit,
     onSelectTag: (Long?) -> Unit,
     onOpenCustomFolder: (Long) -> Unit,
+    onReorderCustomFolders: (List<Long>) -> Unit = {},
     onToggleLayoutMode: () -> Unit,
     onRescan: () -> Unit,
     onLoadMoreFiles: () -> Unit = {},
@@ -471,6 +477,7 @@ fun FilesDashboardScreen(
                     .clipToBounds()
                     .nestedScroll(headerNestedScroll)
             ) {
+                Box(modifier = Modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)) {
                 when {
                     isCloudMode -> {
                         FilesCloudBrowserBody(
@@ -579,6 +586,7 @@ fun FilesDashboardScreen(
                             onSelectSource = onSelectSource,
                             onShowNewFolderDialog = { showNewFolderDialog = true },
                             onOpenCustomFolder = onOpenCustomFolder,
+                            onReorderCustomFolders = onReorderCustomFolders,
                             onImportMediaClick = {
                                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                             },
@@ -592,6 +600,7 @@ fun FilesDashboardScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                }
                 }
 
                 // Floating Frosted Liquid Glass controls drawer smoothly translating over scroll
@@ -1971,6 +1980,7 @@ private fun FilesIndexedListBody(
     onSelectSource: (StorageSource) -> Unit,
     onShowNewFolderDialog: () -> Unit,
     onOpenCustomFolder: (Long) -> Unit,
+    onReorderCustomFolders: (List<Long>) -> Unit = {},
     onImportMediaClick: () -> Unit,
     onImportDocClick: () -> Unit,
     onLoadMoreFiles: () -> Unit,
@@ -2141,7 +2151,16 @@ private fun FilesIndexedListBody(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Custom Folders", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column {
+                                    Text("Custom Folders", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (customFolders.size > 1) {
+                                        Text(
+                                            text = "Hold & drag to reorder pins",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                        )
+                                    }
+                                }
                                 TextButton(onClick = onShowNewFolderDialog) {
                                     Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -2163,37 +2182,73 @@ private fun FilesIndexedListBody(
                                     )
                                 }
                             } else {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    items(customFolders, key = { "cf_${it.folder.id}" }) { cf ->
-                                        val color = Color(cf.folder.colorHex)
-                                        val subtitle = if (!cf.folder.linkedPathOrUri.isNullOrBlank()) {
-                                            "Linked folder"
-                                        } else {
-                                            "${cf.itemCount} items"
+                                val glass = LocalLiquidGlass.current
+                                val haptic = LocalHapticFeedback.current
+                                var orderedFolders by remember(customFolders) { mutableStateOf(customFolders) }
+                                val folderRowState = rememberLazyListState()
+                                val reorderState = rememberReorderableLazyListState(folderRowState) { from, to ->
+                                    orderedFolders = orderedFolders.toMutableList().apply {
+                                        if (from.index in indices && to.index in indices) {
+                                            add(to.index, removeAt(from.index))
                                         }
-                                        ContentSurfaceCard(
-                                            modifier = Modifier.width(166.dp),
-                                            shape = RoundedCornerShape(20.dp),
-                                            onClick = { onOpenCustomFolder(cf.folder.id) }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(14.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                    }
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                LazyRow(
+                                    state = folderRowState,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.testTag("custom_folders_reorder_row")
+                                ) {
+                                    items(orderedFolders, key = { "cf_${it.folder.id}" }) { cf ->
+                                        ReorderableItem(reorderState, key = "cf_${cf.folder.id}") { isDragging ->
+                                            val color = Color(cf.folder.colorHex)
+                                            val subtitle = if (!cf.folder.linkedPathOrUri.isNullOrBlank()) {
+                                                "Linked folder"
+                                            } else {
+                                                "${cf.itemCount} items"
+                                            }
+                                            val dragScale = if (isDragging && !glass.reducedMotion) 1.03f else 1f
+                                            val dragElevation = if (isDragging) 12.dp else 5.dp
+                                            ContentSurfaceCard(
+                                                modifier = Modifier
+                                                    .width(166.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = dragScale
+                                                        scaleY = dragScale
+                                                    }
+                                                    .longPressDraggableHandle(
+                                                        onDragStarted = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        },
+                                                        onDragStopped = {
+                                                            onReorderCustomFolders(orderedFolders.map { it.folder.id })
+                                                        }
+                                                    )
+                                                    .testTag("custom_folder_pin_${cf.folder.id}"),
+                                                shape = RoundedCornerShape(20.dp),
+                                                selected = isDragging,
+                                                shadowElevation = dragElevation,
+                                                onClick = { onOpenCustomFolder(cf.folder.id) }
                                             ) {
-                                                Icon(Icons.Filled.Folder, contentDescription = null, tint = color)
-                                                Spacer(Modifier.width(10.dp))
-                                                Column {
-                                                    Text(
-                                                        text = cf.folder.name,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = subtitle,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
+                                                Row(
+                                                    modifier = Modifier.padding(14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(Icons.Filled.Folder, contentDescription = null, tint = color)
+                                                    Spacer(Modifier.width(10.dp))
+                                                    Column {
+                                                        Text(
+                                                            text = cf.folder.name,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = subtitle,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

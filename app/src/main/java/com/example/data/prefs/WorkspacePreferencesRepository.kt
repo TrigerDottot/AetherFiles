@@ -96,7 +96,8 @@ data class WorkspacePreferences(
     val acceptedLegalVersion: Int = 0,
     val legalAcceptedAtEpochMs: Long = 0L,
     val adAgreementAcknowledged: Boolean = false,
-    val trustedLanPeers: List<TrustedLanPeer> = emptyList()
+    val trustedLanPeers: List<TrustedLanPeer> = emptyList(),
+    val pinnedFolderOrder: List<Long> = emptyList()
 ) {
     val requiresInitialSetupGate: Boolean
         get() = !onboardingCompleted || acceptedLegalVersion < CURRENT_LEGAL_VERSION || !adAgreementAcknowledged
@@ -154,6 +155,7 @@ class WorkspacePreferencesRepository(private val context: Context) {
         val LEGAL_ACCEPTED_AT_MS = longPreferencesKey("legal_accepted_at_ms")
         val AD_AGREEMENT_ACKNOWLEDGED = booleanPreferencesKey("ad_agreement_acknowledged")
         val TRUSTED_LAN_PEERS = stringPreferencesKey("trusted_lan_peers")
+        val PINNED_FOLDER_ORDER = stringPreferencesKey("pinned_folder_order")
     }
 
     val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
@@ -198,7 +200,12 @@ class WorkspacePreferencesRepository(private val context: Context) {
             adAgreementAcknowledged = prefs[Keys.AD_AGREEMENT_ACKNOWLEDGED] ?: false,
             trustedLanPeers = prefs[Keys.TRUSTED_LAN_PEERS]?.let { raw ->
                 runCatching { prefsJson.decodeFromString<List<TrustedLanPeer>>(raw) }.getOrNull()
-            } ?: emptyList()
+            } ?: emptyList(),
+            pinnedFolderOrder = prefs[Keys.PINNED_FOLDER_ORDER]
+                ?.split(',')
+                ?.mapNotNull { it.trim().toLongOrNull() }
+                ?.distinct()
+                ?: emptyList()
         )
     }
 
@@ -386,6 +393,12 @@ class WorkspacePreferencesRepository(private val context: Context) {
             } ?: emptyList()
             val updated = current.filterNot { it.publicKeyFingerprint == fingerprint }
             prefs[Keys.TRUSTED_LAN_PEERS] = prefsJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun setPinnedFolderOrder(orderedIds: List<Long>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PINNED_FOLDER_ORDER] = orderedIds.distinct().joinToString(",")
         }
     }
 }

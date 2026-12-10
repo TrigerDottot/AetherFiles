@@ -108,6 +108,7 @@ import com.example.ui.components.formatBytes
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalHazeSource
 import com.example.ui.theme.crystalGroupedSurface
 import com.google.android.gms.ads.nativead.NativeAd
 
@@ -179,7 +180,7 @@ fun ConnectSyncScreen(
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.fillMaxSize()
+        modifier = modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)
     ) {
         item(key = "connect_header") {
             Column(

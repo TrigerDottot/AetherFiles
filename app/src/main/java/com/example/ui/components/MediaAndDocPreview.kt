@@ -83,6 +83,9 @@ import com.example.ui.theme.GrayGreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
+import me.saket.telephoto.zoomable.rememberZoomableImageState
+import me.saket.telephoto.zoomable.rememberZoomableState
 import java.io.File
 import java.util.Locale
 
@@ -131,8 +134,9 @@ fun ReactiveFullImage(
     }
 
     if (showFullscreen) {
-        var scale by remember { mutableFloatStateOf(1f) }
-        var offset by remember { mutableStateOf(Offset.Zero) }
+        val zoomableState = rememberZoomableState()
+        val imageState = rememberZoomableImageState(zoomableState)
+        var showHud by remember { mutableStateOf(true) }
         Dialog(
             onDismissRequest = { showFullscreen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -140,37 +144,44 @@ fun ReactiveFullImage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.92f))
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (scale * zoom).coerceIn(1f, 5f)
-                            scale = nextScale
-                            offset = if (nextScale > 1f) offset + pan else Offset.Zero
-                        }
-                    }
+                    .background(Color.Black.copy(alpha = 0.94f))
             ) {
-                AsyncImage(
+                ZoomableAsyncImage(
                     model = uri,
+                    state = imageState,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Fit,
+                    onClick = { showHud = !showHud },
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offset.x,
-                            translationY = offset.y
-                        )
+                        .testTag("telephoto_fullscreen_image")
                 )
-                IconButton(
-                    onClick = { showFullscreen = false },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(20.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f))
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close fullscreen", tint = Color.White)
+                if (showHud) {
+                    IconButton(
+                        onClick = { showFullscreen = false },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(20.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .testTag("close_fullscreen_image")
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close fullscreen", tint = Color.White)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 24.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Pinch or double-tap to zoom",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.92f)
+                        )
+                    }
                 }
             }
         }

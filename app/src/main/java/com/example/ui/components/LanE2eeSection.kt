@@ -72,6 +72,8 @@ import com.example.data.prefs.TrustedLanPeer
 import com.example.network.LanPeer
 import com.example.network.LanQrPayload
 import com.example.network.LanTransferState
+import com.example.ui.lumo.components.otptextfield.OutlinedOTPTextField
+import com.example.ui.lumo.components.otptextfield.rememberOtpState
 import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalGroupedSurface
@@ -566,7 +568,20 @@ fun LegacyLanManualPinDialog(
                     OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Peer IP") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.width(88.dp))
                 }
-                OutlinedTextField(value = pin, onValueChange = { pin = it }, label = { Text("Legacy 6-Digit PIN") }, singleLine = true)
+                val otpState = rememberOtpState(length = 6, initialOtp = initialPin)
+                Text("Legacy 6-Digit PIN", style = MaterialTheme.typography.labelMedium)
+                OutlinedOTPTextField(
+                    state = otpState,
+                    autoFocus = false,
+                    onComplete = { pin = it },
+                    modifier = Modifier.testTag("lan_legacy_otp_input")
+                )
+                androidx.compose.runtime.LaunchedEffect(otpState.code) {
+                    val trimmed = otpState.code.filter { it.isDigit() }
+                    if (trimmed.isNotEmpty()) {
+                        pin = trimmed
+                    }
+                }
                 Text("Select file", style = MaterialTheme.typography.labelMedium)
                 localOnly.take(5).forEach { file ->
                     androidx.compose.material3.FilterChip(

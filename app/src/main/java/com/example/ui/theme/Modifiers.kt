@@ -34,6 +34,10 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import org.intellij.lang.annotations.Language
 
@@ -94,9 +98,52 @@ fun Modifier.staggeredEntrance(index: Int): Modifier = composed {
 }
 
 /**
+ * Marks a background canvas or scrollable container as a real-time Haze blur source.
+ */
+fun Modifier.crystalHazeSource(zIndex: Float = 1f): Modifier = composed {
+    val hazeState = LocalHazeState.current
+    val glass = LocalLiquidGlass.current
+    if (hazeState != null && !glass.reducedTransparency) {
+        this.hazeSource(state = hazeState, zIndex = zIndex)
+    } else {
+        this
+    }
+}
+
+private fun GlassIntensity.hazeBlurRadius(): Dp = when (this) {
+    GlassIntensity.SUBTLE -> 12.dp
+    GlassIntensity.FROSTED -> 18.dp
+    GlassIntensity.CRYSTAL -> 24.dp
+}
+
+/**
+ * Applies hardware-accelerated Haze backdrop blur behind translucent Expressive Crystal surfaces.
+ */
+fun Modifier.crystalHazeBackdrop(
+    tintColor: Color,
+    blurRadius: Dp
+): Modifier = composed {
+    val hazeState = LocalHazeState.current
+    val glass = LocalLiquidGlass.current
+    if (hazeState != null && !glass.reducedTransparency) {
+        this.hazeEffect(
+            state = hazeState,
+            style = HazeStyle(
+                backgroundColor = tintColor.copy(alpha = 1f),
+                tint = HazeTint(tintColor),
+                blurRadius = blurRadius,
+                noiseFactor = 0.03f
+            )
+        )
+    } else {
+        this
+    }
+}
+
+/**
  * Translucent Control Layer modifier for floating drawers, bars, and feature glass sheets.
- * Uses [Modifier.drawWithCache] (and AGSL [RuntimeShader] specular sheen on Android 13+)
- * to keep GPU draws smooth without per-frame allocations.
+ * Combines real-time Haze backdrop blurring with [Modifier.drawWithCache] and AGSL
+ * [RuntimeShader] specular sheen on Android 13+ while respecting reduced-transparency mode.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.crystalGlassSurface(
@@ -110,10 +157,19 @@ fun Modifier.crystalGlassSurface(
     onLongClick: (() -> Unit)? = null
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
+    val hazeActive = LocalHazeState.current != null && !glass.reducedTransparency
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    val baseFill = tintOverride ?: if (elevated) glass.glassSurfaceElevated else glass.glassSurface
+    val rawFill = tintOverride ?: if (elevated) glass.glassSurfaceElevated else glass.glassSurface
+    val baseFill = if (hazeActive && tintOverride == null) {
+        rawFill.copy(alpha = (rawFill.alpha * 0.56f).coerceIn(0.30f, 0.72f))
+    } else {
+        rawFill
+    }
+    val hazeTint = (tintOverride ?: rawFill).copy(
+        alpha = if (glass.isDark) 0.52f else 0.54f
+    )
     val mistLayer = if (glass.reducedTransparency || tintOverride != null) Color.Transparent else glass.glassMistTint
     val hoverBoost = if (isHovered && (onClick != null || onLongClick != null)) {
         if (glass.isDark) Color.White.copy(alpha = 0.07f)
@@ -127,7 +183,7 @@ fun Modifier.crystalGlassSurface(
     } else {
         Color.White.copy(alpha = (baseFill.alpha + 0.16f).coerceAtMost(0.95f))
     }
-    val bottomEdge = baseFill.copy(alpha = (baseFill.alpha * 0.90f).coerceAtLeast(if (glass.reducedTransparency) 0.98f else 0.46f))
+    val bottomEdge = baseFill.copy(alpha = (baseFill.alpha * 0.90f).coerceAtLeast(if (glass.reducedTransparency) 0.98f else 0.36f))
     val surfaceBrush = Brush.verticalGradient(
         colors = listOf(
             if (tintOverride != null) baseFill else sheenTop,
@@ -154,6 +210,7 @@ fun Modifier.crystalGlassSurface(
             spotColor = glass.shadowColor
         )
         .clip(shape)
+        .crystalHazeBackdrop(tintColor = hazeTint, blurRadius = glass.intensity.hazeBlurRadius())
         .background(surfaceBrush)
         .then(if (mistLayer != Color.Transparent) Modifier.background(mistLayer) else Modifier)
         .then(if (hoverBoost != Color.Transparent) Modifier.background(hoverBoost) else Modifier)
@@ -327,12 +384,19 @@ fun Modifier.crystalFloatingChrome(
     borderWidth: Dp = 0.85.dp
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
-    val topSheen = if (glass.isDark) {
-        glass.glassSurfaceElevated
-    } else {
-        PureWhite.copy(alpha = if (glass.reducedTransparency) 0.99f else 0.86f)
+    val hazeActive = LocalHazeState.current != null && !glass.reducedTransparency
+    val topSheen = when {
+        glass.reducedTransparency -> glass.glassSurfaceElevated
+        hazeActive -> if (glass.isDark) glass.glassSurfaceElevated.copy(alpha = 0.48f) else PureWhite.copy(alpha = 0.56f)
+        glass.isDark -> glass.glassSurfaceElevated
+        else -> PureWhite.copy(alpha = 0.86f)
     }
-    val bottomSheet = glass.glassSurfaceElevated
+    val bottomSheet = if (hazeActive) {
+        glass.glassSurfaceElevated.copy(alpha = (glass.glassSurfaceElevated.alpha * 0.56f).coerceIn(0.36f, 0.72f))
+    } else {
+        glass.glassSurfaceElevated
+    }
+    val hazeTint = glass.glassSurfaceElevated.copy(alpha = if (glass.isDark) 0.56f else 0.58f)
     this
         .shadow(
             elevation = 10.dp,
@@ -342,6 +406,7 @@ fun Modifier.crystalFloatingChrome(
             spotColor = glass.shadowColor
         )
         .clip(shape)
+        .crystalHazeBackdrop(tintColor = hazeTint, blurRadius = glass.intensity.hazeBlurRadius())
         .background(Brush.verticalGradient(listOf(topSheen, bottomSheet)))
         .border(
             width = borderWidth,

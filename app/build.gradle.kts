@@ -7,6 +7,7 @@ plugins {
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
   alias(libs.plugins.kotlin.serialization)
+  alias(libs.plugins.lumo)
 }
 
 android {
@@ -100,6 +101,7 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
+  implementation(libs.androidx.compose.ui.util)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
@@ -137,6 +139,13 @@ dependencies {
   implementation(libs.user.messaging.platform)
   implementation(libs.zip4j)
   implementation(libs.zxing.core)
+  implementation(libs.haze)
+  implementation(libs.haze.materials)
+  implementation(libs.compose.shimmer)
+  implementation(libs.telephoto.zoomable.coil)
+  implementation(libs.reorderable)
+  implementation(libs.vico.compose.m3)
+  implementation(libs.nomanr.composables)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

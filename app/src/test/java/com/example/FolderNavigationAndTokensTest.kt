@@ -2,24 +2,40 @@ package com.example
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import com.example.data.db.CustomFolderEntity
+import com.example.data.db.CustomFolderWithCount
 import com.example.data.prefs.WorkspacePreferences
 import com.example.data.repo.BrowserNode
+import com.example.data.repo.IoBenchmarkResult
+import com.example.data.repo.StorageHealthSummary
 import com.example.ui.BrowseCrumb
 import com.example.ui.StorageSource
 import com.example.ui.components.CrystalAccordionSection
+import com.example.ui.components.DashboardLoadingSkeleton
+import com.example.ui.components.HomeLoadingSkeleton
+import com.example.ui.lumo.CrystalLumoTheme
+import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FilesDashboardScreen
 import com.example.ui.theme.AetherFilesTheme
 import com.example.ui.theme.CatArchives
@@ -34,6 +50,7 @@ import com.example.ui.theme.CrystalFrostWhite
 import com.example.ui.theme.CrystalInk
 import com.example.ui.theme.CrystalInkMuted
 import com.example.ui.theme.CrystalTeal
+import com.example.ui.theme.CustomThemeOverrides
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SkyMist
@@ -42,6 +59,7 @@ import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.wcagContrastRatio
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -89,6 +107,37 @@ class FolderNavigationAndTokensTest {
         }
         composeRule.waitForIdle()
         assertTrue(checkedSurfaceSeparation)
+    }
+
+    @Test
+    fun lumoCrystalBridgeMatchesMaterialThemeAndCustomOverrides() {
+        val customPrimary = Color(0xFF1D4ED8)
+        val customBg = Color(0xFF0F172A)
+        val customText = Color(0xFFF8FAFC)
+        var verifiedDarkBridge = false
+
+        composeRule.setContent {
+            AetherFilesTheme(
+                themeMode = ThemeMode.DARK,
+                customOverrides = CustomThemeOverrides(
+                    backgroundColor = customBg,
+                    primaryColor = customPrimary,
+                    textColor = customText
+                )
+            ) {
+                val lumoColors = CrystalLumoTheme.colors
+                val materialScheme = MaterialTheme.colorScheme
+                assertEquals(materialScheme.primary, lumoColors.primary)
+                assertEquals(materialScheme.background, lumoColors.background)
+                assertEquals(materialScheme.onSurface, lumoColors.text)
+                assertEquals(customPrimary, lumoColors.primary)
+                assertEquals(customBg, lumoColors.background)
+                assertEquals(customText, lumoColors.text)
+                verifiedDarkBridge = true
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(verifiedDarkBridge)
     }
 
     @Test
@@ -249,5 +298,151 @@ class FolderNavigationAndTokensTest {
         composeRule.onNodeWithTag("test_accordion_header").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Expanded diagnostics").assertIsDisplayed()
+    }
+
+    @Test
+    fun loadingSkeletonsRenderWithComposeShimmerTags() {
+        composeRule.setContent {
+            AetherFilesTheme(themeMode = ThemeMode.LIGHT) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    HomeLoadingSkeleton()
+                    DashboardLoadingSkeleton()
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_loading_skeleton")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_loading_skeleton")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun customFoldersModuleRendersReorderablePinsRow() {
+        val sampleFolders = listOf(
+            CustomFolderWithCount(
+                folder = CustomFolderEntity(id = 11L, name = "Receipts", iconKey = "folder", colorHex = 0xFF38BDF8),
+                itemCount = 4
+            ),
+            CustomFolderWithCount(
+                folder = CustomFolderEntity(id = 22L, name = "Designs", iconKey = "folder", colorHex = 0xFFA78BFA),
+                itemCount = 9
+            )
+        )
+
+        composeRule.setContent {
+            AetherFilesTheme(themeMode = ThemeMode.LIGHT) {
+                FilesDashboardScreen(
+                    files = emptyList(),
+                    recentFiles = emptyList(),
+                    tags = emptyList(),
+                    customFolders = sampleFolders,
+                    activeCustomFolderId = null,
+                    activeSource = StorageSource.AllIndexed,
+                    mountedRoots = emptyList(),
+                    cloudConnections = emptyList(),
+                    browseTrail = emptyList(),
+                    browserNodes = emptyList(),
+                    isDirectoryLoading = false,
+                    existingDeviceFolders = emptyList(),
+                    activeRemoteConn = null,
+                    remoteEntries = emptyList(),
+                    isRemoteLoading = false,
+                    selectedUris = emptySet(),
+                    searchQuery = "",
+                    selectedCategory = null,
+                    selectedTagId = null,
+                    preferences = WorkspacePreferences(showStorageBanner = false, showRecentModule = false),
+                    storageHealth = null,
+                    hasAllFilesPermission = true,
+                    onPermissionRefresh = {},
+                    onDismissPermissionRundown = {},
+                    onSelectSource = {},
+                    onNavigateIntoFolder = {},
+                    onNavigateToCrumb = {},
+                    onNavigateUp = { false },
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onSelectTag = {},
+                    onOpenCustomFolder = {},
+                    onToggleLayoutMode = {},
+                    onRescan = {},
+                    onFileTap = { _, _ -> },
+                    onFileLongPress = {},
+                    onToggleStar = {},
+                    onEncryptFile = {},
+                    onImportMediaUri = {},
+                    onImportDocumentUri = {},
+                    onExploreSafUri = {},
+                    onCreateDirectory = {},
+                    onCreateDocument = { _, _ -> },
+                    onCreateCustomFolder = { _, _, _ -> },
+                    onLinkSafCustomFolder = {},
+                    onCreateTag = { _, _ -> },
+                    onAssignTagToFile = { _, _, _ -> },
+                    onDownloadRemoteEntry = {},
+                    onSelectAll = {},
+                    onClearSelection = {},
+                    onBatchTag = {},
+                    onBatchAddToFolder = {},
+                    onBatchZip = { _, _ -> },
+                    onBatchEncrypt = {},
+                    onBatchDelete = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("custom_folders_reorder_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("custom_folder_pin_11").assertIsDisplayed()
+        composeRule.onNodeWithTag("custom_folder_pin_22").assertIsDisplayed()
+    }
+
+    @Test
+    fun dashboardScreenRendersVicoIoTelemetryChartWhenExpanded() {
+        val health = StorageHealthSummary(
+            totalDeviceBytes = 128_000_000_000L,
+            availableDeviceBytes = 48_000_000_000L,
+            usedDeviceBytes = 80_000_000_000L,
+            usedPercent = 62,
+            workspaceBytes = 256_000_000L,
+            vaultBytes = 12_000_000L,
+            duplicateReclaimableBytes = 0L,
+            duplicateGroupCount = 0,
+            healthStatus = "Optimal",
+            categoryStats = emptyList(),
+            volumes = emptyList()
+        )
+        val ioHistory = listOf(
+            IoBenchmarkResult(timestamp = 1000L, writeSpeedMbPs = 180f, readSpeedMbPs = 420f, randomAccessLatencyMs = 0.16f),
+            IoBenchmarkResult(timestamp = 2000L, writeSpeedMbPs = 210f, readSpeedMbPs = 460f, randomAccessLatencyMs = 0.14f)
+        )
+
+        composeRule.setContent {
+            AetherFilesTheme(themeMode = ThemeMode.LIGHT) {
+                DashboardScreen(
+                    health = health,
+                    ioHistory = ioHistory,
+                    isBenchmarkRunning = false,
+                    fragmentation = null,
+                    duplicates = emptyList(),
+                    onRunBenchmark = {},
+                    onDeduplicateGroup = {},
+                    onExploreVolume = {},
+                    onExploreSafUri = {},
+                    onUnmountExternalTree = {},
+                    modifier = Modifier.testTag("dashboard_lazy_list")
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dashboard_lazy_list").performScrollToNode(hasTestTag("vico_io_telemetry_chart"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vico_io_telemetry_chart").assertIsDisplayed()
     }
 }

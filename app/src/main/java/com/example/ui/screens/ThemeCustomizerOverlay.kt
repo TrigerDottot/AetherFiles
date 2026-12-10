@@ -51,11 +51,11 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.ui.lumo.components.Slider
+import com.example.ui.lumo.components.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -664,7 +664,8 @@ private fun RgbChannelSlider(
             onValueChange = onChange,
             colors = SliderDefaults.colors(
                 thumbColor = trackColor,
-                activeTrackColor = trackColor
+                activeTrackColor = trackColor,
+                inactiveTrackColor = trackColor.copy(alpha = 0.22f)
             ),
             modifier = Modifier
                 .weight(1f)

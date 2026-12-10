@@ -44,9 +44,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.example.ui.lumo.components.Accordion
+import com.example.ui.lumo.components.Switch as LumoSwitch
+import com.example.ui.lumo.components.rememberAccordionState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +89,7 @@ import com.example.ui.theme.SoftLavender
 import com.example.ui.theme.crystalCardSurface
 import com.example.ui.theme.crystalGlassSurface
 import com.example.ui.theme.crystalGroupedSurface
+import com.example.ui.theme.crystalHazeSource
 import com.example.ui.theme.pressScale as themePressScale
 import com.example.ui.theme.staggeredEntrance as themeStaggeredEntrance
 import org.intellij.lang.annotations.Language
@@ -175,7 +178,7 @@ fun AetherSwitch(
             animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
         )
     }
-    Switch(
+    LumoSwitch(
         checked = checked,
         onCheckedChange = onCheckedChange,
         enabled = enabled,
@@ -208,29 +211,40 @@ fun LiquidGlassBackground(
         else -> Color(0xFFEDF6FA)
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val baseBrush = Brush.linearGradient(colors = listOf(bgColor, midTone, lowerTone))
-                if (glass.reducedTransparency) {
-                    onDrawBehind {
-                        drawRect(brush = baseBrush)
-                    }
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val shader = runCatching { RuntimeShader(LIQUID_CAUSTICS_AGSL) }.getOrNull()
-                    if (shader != null) {
-                        val w = size.width.coerceAtLeast(1f)
-                        val h = size.height.coerceAtLeast(1f)
-                        shader.setFloatUniform("uResolution", w, h)
-                        shader.setFloatUniform("uMint", CrystalMint.red, CrystalMint.green, CrystalMint.blue, 1f)
-                        shader.setFloatUniform("uLavender", SoftLavender.red, SoftLavender.green, SoftLavender.blue, 1f)
-                        shader.setFloatUniform("uCoral", PastelCoral.red, PastelCoral.green, PastelCoral.blue, 1f)
-                        shader.setFloatUniform("uAlphaScale", if (glass.isDark) 0.34f else 0.92f)
-                        val shaderBrush = ShaderBrush(shader)
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .crystalHazeSource(zIndex = 0f)
+                .drawWithCache {
+                    val baseBrush = Brush.linearGradient(colors = listOf(bgColor, midTone, lowerTone))
+                    if (glass.reducedTransparency) {
                         onDrawBehind {
                             drawRect(brush = baseBrush)
-                            drawRect(brush = shaderBrush)
+                        }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val shader = runCatching { RuntimeShader(LIQUID_CAUSTICS_AGSL) }.getOrNull()
+                        if (shader != null) {
+                            val w = size.width.coerceAtLeast(1f)
+                            val h = size.height.coerceAtLeast(1f)
+                            shader.setFloatUniform("uResolution", w, h)
+                            shader.setFloatUniform("uMint", CrystalMint.red, CrystalMint.green, CrystalMint.blue, 1f)
+                            shader.setFloatUniform("uLavender", SoftLavender.red, SoftLavender.green, SoftLavender.blue, 1f)
+                            shader.setFloatUniform("uCoral", PastelCoral.red, PastelCoral.green, PastelCoral.blue, 1f)
+                            shader.setFloatUniform("uAlphaScale", if (glass.isDark) 0.34f else 0.92f)
+                            val shaderBrush = ShaderBrush(shader)
+                            onDrawBehind {
+                                drawRect(brush = baseBrush)
+                                drawRect(brush = shaderBrush)
+                            }
+                        } else {
+                            val orbs = createBackdropOrbBrushes(size.width, size.height, glass.isDark)
+                            onDrawBehind {
+                                drawRect(brush = baseBrush)
+                                orbs.forEach { (brush, center, radius) ->
+                                    drawCircle(brush = brush, radius = radius, center = center)
+                                }
+                            }
                         }
                     } else {
                         val orbs = createBackdropOrbBrushes(size.width, size.height, glass.isDark)
@@ -241,17 +255,8 @@ fun LiquidGlassBackground(
                             }
                         }
                     }
-                } else {
-                    val orbs = createBackdropOrbBrushes(size.width, size.height, glass.isDark)
-                    onDrawBehind {
-                        drawRect(brush = baseBrush)
-                        orbs.forEach { (brush, center, radius) ->
-                            drawCircle(brush = brush, radius = radius, center = center)
-                        }
-                    }
                 }
-            }
-    ) {
+        )
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
             content()
         }
@@ -400,105 +405,92 @@ fun CrystalAccordionSection(
         label = "accordion_chevron"
     )
 
-    Column(
+    val accordionState = rememberAccordionState(
+        expanded = expanded,
+        onExpandedChange = { onToggle() }
+    )
+    val accordionShape = RoundedCornerShape(CrystalRadii.input)
+
+    Accordion(
         modifier = modifier
             .fillMaxWidth()
-            .crystalGroupedSurface(shape = RoundedCornerShape(CrystalRadii.input)),
-        verticalArrangement = Arrangement.spacedBy(0.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(CrystalRadii.input))
-                .clickable(onClick = onToggle)
-                .padding(horizontal = CrystalSpacing.md, vertical = 10.dp)
-                .then(if (headerTag != null) Modifier.testTag(headerTag) else Modifier),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            .crystalGroupedSurface(shape = accordionShape),
+        headerModifier = Modifier
+            .clip(accordionShape)
+            .then(if (headerTag != null) Modifier.testTag(headerTag) else Modifier),
+        state = accordionState,
+        animate = !glass.reducedMotion,
+        headerContent = {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = CrystalSpacing.md, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (leadingIcon != null) {
-                    Icon(
-                        imageVector = leadingIcon,
-                        contentDescription = null,
-                        tint = glass.customIconTint ?: MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!subtitle.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (leadingIcon != null) {
+                        Icon(
+                            imageVector = leadingIcon,
+                            contentDescription = null,
+                            tint = glass.customIconTint ?: MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (!badgeText.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(CrystalRadii.pill))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!badgeText.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(CrystalRadii.pill))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
+                    Icon(
+                        imageVector = Icons.Filled.ExpandMore,
+                        contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
+                    )
                 }
-                Icon(
-                    imageVector = Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation }
-                )
             }
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = if (glass.reducedMotion) fadeIn(tween(0)) else (
-                fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
-                    expandVertically(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    )
-                ),
-            exit = if (glass.reducedMotion) fadeOut(tween(0)) else (
-                fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn)) +
-                    shrinkVertically(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    )
-                )
-        ) {
+        },
+        bodyContent = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -507,7 +499,7 @@ fun CrystalAccordionSection(
                 content = content
             )
         }
-    }
+    )
 }
 
 @Composable

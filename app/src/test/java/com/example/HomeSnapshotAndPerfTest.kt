@@ -16,6 +16,7 @@ import com.example.data.mime.MimeDetector
 import com.example.data.prefs.HomeScreenSnapshot
 import com.example.data.prefs.HomeScreenSnapshotCache
 import com.example.data.prefs.WorkspacePreferences
+import com.example.data.prefs.WorkspacePreferencesRepository
 import com.example.data.repo.FileRepository
 import com.example.data.repo.StorageHealthSummary
 import com.example.ui.theme.AccentPreset
@@ -276,6 +277,15 @@ class HomeSnapshotAndPerfTest {
         val defaults = WorkspacePreferences()
         assertEquals(AccentPreset.EXPRESSIVE_CRYSTAL, defaults.accentPreset)
         assertEquals(GlassIntensity.CRYSTAL, defaults.glassIntensity)
+    }
+
+    @Test
+    fun pinnedFolderOrderPersistsAcrossPreferencesRepository() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsRepo = WorkspacePreferencesRepository(context)
+        prefsRepo.setPinnedFolderOrder(listOf(3L, 1L, 2L))
+        val updated = prefsRepo.preferences.first()
+        assertEquals(listOf(3L, 1L, 2L), updated.pinnedFolderOrder)
     }
 
     @Test

@@ -64,6 +64,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.lumo.components.Tooltip
+import com.example.ui.lumo.components.TooltipBox
+import com.example.ui.lumo.components.rememberTooltipState
 import com.example.ui.theme.LocalLiquidGlass
 import kotlinx.coroutines.delay
 
@@ -209,18 +212,32 @@ fun AetherInfoTooltipButton(
     val topic = remember(topicId) { AetherHelpCatalog.first { it.id == topicId } }
     val glass = LocalLiquidGlass.current
 
-    IconButton(
-        onClick = { showPopover = true },
+    TooltipBox(
+        tooltip = {
+            Tooltip(containerColor = glass.glassSurfaceElevated) {
+                Text(
+                    text = topic.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        },
+        state = rememberTooltipState(),
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .testTag("tooltip_${topicId.name.lowercase()}")
     ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-            contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(19.dp)
-        )
+        IconButton(
+            onClick = { showPopover = true },
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("tooltip_${topicId.name.lowercase()}")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(19.dp)
+            )
+        }
     }
 
     if (showPopover) {

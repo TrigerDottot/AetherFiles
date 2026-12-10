@@ -35,8 +35,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import com.example.ui.lumo.components.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -61,6 +61,7 @@ import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.GlassIntensity
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.crystalHazeSource
 import com.example.widget.AetherWidgetReceiver
 import kotlin.math.roundToInt
 
@@ -128,7 +129,7 @@ fun WorkspaceSettingsScreen(
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.fillMaxSize()
+        modifier = modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)
     ) {
         item(key = "settings_header") {
             Row(

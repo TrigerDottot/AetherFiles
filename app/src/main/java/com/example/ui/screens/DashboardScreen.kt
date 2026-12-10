@@ -64,9 +64,32 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLabelComponent
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberStart
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
+import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
+import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
+import com.patrykandpatrick.vico.compose.common.component.rememberShapeComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
+import com.patrykandpatrick.vico.compose.common.fill
+import com.patrykandpatrick.vico.compose.common.shader.verticalGradient
+import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
+import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
+import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
+import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModelProducer
+import com.patrykandpatrick.vico.core.cartesian.data.lineSeries
+import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.core.common.Insets
+import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
+import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import com.example.ads.LiquidGlassNativeAdCard
 import com.example.data.db.IndexedFileEntity
 import com.example.data.repo.DefragmentationResult
@@ -93,6 +116,7 @@ import com.example.ui.theme.GrayGreen
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.crystalGroupedSurface
+import com.example.ui.theme.crystalHazeSource
 import com.google.android.gms.ads.nativead.NativeAd
 import java.util.Locale
 import kotlin.math.PI
@@ -141,7 +165,7 @@ fun DashboardScreen(
     LazyColumn(
         contentPadding = PaddingValues(CrystalSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.fillMaxSize()
+        modifier = modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)
     ) {
         item(key = "dash_header", contentType = { "dash_header" }) {
             Column(
@@ -965,8 +989,8 @@ private fun TelemetryStatColumn(
 }
 
 /**
- * Custom GPU-cached I/O speed chart rendered via [Modifier.drawWithCache] with smooth
- * cubic Bezier curves, translucent area gradients, horizontal gridlines, and endpoint markers.
+ * Interactive Material 3 telemetry chart powered by **Vico** (`compose-m3`), supporting
+ * dual Read/Write MB/s gradient curves, axis ticks, and touch-to-scrub marker tooltips.
  */
 @Composable
 private fun IoThroughputChart(
@@ -975,108 +999,117 @@ private fun IoThroughputChart(
     writeColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val glass = LocalLiquidGlass.current
     val peakMbps = remember(history) {
         history.maxOfOrNull { maxOf(it.readSpeedMbPs, it.writeSpeedMbPs) } ?: 0f
     }
+    val modelProducer = remember { CartesianChartModelProducer() }
+    val chartPoints = remember(history) {
+        if (history.size == 1) listOf(history.first(), history.first()) else history
+    }
+
+    LaunchedEffect(chartPoints) {
+        if (chartPoints.isNotEmpty()) {
+            modelProducer.runTransaction {
+                lineSeries {
+                    series(chartPoints.map { it.readSpeedMbPs })
+                    series(chartPoints.map { it.writeSpeedMbPs })
+                }
+            }
+        }
+    }
+
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val padH = 10.dp.toPx()
-                    val padX = 6.dp.toPx()
-                    val chartW = (w - padX * 2).coerceAtLeast(10f)
-                    val chartH = (h - padH * 2).coerceAtLeast(10f)
-                    val gridColor = GrayGreen.copy(alpha = 0.22f)
-                    val strokePx = 2.75.dp.toPx()
-                    val pointRadiusPx = 3.75.dp.toPx()
-                    val haloRadiusPx = 6.5.dp.toPx()
-
-                    if (history.isEmpty()) {
-                        onDrawBehind {
-                            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
-                                val y = padH + chartH * frac
-                                drawLine(gridColor, Offset(padX, y), Offset(w - padX, y), strokeWidth = 1.dp.toPx())
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            if (history.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val gridColor = GrayGreen.copy(alpha = 0.22f)
+                            val padX = 6.dp.toPx()
+                            val padH = 10.dp.toPx()
+                            val chartH = (size.height - padH * 2).coerceAtLeast(10f)
+                            onDrawBehind {
+                                listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
+                                    val y = padH + chartH * frac
+                                    drawLine(
+                                        gridColor,
+                                        Offset(padX, y),
+                                        Offset(size.width - padX, y),
+                                        strokeWidth = 1.dp.toPx()
+                                    )
+                                }
                             }
-                        }
-                    } else {
-                        val points = if (history.size == 1) listOf(history.first(), history.first()) else history
-                        val maxSpeed = points.maxOf { maxOf(it.readSpeedMbPs, it.writeSpeedMbPs) }.coerceAtLeast(50f)
-                        val stepX = if (points.size > 1) chartW / (points.size - 1) else chartW
-
-                        val readOffsets = points.mapIndexed { idx, sample ->
-                            val x = padX + idx * stepX
-                            val ratio = (sample.readSpeedMbPs / maxSpeed).coerceIn(0.05f, 1f)
-                            Offset(x, padH + chartH * (1f - ratio))
-                        }
-                        val writeOffsets = points.mapIndexed { idx, sample ->
-                            val x = padX + idx * stepX
-                            val ratio = (sample.writeSpeedMbPs / maxSpeed).coerceIn(0.05f, 1f)
-                            Offset(x, padH + chartH * (1f - ratio))
-                        }
-
-                        fun buildSmoothCubicPath(pts: List<Offset>): Path = Path().apply {
-                            if (pts.isEmpty()) return@apply
-                            moveTo(pts.first().x, pts.first().y)
-                            for (i in 1 until pts.size) {
-                                val prev = pts[i - 1]
-                                val curr = pts[i]
-                                val midX = (prev.x + curr.x) / 2f
-                                cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
-                            }
-                        }
-
-                        val readPath = buildSmoothCubicPath(readOffsets)
-                        val writePath = buildSmoothCubicPath(writeOffsets)
-                        val readArea = Path().apply {
-                            addPath(readPath)
-                            lineTo(readOffsets.last().x, padH + chartH)
-                            lineTo(readOffsets.first().x, padH + chartH)
-                            close()
-                        }
-                        val writeArea = Path().apply {
-                            addPath(writePath)
-                            lineTo(writeOffsets.last().x, padH + chartH)
-                            lineTo(writeOffsets.first().x, padH + chartH)
-                            close()
-                        }
-                        val readFill = Brush.verticalGradient(
-                            colors = listOf(readColor.copy(alpha = 0.22f), Color.Transparent),
-                            startY = padH,
-                            endY = padH + chartH
-                        )
-                        val writeFill = Brush.verticalGradient(
-                            colors = listOf(writeColor.copy(alpha = 0.14f), Color.Transparent),
-                            startY = padH,
-                            endY = padH + chartH
-                        )
-                        val curveStroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-                        onDrawBehind {
-                            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
-                                val y = padH + chartH * frac
-                                drawLine(gridColor, Offset(padX, y), Offset(w - padX, y), strokeWidth = 1.dp.toPx())
-                            }
-                            drawPath(path = readArea, brush = readFill)
-                            drawPath(path = writeArea, brush = writeFill)
-                            drawPath(path = readPath, color = readColor, style = curveStroke)
-                            drawPath(path = writePath, color = writeColor, style = curveStroke)
-
-                            readOffsets.forEach { pt ->
-                                drawCircle(color = readColor.copy(alpha = 0.20f), radius = haloRadiusPx, center = pt)
-                                drawCircle(color = readColor, radius = pointRadiusPx, center = pt)
-                            }
-                            writeOffsets.forEach { pt ->
-                                drawCircle(color = writeColor.copy(alpha = 0.20f), radius = haloRadiusPx, center = pt)
-                                drawCircle(color = writeColor, radius = pointRadiusPx, center = pt)
-                            }
-                        }
-                    }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Tap Test I/O to capture throughput telemetry",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-        )
+            } else {
+                val readGradient = remember(readColor) {
+                    ShaderProvider.verticalGradient(
+                        intArrayOf(readColor.copy(alpha = 0.28f).toArgb(), Color.Transparent.toArgb())
+                    )
+                }
+                val writeGradient = remember(writeColor) {
+                    ShaderProvider.verticalGradient(
+                        intArrayOf(writeColor.copy(alpha = 0.18f).toArgb(), Color.Transparent.toArgb())
+                    )
+                }
+                val axisLabel = rememberAxisLabelComponent(
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val marker = rememberDefaultCartesianMarker(
+                    label = rememberTextComponent(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        background = rememberShapeComponent(
+                            fill = fill(glass.glassSurfaceElevated),
+                            shape = CorneredShape.Pill
+                        ),
+                        padding = Insets(horizontalDp = 10f, verticalDp = 4f)
+                    )
+                )
+
+                ProvideVicoTheme(rememberM3VicoTheme()) {
+                    CartesianChartHost(
+                        chart = rememberCartesianChart(
+                            rememberLineCartesianLayer(
+                                lineProvider = LineCartesianLayer.LineProvider.series(
+                                    LineCartesianLayer.rememberLine(
+                                        fill = LineCartesianLayer.LineFill.single(fill(readColor)),
+                                        areaFill = LineCartesianLayer.AreaFill.single(fill(readGradient))
+                                    ),
+                                    LineCartesianLayer.rememberLine(
+                                        fill = LineCartesianLayer.LineFill.single(fill(writeColor)),
+                                        areaFill = LineCartesianLayer.AreaFill.single(fill(writeGradient))
+                                    )
+                                )
+                            ),
+                            startAxis = VerticalAxis.rememberStart(label = axisLabel),
+                            bottomAxis = HorizontalAxis.rememberBottom(
+                                label = axisLabel,
+                                valueFormatter = { _, value, _ -> "#${value.toInt() + 1}" }
+                            ),
+                            marker = marker
+                        ),
+                        modelProducer = modelProducer,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("vico_io_telemetry_chart")
+                    )
+                }
+            }
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically) {

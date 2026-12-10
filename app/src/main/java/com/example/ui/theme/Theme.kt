@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ui.lumo.ProvideCrystalLumoTokens
+import dev.chrisbanes.haze.HazeState
 
 enum class AccentPreset(val label: String) {
     EXPRESSIVE_CRYSTAL("Expressive Crystal"),
@@ -109,6 +111,12 @@ val LocalLiquidGlass = staticCompositionLocalOf {
         intensity = GlassIntensity.CRYSTAL
     )
 }
+
+/**
+ * Provides the shared [HazeState] so floating Expressive Crystal chrome layers can apply
+ * real-time backdrop blurring over scrolling content and caustic backgrounds.
+ */
+val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(CrystalRadii.badge),
@@ -404,8 +412,9 @@ fun AetherFilesTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AppTypography,
-            shapes = AppShapes,
-            content = content
-        )
+            shapes = AppShapes
+        ) {
+            ProvideCrystalLumoTokens(content = content)
+        }
     }
 }

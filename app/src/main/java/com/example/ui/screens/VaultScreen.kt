@@ -67,6 +67,7 @@ import com.example.ui.components.launchVaultBiometricPrompt
 import com.example.ui.components.queryBiometricCapability
 import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalHazeSource
 
 @Composable
 fun VaultScreen(
@@ -137,7 +138,7 @@ fun VaultScreen(
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.fillMaxSize()
+        modifier = modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)
     ) {
         item(key = "vault_header") {
             Row(
