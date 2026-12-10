@@ -61,6 +61,10 @@ class AetherWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = AetherWidget()
 }
 
+/**
+ * Jetpack Glance home-screen widget displaying filtered recent files from Room alongside
+ * a live device storage health bar and quick deep-links back into [MainActivity].
+ */
 class AetherWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {

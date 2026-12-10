@@ -14,6 +14,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
 
+/**
+ * Application entry point and lightweight service locator for AetherFiles.
+ *
+ * Initializes the Room [AetherDatabase], [FileRepository], [WorkspacePreferencesRepository],
+ * [RemoteStorageService], [LanTransferManager], and [AdMobCoordinator], and schedules
+ * periodic cloud synchronization via [CloudSyncWorker] on a background dispatcher.
+ */
 class AetherFilesApp : Application() {
     private val appBackgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,11 +58,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.abs
 import com.example.ads.AdsConsentUiState
 import com.example.data.prefs.CURRENT_LEGAL_VERSION
 import com.example.ui.components.AetherBrandBadge
@@ -178,23 +184,43 @@ fun OnboardingAndLegalScreen(
                 }
             }
 
-            // Pager Content
+            val glass = LocalLiquidGlass.current
+
+            // Pager Content with launcher-style scrubbable depth/scale/parallax
             HorizontalPager(
                 state = pagerState,
+                pageSpacing = 12.dp,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(vertical = 12.dp)
             ) { page ->
-                if (page < WelcomeSlides.size) {
-                    WelcomeSlideCard(slide = WelcomeSlides[page])
-                } else {
-                    LegalAgreementPage(
-                        agreedToTerms = agreedToTerms,
-                        onAgreedChange = { agreedToTerms = it },
-                        adsConsentState = adsConsentState,
-                        onManageAdPrivacy = onManageAdPrivacy
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (!glass.reducedMotion) {
+                                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                    .coerceIn(-1f, 1f)
+                                val absOffset = abs(pageOffset)
+                                val scale = 1f - (absOffset * 0.08f)
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = (1f - absOffset * 0.36f).coerceIn(0.60f, 1f)
+                                translationX = pageOffset * size.width * 0.06f
+                            }
+                        }
+                ) {
+                    if (page < WelcomeSlides.size) {
+                        WelcomeSlideCard(slide = WelcomeSlides[page])
+                    } else {
+                        LegalAgreementPage(
+                            agreedToTerms = agreedToTerms,
+                            onAgreedChange = { agreedToTerms = it },
+                            adsConsentState = adsConsentState,
+                            onManageAdPrivacy = onManageAdPrivacy
+                        )
+                    }
                 }
             }
 
@@ -210,10 +236,18 @@ fun OnboardingAndLegalScreen(
                 ) {
                     repeat(totalPages) { idx ->
                         val active = pagerState.currentPage == idx
+                        val dotWidth by animateDpAsState(
+                            targetValue = if (active) 24.dp else 8.dp,
+                            animationSpec = if (glass.reducedMotion) tween(0) else spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "onboarding_dot_$idx"
+                        )
                         Box(
                             modifier = Modifier
                                 .height(8.dp)
-                                .width(if (active) 24.dp else 8.dp)
+                                .width(dotWidth)
                                 .clip(CircleShape)
                                 .background(
                                     if (active) MaterialTheme.colorScheme.primary

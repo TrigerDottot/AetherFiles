@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
@@ -60,6 +62,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +94,7 @@ import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.AetherSwitch
 import com.example.ui.components.ContentSurfaceCard
+import com.example.ui.components.CrystalAccordionSection
 import com.example.ui.components.HelpTopicId
 import com.example.ui.components.LanBatchFilePickerDialog
 import com.example.ui.components.LanBatchTarget
@@ -102,7 +106,9 @@ import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
 import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalGroupedSurface
 import com.google.android.gms.ads.nativead.NativeAd
 
 @Composable
@@ -202,23 +208,28 @@ fun ConnectSyncScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Cloud & Remote Mounts",
+                    text = "Cloud & Servers",
                     style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     AetherInfoTooltipButton(
                         topicId = HelpTopicId.CLOUD_E2EE_OAUTH,
                         onOpenHelpCenter = onOpenHelpCenter,
                         contentDescription = "How Cloud Sync & E2EE works"
                     )
-                    IconButton(onClick = onTriggerBackgroundSync, modifier = Modifier.testTag("sync_now_btn")) {
+                    IconButton(
+                        onClick = onTriggerBackgroundSync,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("sync_now_btn")
+                    ) {
                         Icon(Icons.Filled.Sync, contentDescription = "Run background sync")
                     }
                     PrimaryCtaButton(
@@ -237,27 +248,53 @@ fun ConnectSyncScreen(
         if (cloudConnections.isEmpty()) {
             item(key = "cloud_empty") {
                 ContentSurfaceCard(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(CrystalRadii.card),
                     tonalContainer = true
                 ) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("No linked cloud or server endpoints", style = MaterialTheme.typography.titleSmall)
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(CrystalRadii.badge))
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "No linked mounts",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
                         Text(
-                            text = "Connect Google Drive, OneDrive, iCloud WebDAV, SFTP, or WebDAV servers with Keystore-encrypted credentials and periodic WorkManager sync.",
+                            text = "Connect Google Drive, OneDrive, iCloud, SFTP, or WebDAV servers. Credentials are sealed in Android Keystore for background sync.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        TextButton(
-                            onClick = {
-                                tutorialInitialProvider = null
-                                showCloudTutorialDialog = true
-                            },
-                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("cloud_empty_tutorial_btn")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("View OAuth Token & Cloud Sync Tutorial")
+                            SecondaryOutlineButton(
+                                onClick = {
+                                    tutorialInitialProvider = null
+                                    showCloudTutorialDialog = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("cloud_empty_tutorial_btn")
+                            ) {
+                                Icon(Icons.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("OAuth & Sync Guide", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -346,32 +383,73 @@ fun ConnectSyncScreen(
 
         if (activeRemoteConn != null) {
             item(key = "remote_browser") {
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Remote: ${activeRemoteConn.displayName}", style = MaterialTheme.typography.titleLarge)
-                            TextButton(onClick = onCloseRemoteBrowser) { Text("Close") }
+                            Text(
+                                text = "Remote: ${activeRemoteConn.displayName}",
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onCloseRemoteBrowser,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) { Text("Close") }
                         }
                         if (isRemoteLoading) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .crystalGroupedSurface()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Text("Fetching remote directory...", style = MaterialTheme.typography.bodySmall)
                             }
                         } else if (remoteEntries.isEmpty()) {
-                            Text("No remote files returned.", style = MaterialTheme.typography.bodySmall)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .crystalGroupedSurface()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = activeRemoteConn.statusMessage.ifBlank {
+                                        "No remote files returned. Check endpoint or credentials."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                SecondaryOutlineButton(
+                                    onClick = { onBrowseConnection(activeRemoteConn) },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("connect_retry_remote_btn")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Retry Connection")
+                                }
+                            }
                         } else {
                             remoteEntries.take(15).forEach { entry ->
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -384,7 +462,10 @@ fun ConnectSyncScreen(
                                         )
                                     }
                                     if (!entry.isDirectory) {
-                                        TextButton(onClick = { onDownloadRemoteEntry(entry) }) {
+                                        TextButton(
+                                            onClick = { onDownloadRemoteEntry(entry) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
                                             Text("Download")
                                         }
                                     }
@@ -417,12 +498,13 @@ fun ConnectSyncScreen(
         }
 
         item(key = "dlna_card") {
-            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+            var showDlnaEndpoint by remember { mutableStateOf(false) }
+            ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -431,9 +513,14 @@ fun ConnectSyncScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Filled.CastConnected, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(10.dp))
                             Column {
-                                Text("DLNA Media Server", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    text = "DLNA Media Server",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 AnimatedContent(
                                     targetState = when {
                                         dlnaStatus.isInitializing -> "init"
@@ -451,7 +538,7 @@ fun ConnectSyncScreen(
                                             "init" -> dlnaStatus.statusMessage.ifBlank { "Initializing DLNA service..." }
                                             "running" -> "Streaming ${dlnaStatus.sharedMediaCount} media item(s)"
                                             else -> dlnaStatus.statusMessage.takeIf { it.isNotBlank() }
-                                                ?: "Share video, audio & photos to Smart TVs on Wi-Fi"
+                                                ?: "Stream video, audio & photos to Smart TVs"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (stateKey == "init") {
@@ -465,7 +552,7 @@ fun ConnectSyncScreen(
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             AetherInfoTooltipButton(
                                 topicId = HelpTopicId.DLNA_STREAMING,
@@ -490,11 +577,18 @@ fun ConnectSyncScreen(
                         }
                     }
                     if (dlnaStatus.isRunning && dlnaStatus.streamUrl.isNotEmpty()) {
-                        Text(
-                            text = "UPnP descriptor: ${dlnaStatus.streamUrl}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        CrystalAccordionSection(
+                            title = "UPnP Endpoint Details",
+                            badgeText = "Active",
+                            expanded = showDlnaEndpoint,
+                            onToggle = { showDlnaEndpoint = !showDlnaEndpoint }
+                        ) {
+                            Text(
+                                text = "UPnP descriptor: ${dlnaStatus.streamUrl}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
@@ -508,41 +602,46 @@ fun ConnectSyncScreen(
 
         if (transferRecords.isNotEmpty()) {
             item(key = "transfer_log_card") {
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+                var showTransferLog by remember { mutableStateOf(false) }
+                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(14.dp)
                     ) {
-                        Text(
-                            text = "Recent Sync & Transfer Activity",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val visibleRecords = transferRecords.take(8)
-                        visibleRecords.forEachIndexed { idx, rec ->
-                            if (idx > 0) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(rec.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        CrystalAccordionSection(
+                            title = "Recent Sync & Transfers",
+                            subtitle = "Latest: ${transferRecords.first().fileName}",
+                            badgeText = "${transferRecords.size}",
+                            leadingIcon = Icons.Filled.History,
+                            expanded = showTransferLog,
+                            onToggle = { showTransferLog = !showTransferLog },
+                            headerTag = "connect_transfer_log_toggle"
+                        ) {
+                            val visibleRecords = transferRecords.take(8)
+                            visibleRecords.forEachIndexed { idx, rec ->
+                                if (idx > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(rec.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = "${rec.direction} / ${rec.peerOrProvider} / ${formatTimestamp(rec.timestamp)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     Text(
-                                        text = "${rec.direction} / ${rec.peerOrProvider} / ${formatTimestamp(rec.timestamp)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = rec.status,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                Text(
-                                    text = rec.status,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
                             }
                         }
                     }

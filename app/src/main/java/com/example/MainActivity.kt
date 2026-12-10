@@ -11,25 +11,41 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
@@ -44,10 +60,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -65,14 +77,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -115,12 +132,18 @@ import com.example.ui.screens.ThemeCustomizerOverlay
 import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.WorkspaceSettingsScreen
 import com.example.ui.theme.AetherFilesTheme
+import com.example.ui.theme.CrystalMotion
+import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.CustomThemeOverrides
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalFloatingChrome
+import com.example.ui.theme.pressScale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
 private sealed interface ProtectedVaultAction {
     data class DecryptToWorkspace(val uriString: String) : ProtectedVaultAction
@@ -134,7 +157,7 @@ private sealed interface ProtectedVaultAction {
 @Serializable object DashboardRoute
 @Serializable object SettingsRoute
 
-private data class NavTab(
+internal data class NavTab(
     val route: Any,
     val label: String,
     val selectedIcon: ImageVector,
@@ -142,7 +165,7 @@ private data class NavTab(
     val tag: String
 )
 
-private val TopTabs = listOf(
+internal val TopTabs = listOf(
     NavTab(DashboardRoute, "Dashboard", Icons.Filled.Analytics, Icons.Outlined.Analytics, "nav_dashboard"),
     NavTab(ConnectRoute, "Connect", Icons.Filled.CloudSync, Icons.Outlined.CloudSync, "nav_connect"),
     NavTab(FilesRoute, "Files", Icons.Filled.Folder, Icons.Outlined.Folder, "nav_files"),
@@ -155,6 +178,14 @@ private fun extractExternalViewUri(intent: Intent?): Uri? {
     return intent.data
 }
 
+/**
+ * Single-activity Compose host for AetherFiles.
+ *
+ * Manages edge-to-edge immersive rendering, adaptive [NavigationBar]/[NavigationRail] switching,
+ * first-launch onboarding/legal & UMP consent gates, `FLAG_SECURE` enforcement inside Vault
+ * contexts, external `.aethervault` / encrypted `.zip` `ACTION_VIEW` handling, and system
+ * share / APK installer launches.
+ */
 class MainActivity : FragmentActivity() {
 
     private var initialTabState by mutableStateOf<String?>(null)
@@ -393,58 +424,13 @@ private fun AetherRootShell(
                             canRequestAds = adsConsentState.canRequestAds,
                             isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
                         )
-                        NavigationBar(
-                            containerColor = Color.Transparent,
-                            tonalElevation = 0.dp,
-                            windowInsets = NavigationBarDefaults.windowInsets,
-                            modifier = Modifier
-                                .crystalFloatingChrome(shape = navShape)
-                        ) {
-                            val navItemColors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
-                                unselectedIconColor = glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TopTabs.forEach { tab ->
-                                val selected = currentDest?.hasRoute(tab.route::class) == true
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    colors = navItemColors,
-                                    icon = {
-                                        AnimatedContent(
-                                            targetState = selected,
-                                            transitionSpec = {
-                                                (fadeIn(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)) +
-                                                    scaleIn(
-                                                        initialScale = 0.85f,
-                                                        animationSpec = tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)
-                                                    )) togetherWith
-                                                    fadeOut(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseIn))
-                                            },
-                                            label = "nav_icon_${tab.tag}"
-                                        ) { isSel ->
-                                            Icon(
-                                                imageVector = if (isSel) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
-                                            )
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = tab.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Clip
-                                        )
-                                    },
-                                    modifier = Modifier.testTag(tab.tag)
-                                )
-                            }
-                        }
+                        CrystalLiquidBottomNav(
+                            tabs = TopTabs,
+                            selectedIndex = TopTabs.indexOfFirst { currentDest?.hasRoute(it.route::class) == true }
+                                .coerceAtLeast(0),
+                            onSelectTab = { navigateToTab(it.route) },
+                            navShape = navShape
+                        )
                     }
                 }
             }
@@ -532,24 +518,44 @@ private fun AetherRootShell(
                             navController = navController,
                             startDestination = FilesRoute,
                             enterTransition = {
-                                fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
-                                    scaleIn(
-                                        initialScale = 0.985f,
-                                        animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)
-                                    )
+                                if (glass.reducedMotion) {
+                                    EnterTransition.None
+                                } else {
+                                    fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                                        scaleIn(
+                                            initialScale = 0.96f,
+                                            animationSpec = CrystalMotion.windowScaleSpring(false)
+                                        )
+                                }
                             },
                             exitTransition = {
-                                fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                                if (glass.reducedMotion) {
+                                    ExitTransition.None
+                                } else {
+                                    fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn)) +
+                                        scaleOut(
+                                            targetScale = 0.985f,
+                                            animationSpec = CrystalMotion.windowScaleSpring(false)
+                                        )
+                                }
                             },
                             popEnterTransition = {
-                                fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
-                                    scaleIn(
-                                        initialScale = 0.985f,
-                                        animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)
-                                    )
+                                if (glass.reducedMotion) {
+                                    EnterTransition.None
+                                } else {
+                                    fadeIn(animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
+                                        scaleIn(
+                                            initialScale = 0.96f,
+                                            animationSpec = CrystalMotion.windowScaleSpring(false)
+                                        )
+                                }
                             },
                             popExitTransition = {
-                                fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+                                if (glass.reducedMotion) {
+                                    ExitTransition.None
+                                } else {
+                                    fadeOut(animationSpec = tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn))
+                                }
                             }
                         ) {
                         composable<FilesRoute> {
@@ -620,6 +626,7 @@ private fun AetherRootShell(
                                 onCreateTag = viewModel::createTag,
                                 onAssignTagToFile = { uri, tagId, attach -> viewModel.toggleTagOnFile(uri, tagId, attach) },
                                 onDownloadRemoteEntry = viewModel::downloadRemoteEntry,
+                                onRetryRemote = { activeRemoteConn?.let { viewModel.browseCloudConnection(it) } },
                                 onSelectAll = viewModel::selectAllVisible,
                                 onClearSelection = viewModel::clearSelection,
                                 onBatchShare = {
@@ -1079,5 +1086,133 @@ private fun VaultAndCryptoOverlays(
             onImportToVault = viewModel::importDecodedToVault,
             onDismiss = viewModel::dismissEncryptedUnlock
         )
+    }
+}
+
+/**
+ * Floating translucent bottom dock featuring an elastic liquid pill indicator driven by
+ * critically damped spring physics and subtle horizontal stretch during tab travel.
+ */
+@Composable
+internal fun CrystalLiquidBottomNav(
+    tabs: List<NavTab>,
+    selectedIndex: Int,
+    onSelectTab: (NavTab) -> Unit,
+    navShape: RoundedCornerShape = RoundedCornerShape(topStart = CrystalRadii.drawer, topEnd = CrystalRadii.drawer)
+) {
+    val glass = LocalLiquidGlass.current
+    val density = LocalDensity.current
+    val safeIndex = selectedIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+    val animatedIndex by animateFloatAsState(
+        targetValue = safeIndex.toFloat(),
+        animationSpec = CrystalMotion.liquidTabSpring(glass.reducedMotion),
+        label = "crystal_liquid_tab_index"
+    )
+    val travelFraction = abs(safeIndex - animatedIndex).coerceIn(0f, 1f)
+    val pillStretchX = if (glass.reducedMotion) 1f else 1f + (sin(travelFraction * PI).toFloat() * 0.14f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .crystalFloatingChrome(shape = navShape)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag("crystal_liquid_bottom_nav")
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+        ) {
+            val totalWidthPx = with(density) { maxWidth.toPx() }
+            val slotWidthPx = if (tabs.isNotEmpty()) totalWidthPx / tabs.size.toFloat() else totalWidthPx
+            val pillWidthPx = with(density) { 60.dp.toPx() }.coerceAtMost((slotWidthPx - 6f).coerceAtLeast(36f))
+            val pillWidthDp = with(density) { pillWidthPx.toDp() }
+            val indicatorTopPx = with(density) { 2.dp.toPx() }
+            val indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(
+                alpha = if (glass.reducedTransparency) 1f else 0.92f
+            )
+            val indicatorBorder = glass.glassHighlight.copy(alpha = if (glass.isDark) 0.28f else 0.85f)
+
+            // Sliding translucent pill indicator aligned to icon center
+            Box(
+                modifier = Modifier
+                    .width(pillWidthDp)
+                    .height(34.dp)
+                    .graphicsLayer {
+                        val slotStart = animatedIndex * slotWidthPx
+                        translationX = slotStart + (slotWidthPx - pillWidthPx) * 0.5f
+                        translationY = indicatorTopPx
+                        scaleX = pillStretchX
+                    }
+                    .clip(RoundedCornerShape(CrystalRadii.pill))
+                    .background(indicatorColor)
+                    .border(0.75.dp, indicatorBorder, RoundedCornerShape(CrystalRadii.pill))
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { idx, tab ->
+                    val selected = idx == safeIndex
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val iconTint = when {
+                        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                        glass.customIconTint != null -> glass.customIconTint
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val labelColor = if (selected) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 58.dp)
+                            .clip(RoundedCornerShape(CrystalRadii.control))
+                            .pressScale(interactionSource = interactionSource)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = LocalIndication.current,
+                                onClick = { onSelectTab(tab) }
+                            )
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                            .testTag(tab.tag),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier.height(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = iconTint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = labelColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }

@@ -28,6 +28,10 @@ data class ThumbnailRequest(
     val mimeType: String
 )
 
+/**
+ * Low-memory Coil [ImageLoader] singleton configured with capped RAM/disk caches and a custom
+ * [MediaThumbnailFetcher] for local images, video frames, embedded audio art, and PDF pages.
+ */
 object ThumbnailEngine {
     @Volatile
     private var imageLoader: ImageLoader? = null

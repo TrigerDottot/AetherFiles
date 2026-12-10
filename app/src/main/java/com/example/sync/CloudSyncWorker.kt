@@ -28,6 +28,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.TimeUnit
 
+/**
+ * WorkManager [CoroutineWorker] running periodic (15-minute) and on-demand parallel sync
+ * across configured cloud/remote endpoints and refreshing the Glance home widget afterwards.
+ */
 class CloudSyncWorker(
     appContext: Context,
     params: WorkerParameters

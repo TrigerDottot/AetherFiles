@@ -1,21 +1,6 @@
 <resources>
     <string name="app_name">AetherFiles</string>
     <string name="widget_description">Live storage health, customizable folder &amp; MIME filter, and one-tap recent file access.</string>
-    <string name="nav_files">Files</string>
-    <string name="nav_vault">Vault</string>
-    <string name="nav_sync">Connect</string>
-    <string name="nav_health">Analytics</string>
-    <string name="nav_settings">Workspace</string>
-    <string name="action_search">Search files, tags, or MIME</string>
-    <string name="action_batch_select">Batch Select</string>
-    <string name="action_import_media">Import Media</string>
-    <string name="action_mount_external">Mount Storage / SD</string>
-    <string name="action_new_folder">New Folder</string>
-    <string name="action_new_note">New Document</string>
-    <string name="vault_locked_title">Encrypted Vault Locked</string>
-    <string name="vault_locked_subtitle">Protected with Android Keystore AES-256-GCM hardware-backed keys.</string>
-    <string name="vault_unlock">Unlock Vault</string>
     <string name="ad_badge_label">Ad</string>
     <string name="ad_icon_desc">Sponsored app icon</string>
-    <string name="ad_privacy_title">Privacy &amp; Ad Consent</string>
 </resources>

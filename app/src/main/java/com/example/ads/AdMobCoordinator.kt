@@ -39,6 +39,10 @@ data class AdsConsentUiState(
     val consentStatusLabel: String = "Checking privacy consent..."
 )
 
+/**
+ * Manages Google User Messaging Platform (UMP) privacy consent, AdMob SDK initialization,
+ * and cached native ad loading for general browsing placements (`DASHBOARD`, `CONNECT`).
+ */
 class AdMobCoordinator(context: Context) {
 
     companion object {

@@ -15,6 +15,11 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 
+/**
+ * Lightweight serializable snapshot of the initial homescreen state (recent items, pinned tags,
+ * custom folders, storage summary, and first page of files) persisted to internal cache so
+ * cold launches render immediately while Room and two-phase storage indexing warm up.
+ */
 @Serializable
 data class SnapshotTagEntity(
     val id: Long,

@@ -1,7 +1,8 @@
 package com.example.ui.theme
 
+import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,11 +22,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -33,25 +35,27 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import org.intellij.lang.annotations.Language
 
-object CrystalMotion {
-    val EaseOut = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
-    val EaseInOut = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
-    val EaseIn = CubicBezierEasing(0.4f, 0f, 1f, 1f)
-    const val EnterDurationMs = 220
-    const val ExitDurationMs = 175
-    const val DropdownDurationMs = 190
-    const val MoveDurationMs = 240
-    const val PreviewSettleMs = 260
-    const val IconSwapMs = 150
-    const val StaggerStepMs = 30L
-    const val MaxStaggerIndex = 8
-}
+@Language("AGSL")
+private const val CRYSTAL_SPECULAR_AGSL = """
+    uniform float2 uResolution;
+    uniform float4 uHighlightColor;
+    uniform float4 uTintColor;
+    half4 main(float2 fragCoord) {
+        float2 uv = fragCoord / max(uResolution, float2(1.0, 1.0));
+        float diag = smoothstep(0.0, 0.72, 1.0 - (uv.x * 0.65 + uv.y * 0.55));
+        float topRim = smoothstep(0.18, 0.0, uv.y);
+        float4 col = uHighlightColor * (diag * 0.35 + topRim * 0.55)
+                   + uTintColor * smoothstep(0.35, 1.0, uv.x * 0.5 + uv.y * 0.5);
+        return half4(col);
+    }
+"""
 
 fun Modifier.pressScale(
     enabled: Boolean = true,
     interactionSource: MutableInteractionSource? = null,
-    targetScale: Float = 0.97f
+    targetScale: Float = CrystalMotion.PressTargetScale
 ): Modifier = composed {
     val reducedMotion = LocalLiquidGlass.current.reducedMotion
     if (reducedMotion) return@composed this
@@ -60,7 +64,7 @@ fun Modifier.pressScale(
     val scale by animateFloatAsState(
         targetValue = if (enabled && pressed) targetScale else 1f,
         animationSpec = tween(
-            durationMillis = if (pressed) 90 else 150,
+            durationMillis = if (pressed) 80 else 150,
             easing = CrystalMotion.EaseOut
         ),
         label = "crystal_press_scale"
@@ -90,16 +94,17 @@ fun Modifier.staggeredEntrance(index: Int): Modifier = composed {
 }
 
 /**
- * Primary Expressive Crystal frosted glass container modifier with soft ambient elevation,
- * translucent vertical frost gradient, diagonal specular sheen, and crisp luminous rim.
+ * Translucent Control Layer modifier for floating drawers, bars, and feature glass sheets.
+ * Uses [Modifier.drawWithCache] (and AGSL [RuntimeShader] specular sheen on Android 13+)
+ * to keep GPU draws smooth without per-frame allocations.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.crystalGlassSurface(
-    shape: Shape = RoundedCornerShape(32.dp),
+    shape: Shape = RoundedCornerShape(CrystalRadii.sheet),
     elevated: Boolean = false,
     tintOverride: Color? = null,
     borderWidth: Dp = 1.dp,
-    shadowElevation: Dp = 14.dp,
+    shadowElevation: Dp = 12.dp,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null
@@ -120,9 +125,9 @@ fun Modifier.crystalGlassSurface(
     val sheenTop = if (glass.isDark) {
         lerp(baseFill, Color.White, 0.09f).copy(alpha = (baseFill.alpha + 0.08f).coerceAtMost(0.92f))
     } else {
-        Color.White.copy(alpha = (baseFill.alpha + 0.18f).coerceAtMost(0.95f))
+        Color.White.copy(alpha = (baseFill.alpha + 0.16f).coerceAtMost(0.95f))
     }
-    val bottomEdge = baseFill.copy(alpha = (baseFill.alpha * 0.90f).coerceAtLeast(if (glass.reducedTransparency) 0.98f else 0.42f))
+    val bottomEdge = baseFill.copy(alpha = (baseFill.alpha * 0.90f).coerceAtLeast(if (glass.reducedTransparency) 0.98f else 0.46f))
     val surfaceBrush = Brush.verticalGradient(
         colors = listOf(
             if (tintOverride != null) baseFill else sheenTop,
@@ -134,7 +139,7 @@ fun Modifier.crystalGlassSurface(
         colors = listOf(
             glass.glassHighlight,
             glass.glassBorder,
-            glass.glassHighlight.copy(alpha = if (glass.isDark) 0.16f else 0.48f)
+            glass.glassHighlight.copy(alpha = if (glass.isDark) 0.16f else 0.45f)
         )
     )
 
@@ -152,19 +157,48 @@ fun Modifier.crystalGlassSurface(
         .background(surfaceBrush)
         .then(if (mistLayer != Color.Transparent) Modifier.background(mistLayer) else Modifier)
         .then(if (hoverBoost != Color.Transparent) Modifier.background(hoverBoost) else Modifier)
-        .drawBehind {
-            if (!glass.reducedTransparency) {
-                drawRect(
-                    brush = Brush.linearGradient(
+        .drawWithCache {
+            if (glass.reducedTransparency) {
+                onDrawBehind { }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val shader = runCatching { RuntimeShader(CRYSTAL_SPECULAR_AGSL) }.getOrNull()
+                if (shader != null) {
+                    shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                    val hiAlpha = if (glass.isDark) 0.08f else 0.24f
+                    val tintAlpha = if (glass.isDark) 0.04f else 0.09f
+                    shader.setFloatUniform("uHighlightColor", 1f, 1f, 1f, hiAlpha)
+                    shader.setFloatUniform(
+                        "uTintColor",
+                        glass.crystalMintTint.red,
+                        glass.crystalMintTint.green,
+                        glass.crystalMintTint.blue,
+                        tintAlpha
+                    )
+                    val shaderBrush = ShaderBrush(shader)
+                    onDrawBehind { drawRect(brush = shaderBrush) }
+                } else {
+                    val fallbackBrush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (glass.isDark) 0.07f else 0.28f),
+                            Color.White.copy(alpha = if (glass.isDark) 0.07f else 0.24f),
                             Color.Transparent,
                             glass.crystalMintTint.copy(alpha = if (glass.isDark) 0.03f else 0.08f)
                         ),
                         start = Offset.Zero,
                         end = Offset(size.width * 0.80f, size.height * 0.60f)
                     )
+                    onDrawBehind { drawRect(brush = fallbackBrush) }
+                }
+            } else {
+                val sheenBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (glass.isDark) 0.07f else 0.24f),
+                        Color.Transparent,
+                        glass.crystalMintTint.copy(alpha = if (glass.isDark) 0.03f else 0.08f)
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(size.width * 0.80f, size.height * 0.60f)
                 )
+                onDrawBehind { drawRect(brush = sheenBrush) }
             }
         }
         .then(
@@ -186,15 +220,16 @@ fun Modifier.crystalGlassSurface(
 }
 
 /**
- * Reusable Expressive Crystal card modifier for list items, grid tiles, and dashboard cards.
+ * High-Contrast Content / Data Surface card modifier for file rows, charts, and primary panels.
+ * Uses crisp data surface opacity and subtle hairline rims so text & charts stay >= 4.5:1 legible.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.crystalCardSurface(
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(CrystalRadii.card),
     selected: Boolean = false,
     tonalContainer: Boolean = false,
-    borderWidth: Dp = 1.dp,
-    shadowElevation: Dp = 6.dp,
+    borderWidth: Dp = 0.75.dp,
+    shadowElevation: Dp = 5.dp,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null
@@ -204,44 +239,32 @@ fun Modifier.crystalCardSurface(
     val isHovered by interactionSource.collectIsHoveredAsState()
 
     val baseSurface = when {
-        selected -> lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primaryContainer, 0.45f)
-        tonalContainer -> lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceVariant, 0.36f)
-        else -> MaterialTheme.colorScheme.surface
+        selected -> lerp(glass.dataSurface, MaterialTheme.colorScheme.primaryContainer, 0.42f)
+        tonalContainer -> glass.dataSurfaceTonal
+        else -> glass.dataSurface
     }
     val hoveredBase = if (isHovered && (onClick != null || onLongClick != null)) {
-        lerp(baseSurface, MaterialTheme.colorScheme.primary, 0.05f)
+        lerp(baseSurface, MaterialTheme.colorScheme.primary, 0.04f)
     } else {
         baseSurface
     }
-    val cardAlpha = when {
-        glass.reducedTransparency -> 1f
-        selected -> (glass.intensity.fillAlpha + 0.14f).coerceAtMost(0.95f)
-        else -> (glass.intensity.fillAlpha + 0.06f).coerceAtMost(0.92f)
-    }
     val topFrostColor = if (glass.isDark) {
-        lerp(hoveredBase, Color.White, 0.06f).copy(alpha = (cardAlpha + 0.04f).coerceAtMost(0.96f))
+        lerp(hoveredBase, Color.White, 0.04f)
     } else {
-        lerp(hoveredBase, Color.White, 0.38f).copy(alpha = (cardAlpha + 0.08f).coerceAtMost(0.97f))
+        lerp(hoveredBase, PureWhite, 0.35f)
     }
-    val surfaceBrush = Brush.verticalGradient(
-        colors = listOf(
-            topFrostColor,
-            hoveredBase.copy(alpha = cardAlpha)
-        )
-    )
     val rimBrush = if (selected) {
         Brush.linearGradient(
             colors = listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.44f)
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.76f),
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
             )
         )
     } else {
         Brush.linearGradient(
             colors = listOf(
-                glass.glassHighlight.copy(alpha = if (glass.isDark) 0.24f else 0.85f),
-                glass.glassBorder.copy(alpha = if (glass.isDark) 0.36f else 0.55f),
-                glass.glassBorder.copy(alpha = if (glass.isDark) 0.18f else 0.28f)
+                glass.glassHighlight.copy(alpha = if (glass.isDark) 0.16f else 0.72f),
+                glass.dataBorder
             )
         )
     }
@@ -257,7 +280,14 @@ fun Modifier.crystalCardSurface(
             spotColor = glass.shadowColor
         )
         .clip(shape)
-        .background(surfaceBrush)
+        .drawWithCache {
+            val cardBrush = Brush.verticalGradient(
+                colors = listOf(topFrostColor, hoveredBase)
+            )
+            onDrawBehind {
+                drawRect(brush = cardBrush)
+            }
+        }
         .then(
             if (isInteractive) {
                 Modifier
@@ -273,21 +303,34 @@ fun Modifier.crystalCardSurface(
                 Modifier
             }
         )
-        .border(width = borderWidth, brush = rimBrush, shape = shape)
+        .border(width = if (selected) 1.25.dp else borderWidth, brush = rimBrush, shape = shape)
 }
 
 /**
- * Floating luminous pill/dock modifier for top chrome, bottom nav bar, and nav rail.
+ * Grouped sub-container inside cards (metrics strips, expandable details) using proximity and
+ * soft tonal background rather than heavy nested borders.
+ */
+fun Modifier.crystalGroupedSurface(
+    shape: Shape = RoundedCornerShape(CrystalRadii.input)
+): Modifier = composed {
+    val glass = LocalLiquidGlass.current
+    this
+        .clip(shape)
+        .background(glass.groupedSubSurface)
+}
+
+/**
+ * Floating luminous chrome dock modifier for Bottom Navigation Bar and Navigation Rail.
  */
 fun Modifier.crystalFloatingChrome(
-    shape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    borderWidth: Dp = 1.dp
+    shape: Shape = RoundedCornerShape(topStart = CrystalRadii.drawer, topEnd = CrystalRadii.drawer),
+    borderWidth: Dp = 0.85.dp
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
     val topSheen = if (glass.isDark) {
         glass.glassSurfaceElevated
     } else {
-        Color.White.copy(alpha = if (glass.reducedTransparency) 0.99f else 0.86f)
+        PureWhite.copy(alpha = if (glass.reducedTransparency) 0.99f else 0.86f)
     }
     val bottomSheet = glass.glassSurfaceElevated
     this
@@ -304,8 +347,8 @@ fun Modifier.crystalFloatingChrome(
             width = borderWidth,
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    glass.glassHighlight.copy(alpha = if (glass.isDark) 0.28f else 0.92f),
-                    glass.glassBorder.copy(alpha = 0.24f)
+                    glass.glassHighlight.copy(alpha = if (glass.isDark) 0.24f else 0.90f),
+                    glass.glassBorder.copy(alpha = 0.20f)
                 )
             ),
             shape = shape
@@ -313,46 +356,46 @@ fun Modifier.crystalFloatingChrome(
 }
 
 /**
- * Frosted chromatic pill modifier for filter chips, tags, and compact badges.
+ * Frosted chromatic pill modifier for filter chips, tags, and compact header action pills.
  */
 fun Modifier.crystalPillSurface(
     selected: Boolean = false,
     accentTint: Color? = null,
-    shape: Shape = RoundedCornerShape(999.dp)
+    shape: Shape = RoundedCornerShape(CrystalRadii.pill)
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
     val fill = when {
         selected -> accentTint ?: MaterialTheme.colorScheme.primaryContainer
-        accentTint != null -> accentTint.copy(alpha = if (glass.isDark) 0.22f else 0.24f)
+        accentTint != null -> accentTint.copy(alpha = if (glass.isDark) 0.22f else 0.20f)
         else -> glass.pillContainer
     }
     val rim = when {
-        selected -> (accentTint ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.55f)
-        accentTint != null -> accentTint.copy(alpha = 0.36f)
+        selected -> (accentTint ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.50f)
+        accentTint != null -> accentTint.copy(alpha = 0.30f)
         else -> glass.pillBorder
     }
     this
         .clip(shape)
         .background(fill)
-        .border(1.dp, rim, shape)
+        .border(0.85.dp, rim, shape)
 }
 
 /**
  * Soft recessed crystal input container for search bars and breadcrumbs.
  */
 fun Modifier.crystalInputSurface(
-    shape: Shape = RoundedCornerShape(22.dp)
+    shape: Shape = RoundedCornerShape(CrystalRadii.input)
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
     this
         .clip(shape)
         .background(glass.recessedInputFill)
         .border(
-            width = 1.dp,
+            width = 0.85.dp,
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    glass.glassBorder.copy(alpha = 0.50f),
-                    glass.glassHighlight.copy(alpha = if (glass.isDark) 0.14f else 0.78f)
+                    glass.glassBorder.copy(alpha = 0.45f),
+                    glass.glassHighlight.copy(alpha = if (glass.isDark) 0.14f else 0.72f)
                 )
             ),
             shape = shape

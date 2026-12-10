@@ -8,6 +8,10 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+/**
+ * Primary Room database backing indexed workspace & storage files, Vault entries, tags,
+ * custom virtual/linked folders, SAF mounted roots, cloud mounts, and LAN/cloud transfer logs.
+ */
 @Database(
     entities = [
         IndexedFileEntity::class,

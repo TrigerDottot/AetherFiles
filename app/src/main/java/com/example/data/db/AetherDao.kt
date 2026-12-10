@@ -8,6 +8,10 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Data Access Object providing paginated reactive queries, batch URI lookups, tag/folder
+ * cross-reference mutations, and atomic directory sync transactions without N+1 overhead.
+ */
 @Dao
 interface AetherDao {
 

@@ -161,6 +161,11 @@ data class DecodedPortableResult(
     val textPreview: String?
 )
 
+/**
+ * Core storage & security repository bridging local Workspace/Vault directories, external
+ * shared storage, SAF document trees, Room indexing, I/O benchmarking, storage fragmentation
+ * analysis, archive inspection, and hardware/PIN-backed file encryption.
+ */
 class FileRepository(
     private val context: Context,
     private val dao: AetherDao
@@ -2922,6 +2927,10 @@ class FileRepository(
         }
     }
 
+    /**
+     * Resolves an [IndexedFileEntity] into a shareable `content://` URI via `FileProvider`.
+     * Encrypted Vault files are decrypted into transient share storage using [vaultDek] first.
+     */
     suspend fun resolveShareableFileUri(
         item: IndexedFileEntity,
         vaultDek: SecretKey? = null

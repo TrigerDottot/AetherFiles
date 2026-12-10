@@ -57,6 +57,7 @@ import com.example.data.prefs.WorkspacePreferences
 import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherSwitch
 import com.example.ui.components.ContentSurfaceCard
+import com.example.ui.components.CrystalAccordionSection
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.HelpTopicId
 import com.example.ui.components.PrimaryCtaButton
@@ -64,6 +65,7 @@ import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
 import com.example.ui.components.launchVaultBiometricPrompt
 import com.example.ui.components.queryBiometricCapability
+import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
 
 @Composable
@@ -164,11 +166,24 @@ fun VaultScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                AetherInfoTooltipButton(
-                    topicId = HelpTopicId.VAULT_ENCRYPTION,
-                    onOpenHelpCenter = onOpenHelpCenter,
-                    contentDescription = "How Vault encryption works"
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (authRequired && isUnlocked) {
+                        SecondaryOutlineButton(
+                            onClick = onLockVault,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("vault_lock_now_btn")
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Lock")
+                        }
+                    }
+                    AetherInfoTooltipButton(
+                        topicId = HelpTopicId.VAULT_ENCRYPTION,
+                        onOpenHelpCenter = onOpenHelpCenter,
+                        contentDescription = "How Vault encryption works"
+                    )
+                }
             }
         }
 
@@ -253,10 +268,20 @@ fun VaultScreen(
             }
         } else {
             item(key = "vault_controls") {
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+                var showHardeningControls by remember(preferences.hasVaultPin) {
+                    mutableStateOf(!preferences.hasVaultPin)
+                }
+                val securitySummary = buildList {
+                    if (preferences.hasVaultPin) add("PIN")
+                    if (preferences.hasDecoyPin) add("Decoy")
+                    if (preferences.vaultFlagSecureEnabled) add("FLAG_SECURE")
+                    if (biometricAvailable && preferences.biometricEnabled) add("Bio")
+                }.joinToString(" • ").ifBlank { "Basic" }
+
+                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
                     Column(
-                        modifier = Modifier.padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -300,36 +325,37 @@ fun VaultScreen(
                             Text("Unlock Received .aethervault or Encrypted .zip")
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        CrystalAccordionSection(
+                            title = "Security & Hardening",
+                            subtitle = "PIN, Decoy Vault, auto-lock & capture guard",
+                            badgeText = securitySummary,
+                            leadingIcon = Icons.Filled.Shield,
+                            expanded = showHardeningControls,
+                            onToggle = { showHardeningControls = !showHardeningControls },
+                            headerTag = "vault_security_accordion_toggle"
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = if (preferences.hasVaultPin) "Vault PIN Active" else "Set Vault PIN",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = if (preferences.hasVaultPin) {
-                                            "PBKDF2 key wrapping active"
-                                        } else {
-                                            "Wrap Vault encryption key with a PIN"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row {
-                                if (authRequired) {
-                                    TextButton(onClick = onLockVault, modifier = Modifier.testTag("vault_lock_now_btn")) {
-                                        Text("Lock")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = if (preferences.hasVaultPin) "Vault PIN Active" else "Set Vault PIN",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = if (preferences.hasVaultPin) {
+                                                "PBKDF2 key wrapping active"
+                                            } else {
+                                                "Wrap Vault encryption key with a PIN"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                                 if (!isDecoySession) {
@@ -340,138 +366,138 @@ fun VaultScreen(
                                     }
                                 }
                             }
-                        }
 
-                        if (!isDecoySession && preferences.hasVaultPin) {
+                            if (!isDecoySession && preferences.hasVaultPin) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = if (preferences.hasDecoyPin) "Decoy Vault PIN Ready" else "Decoy Vault Mode",
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            Text(
+                                                text = if (preferences.hasDecoyPin) {
+                                                    "Entering the alternate PIN opens a separate isolated decoy Vault"
+                                                } else {
+                                                    "Add a secondary PIN that opens a separate decoy Vault space"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        AetherInfoTooltipButton(
+                                            topicId = HelpTopicId.VAULT_DECOY_AUTOLOCK,
+                                            onOpenHelpCenter = onOpenHelpCenter,
+                                            contentDescription = "How Decoy Vault and Auto-Lock work"
+                                        )
+                                        if (preferences.hasDecoyPin) {
+                                            TextButton(onClick = onClearDecoyPin, modifier = Modifier.testTag("clear_decoy_pin_btn")) {
+                                                Text("Clear")
+                                            }
+                                        } else {
+                                            SecondaryOutlineButton(
+                                                onClick = { showSetDecoyPinDialog = true },
+                                                modifier = Modifier.testTag("set_decoy_pin_btn")
+                                            ) {
+                                                Text("Set Decoy")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (authRequired) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Filled.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Auto-Lock Timeout", style = MaterialTheme.typography.titleSmall)
+                                    }
+                                    val glass = LocalLiquidGlass.current
+                                    val timerOptions = listOf(0 to "Immediate", 30 to "30s", 60 to "1m", 300 to "5m")
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        timerOptions.forEach { (sec, label) ->
+                                            val isSelected = preferences.vaultAutoLockSeconds == sec
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = { onSetAutoLockSeconds(sec) },
+                                                shape = RoundedCornerShape(CrystalRadii.pill),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    containerColor = glass.pillContainer,
+                                                    labelColor = MaterialTheme.colorScheme.onSurface,
+                                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                ),
+                                                border = FilterChipDefaults.filterChipBorder(
+                                                    enabled = true,
+                                                    selected = isSelected,
+                                                    borderColor = glass.pillBorder,
+                                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                                ),
+                                                label = { Text(label, maxLines = 1, softWrap = false) },
+                                                modifier = Modifier.testTag("autolock_chip_$sec")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                    Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Icon(Icons.Filled.ScreenLockPortrait, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Spacer(Modifier.width(10.dp))
                                     Column {
+                                        Text("Block Screenshots", style = MaterialTheme.typography.titleSmall)
                                         Text(
-                                            text = if (preferences.hasDecoyPin) "Decoy Vault PIN Ready" else "Decoy Vault Mode",
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                        Text(
-                                            text = if (preferences.hasDecoyPin) {
-                                                "Entering the alternate PIN opens a separate isolated decoy Vault"
-                                            } else {
-                                                "Add a secondary PIN that opens a separate decoy Vault space"
-                                            },
+                                            text = "Enable FLAG_SECURE when Vault or encrypted previews are open",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    AetherInfoTooltipButton(
-                                        topicId = HelpTopicId.VAULT_DECOY_AUTOLOCK,
-                                        onOpenHelpCenter = onOpenHelpCenter,
-                                        contentDescription = "How Decoy Vault and Auto-Lock work"
-                                    )
-                                    if (preferences.hasDecoyPin) {
-                                        TextButton(onClick = onClearDecoyPin, modifier = Modifier.testTag("clear_decoy_pin_btn")) {
-                                            Text("Clear")
-                                        }
-                                    } else {
-                                        SecondaryOutlineButton(
-                                            onClick = { showSetDecoyPinDialog = true },
-                                            modifier = Modifier.testTag("set_decoy_pin_btn")
-                                        ) {
-                                            Text("Set Decoy")
-                                        }
-                                    }
-                                }
+                                AetherSwitch(
+                                    checked = preferences.vaultFlagSecureEnabled,
+                                    onCheckedChange = onSetFlagSecureEnabled,
+                                    modifier = Modifier.testTag("flag_secure_switch")
+                                )
                             }
-                        }
 
-                        if (authRequired) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Auto-Lock Timeout", style = MaterialTheme.typography.titleSmall)
-                                }
-                                val glass = LocalLiquidGlass.current
-                                val timerOptions = listOf(0 to "Immediate", 30 to "30s", 60 to "1m", 300 to "5m")
+                            if (biometricAvailable) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    timerOptions.forEach { (sec, label) ->
-                                        val isSelected = preferences.vaultAutoLockSeconds == sec
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = { onSetAutoLockSeconds(sec) },
-                                            shape = RoundedCornerShape(999.dp),
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                containerColor = glass.pillContainer,
-                                                labelColor = MaterialTheme.colorScheme.onSurface,
-                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                            ),
-                                            border = FilterChipDefaults.filterChipBorder(
-                                                enabled = true,
-                                                selected = isSelected,
-                                                borderColor = glass.pillBorder,
-                                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
-                                            ),
-                                            label = { Text(label, maxLines = 1, softWrap = false) },
-                                            modifier = Modifier.testTag("autolock_chip_$sec")
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Biometric Unlock", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "Prompt fingerprint or device credential on Vault entry & decrypt",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Filled.ScreenLockPortrait, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text("Block Screenshots", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = "Enable FLAG_SECURE when Vault or encrypted previews are open",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    AetherSwitch(
+                                        checked = preferences.biometricEnabled,
+                                        onCheckedChange = onSetBiometricEnabled
                                     )
                                 }
-                            }
-                            AetherSwitch(
-                                checked = preferences.vaultFlagSecureEnabled,
-                                onCheckedChange = onSetFlagSecureEnabled,
-                                modifier = Modifier.testTag("flag_secure_switch")
-                            )
-                        }
-
-                        if (biometricAvailable) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Biometric Unlock", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = "Prompt fingerprint or device credential on Vault entry & decrypt",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                AetherSwitch(
-                                    checked = preferences.biometricEnabled,
-                                    onCheckedChange = onSetBiometricEnabled
-                                )
                             }
                         }
                     }

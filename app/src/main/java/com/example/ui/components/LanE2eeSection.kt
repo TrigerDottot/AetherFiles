@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +72,9 @@ import com.example.data.prefs.TrustedLanPeer
 import com.example.network.LanPeer
 import com.example.network.LanQrPayload
 import com.example.network.LanTransferState
+import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalGroupedSurface
 
 @Composable
 fun LanE2eeSectionCard(
@@ -103,9 +106,14 @@ fun LanE2eeSectionCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.WifiTethering, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column {
-                        Text("LAN E2EE Transfer", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "LAN E2EE Transfer",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = lanState.statusMessage,
                             style = MaterialTheme.typography.bodySmall,
@@ -228,7 +236,7 @@ fun LanE2eeSectionCard(
                 }
             }
 
-            // Discovered Nearby Peers
+            // Nearby Peers or Actionable Offline Receiver Guidance
             if (lanState.discoveredPeers.isNotEmpty()) {
                 Text(
                     text = "Nearby Wi-Fi peers (one-tap match code)",
@@ -239,8 +247,8 @@ fun LanE2eeSectionCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .heightIn(min = 48.dp)
+                            .crystalGroupedSurface(shape = RoundedCornerShape(CrystalRadii.control))
                             .clickable { onSelectPeerForSend(peer) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -270,6 +278,30 @@ fun LanE2eeSectionCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .crystalGroupedSurface(shape = RoundedCornerShape(CrystalRadii.control))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Receiver is offline. Turn it on to receive encrypted Wi-Fi transfers.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SecondaryOutlineButton(
+                        onClick = onToggleLanServer,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("lan_turn_on_btn")
+                    ) {
+                        Text("Turn On", maxLines = 1, softWrap = false)
+                    }
+                }
             }
 
             // Trusted Devices
@@ -296,7 +328,7 @@ fun LanE2eeSectionCard(
                                 trailingIcon = {
                                     IconButton(
                                         onClick = { onRemoveTrustedPeer(trusted.publicKeyFingerprint) },
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
                                         Icon(Icons.Filled.Close, contentDescription = "Forget ${trusted.deviceName}", modifier = Modifier.size(15.dp))
                                     }
@@ -308,69 +340,49 @@ fun LanE2eeSectionCard(
                 }
             }
 
-            // Collapsible Manual IP / Legacy PIN Fallback
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { showManualFallback = !showManualFallback }
-                    .padding(vertical = 4.dp, horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Progressive-Disclosure Manual IP / Legacy PIN Fallback
+            CrystalAccordionSection(
+                title = "Manual IP & Legacy PIN Fallback",
+                badgeText = if (lanState.isServerRunning) "PIN Ready" else "Offline",
+                expanded = showManualFallback,
+                onToggle = { showManualFallback = !showManualFallback },
+                headerTag = "lan_manual_fallback_toggle"
             ) {
-                Text(
-                    text = "Manual IP & Legacy PIN Fallback",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Icon(
-                    imageVector = if (showManualFallback) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = "Toggle manual IP fallback",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            AnimatedVisibility(
-                visible = showManualFallback,
-                enter = fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
-                    expandVertically(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
-                exit = fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn)) +
-                    shrinkVertically(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseIn))
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Endpoint: ${lanState.localIp}:${if (lanState.listenPort > 0) lanState.listenPort else "—"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Endpoint: ${lanState.localIp}:${if (lanState.listenPort > 0) lanState.listenPort else "—"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Legacy PIN: ${lanState.pairingPin}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Legacy PIN: ${lanState.pairingPin}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        IconButton(onClick = onRegeneratePin) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Rotate legacy PIN")
                         }
                     }
-                    SecondaryOutlineButton(
-                        onClick = onOpenManualIpSend,
-                        modifier = Modifier.fillMaxWidth()
+                    IconButton(
+                        onClick = onRegeneratePin,
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Send via Manual IP / Port")
+                        Icon(Icons.Filled.Refresh, contentDescription = "Rotate legacy PIN")
                     }
+                }
+                SecondaryOutlineButton(
+                    onClick = onOpenManualIpSend,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Send via Manual IP / Port")
                 }
             }
         }

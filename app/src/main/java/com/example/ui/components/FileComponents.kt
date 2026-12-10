@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -131,6 +132,7 @@ import com.example.ui.theme.CatImages
 import com.example.ui.theme.CatOther
 import com.example.ui.theme.CatVault
 import com.example.ui.theme.CatVideo
+import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.StatusWarning
 import kotlinx.coroutines.delay
@@ -475,6 +477,7 @@ fun FileRowCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (item.tags.isNotEmpty()) {
+                        val rowGlass = LocalLiquidGlass.current
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -482,16 +485,24 @@ fun FileRowCard(
                         ) {
                             item.tags.forEach { tag ->
                                 val tagColor = Color(tag.colorHex)
-                                Box(
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(tagColor.copy(alpha = 0.14f))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        .clip(RoundedCornerShape(CrystalRadii.pill))
+                                        .background(tagColor.copy(alpha = if (rowGlass.isDark) 0.24f else 0.16f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(tagColor)
+                                    )
                                     Text(
                                         text = tag.name,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = tagColor
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }

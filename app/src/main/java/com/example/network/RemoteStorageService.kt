@@ -38,6 +38,11 @@ data class RemoteEntry(
     val mimeType: String
 )
 
+/**
+ * Multi-protocol remote storage client supporting SFTP (JSch), WebDAV/iCloud, Google Drive v3,
+ * and Microsoft OneDrive Graph APIs using a shared pooled [OkHttpClient] and Keystore-decrypted
+ * connection secrets.
+ */
 class RemoteStorageService {
 
     private val httpClient = OkHttpClient.Builder()

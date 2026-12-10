@@ -11,6 +11,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -158,7 +160,10 @@ import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.categoryVisual
 import com.example.ui.components.formatBytes
 import com.example.ui.components.staggeredEntrance
+import com.example.ui.theme.CrystalMotion
+import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalGroupedSurface
 import com.example.ui.theme.crystalPillSurface
 import com.example.ui.theme.pressScale
 import kotlinx.coroutines.Job
@@ -225,6 +230,7 @@ fun FilesDashboardScreen(
     onCreateTag: (String, Long) -> Unit,
     onAssignTagToFile: (String, Long, Boolean) -> Unit,
     onDownloadRemoteEntry: (RemoteEntry) -> Unit,
+    onRetryRemote: () -> Unit = {},
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
     onBatchShare: () -> Unit = {},
@@ -242,23 +248,31 @@ fun FilesDashboardScreen(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val headerIconTint = glass.customIconTint ?: MaterialTheme.colorScheme.onBackground
-    val listState = rememberLazyListState()
-    val dirListState = rememberLazyListState()
-    val cloudListState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
-    var dirVisibleLimit by remember(browseTrail) { mutableIntStateOf(100) }
+
+    val currentFolderKey = remember(activeSource, activeCustomFolderId, browseTrail) {
+        val trailKey = browseTrail.joinToString(">") { it.idOrPath }
+        "${activeSource.label}|${activeCustomFolderId ?: ""}|$trailKey"
+    }
+
+    val listState = remember(activeCustomFolderId, activeSource) { LazyListState(0, 0) }
+    val dirListState = remember(currentFolderKey) { LazyListState(0, 0) }
+    val cloudListState = remember(activeSource) { LazyListState(0, 0) }
+    val gridState = remember(activeCustomFolderId, activeSource) { LazyGridState(0, 0) }
+    var dirVisibleLimit by remember(currentFolderKey) { mutableIntStateOf(100) }
     var searchFocusToken by remember { mutableIntStateOf(0) }
     val searchFocusRequester = remember { FocusRequester() }
 
     var drawerHeightPx by remember { mutableIntStateOf(0) }
-    var collapsePx by remember { mutableFloatStateOf(0f) }
+    // Normalized [0f..1f] drawer collapse state preserves exact upper-half collapsed/expanded
+    // state across folder opens even if drawerHeightPx shifts when breadcrumbs appear/update.
+    var collapseFraction by remember { mutableFloatStateOf(0f) }
     var isFastScrolling by remember { mutableStateOf(false) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
 
-    val collapseFraction by remember {
+    val collapsePx by remember {
         derivedStateOf {
             if (drawerHeightPx <= 0) 0f
-            else (collapsePx / drawerHeightPx.toFloat()).coerceIn(0f, 1f)
+            else (collapseFraction * drawerHeightPx.toFloat()).coerceIn(0f, drawerHeightPx.toFloat())
         }
     }
     val topContentPaddingDp = with(density) {
@@ -279,30 +293,29 @@ fun FilesDashboardScreen(
     }
 
     LaunchedEffect(searchQuery.isNotEmpty()) {
-        if (searchQuery.isNotEmpty() && collapsePx > 0f) {
+        if (searchQuery.isNotEmpty() && collapseFraction > 0f) {
             settleJob?.cancel()
-            val anim = Animatable(collapsePx)
-            anim.animateTo(0f, tween(200, easing = AetherMotion.EaseOut)) {
-                collapsePx = value
+            val anim = Animatable(collapseFraction)
+            anim.animateTo(
+                targetValue = 0f,
+                animationSpec = if (glass.reducedMotion) tween(0) else tween(200, easing = AetherMotion.EaseOut)
+            ) {
+                collapseFraction = value
             }
         }
     }
 
-    LaunchedEffect(drawerHeightPx) {
-        if (drawerHeightPx > 0 && collapsePx > drawerHeightPx.toFloat()) {
-            collapsePx = drawerHeightPx.toFloat()
-        }
-    }
-
-    val headerNestedScroll = remember(searchQuery, drawerHeightPx, isFastScrolling, isCloudMode, isDirectoryMode, isGridActive) {
+    val headerNestedScroll = remember(searchQuery, drawerHeightPx, isFastScrolling, isCloudMode, isDirectoryMode, isGridActive, glass.reducedMotion) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (!isFastScrolling && searchQuery.isBlank() && drawerHeightPx > 0) {
                     settleJob?.cancel()
                     val maxPx = drawerHeightPx.toFloat()
-                    val next = (collapsePx - available.y).coerceIn(0f, maxPx)
-                    if (next != collapsePx) {
-                        collapsePx = next
+                    val currentPx = collapseFraction * maxPx
+                    val nextPx = (currentPx - available.y).coerceIn(0f, maxPx)
+                    val nextFraction = (nextPx / maxPx).coerceIn(0f, 1f)
+                    if (nextFraction != collapseFraction) {
+                        collapseFraction = nextFraction
                     }
                 }
                 return Offset.Zero
@@ -310,20 +323,16 @@ fun FilesDashboardScreen(
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 if (!isFastScrolling && searchQuery.isBlank() && drawerHeightPx > 0) {
-                    val maxPx = drawerHeightPx.toFloat()
-                    val target = if (isActiveScrollAtTop() || collapsePx < maxPx * 0.42f) 0f else maxPx
-                    if (abs(collapsePx - target) > 1f) {
+                    val targetFraction = if (isActiveScrollAtTop() || collapseFraction < 0.42f) 0f else 1f
+                    if (abs(collapseFraction - targetFraction) > 0.005f) {
                         settleJob?.cancel()
                         settleJob = scope.launch {
-                            val anim = Animatable(collapsePx)
+                            val anim = Animatable(collapseFraction)
                             anim.animateTo(
-                                targetValue = target,
-                                animationSpec = spring(
-                                    stiffness = Spring.StiffnessMediumLow,
-                                    dampingRatio = Spring.DampingRatioNoBouncy
-                                )
+                                targetValue = targetFraction,
+                                animationSpec = CrystalMotion.drawerSettleSpring(glass.reducedMotion)
                             ) {
-                                collapsePx = value
+                                collapseFraction = value
                             }
                         }
                     }
@@ -439,9 +448,12 @@ fun FilesDashboardScreen(
                 onExpandSearchFromHeader = {
                     settleJob?.cancel()
                     settleJob = scope.launch {
-                        val anim = Animatable(collapsePx)
-                        anim.animateTo(0f, tween(220, easing = AetherMotion.EaseOut)) {
-                            collapsePx = value
+                        val anim = Animatable(collapseFraction)
+                        anim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = CrystalMotion.drawerSettleSpring(glass.reducedMotion)
+                        ) {
+                            collapseFraction = value
                         }
                         searchFocusToken += 1
                     }
@@ -469,11 +481,34 @@ fun FilesDashboardScreen(
                             remoteEntries = remoteEntries,
                             activeRemoteStatusMessage = activeRemoteConn?.statusMessage,
                             onDownloadRemoteEntry = onDownloadRemoteEntry,
+                            onRetryRemote = onRetryRemote,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
 
                     isDirectoryMode -> {
+                        val folderScale = remember(currentFolderKey) {
+                            Animatable(if (glass.reducedMotion) 1f else 0.975f)
+                        }
+                        val folderAlpha = remember(currentFolderKey) {
+                            Animatable(if (glass.reducedMotion) 1f else 0.55f)
+                        }
+                        LaunchedEffect(currentFolderKey, glass.reducedMotion) {
+                            if (!glass.reducedMotion) {
+                                launch {
+                                    folderScale.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = CrystalMotion.windowScaleSpring(false)
+                                    )
+                                }
+                                launch {
+                                    folderAlpha.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)
+                                    )
+                                }
+                            }
+                        }
                         FilesDirectoryBrowserBody(
                             dirListState = dirListState,
                             topContentPadding = topContentPaddingDp,
@@ -494,7 +529,13 @@ fun FilesDashboardScreen(
                             onToggleStar = onToggleStar,
                             onEncryptFile = onEncryptFile,
                             onQuickTagUri = { quickTagTargetUri = it },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = folderScale.value
+                                    scaleY = folderScale.value
+                                    alpha = folderAlpha.value
+                                }
                         )
                     }
 
@@ -1045,11 +1086,9 @@ private fun FilesFloatingControlsDrawer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(glass.recessedInputFill)
-                            .border(1.dp, glass.glassBorder, RoundedCornerShape(16.dp))
+                            .crystalGroupedSurface(shape = RoundedCornerShape(CrystalRadii.control))
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         browseTrail.forEachIndexed { idx, crumb ->
@@ -1068,7 +1107,7 @@ private fun FilesFloatingControlsDrawer(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable { onNavigateToCrumb(idx) }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -1542,6 +1581,7 @@ private fun FilesCloudBrowserBody(
     remoteEntries: List<RemoteEntry>,
     activeRemoteStatusMessage: String?,
     onDownloadRemoteEntry: (RemoteEntry) -> Unit,
+    onRetryRemote: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier) {
@@ -1563,19 +1603,27 @@ private fun FilesCloudBrowserBody(
             } else if (remoteEntries.isEmpty()) {
                 item(key = "cloud_empty_source", contentType = { "empty" }) {
                     ContentSurfaceCard(
-                        shape = RoundedCornerShape(28.dp),
+                        shape = RoundedCornerShape(CrystalRadii.featureCard),
                         tonalContainer = true
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Remote Directory Empty", style = MaterialTheme.typography.titleLarge)
+                            Text("Remote Directory Unavailable or Empty", style = MaterialTheme.typography.titleLarge)
                             Text(
                                 text = activeRemoteStatusMessage ?: "No entries returned from $activeSourceLabel.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            SecondaryOutlineButton(
+                                onClick = onRetryRemote,
+                                modifier = Modifier.testTag("files_cloud_retry_btn")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry Connection")
+                            }
                         }
                     }
                 }
@@ -1701,7 +1749,9 @@ private fun FilesDirectoryBrowserBody(
                 end = if (pagedNodes.size > 6) 30.dp else 16.dp,
                 bottom = 96.dp
             ),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("directory_browser_list")
         ) {
             if (isDirectoryLoading && displayedNodes.isEmpty()) {
                 item(key = "dir_loading_skeleton", contentType = { "skeleton" }) {

@@ -3,6 +3,10 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,14 +25,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
@@ -42,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -58,8 +65,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.runtime.LaunchedEffect
-import com.example.ui.components.DashboardLoadingSkeleton
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ads.LiquidGlassNativeAdCard
@@ -70,8 +75,9 @@ import com.example.data.repo.IoBenchmarkResult
 import com.example.data.repo.StorageHealthSummary
 import com.example.data.repo.StorageVolumeInfo
 import com.example.ui.components.ContentSurfaceCard
+import com.example.ui.components.CrystalAccordionSection
+import com.example.ui.components.DashboardLoadingSkeleton
 import com.example.ui.components.FileThumbnailBox
-import com.google.android.gms.ads.nativead.NativeAd
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.SecondaryOutlineButton
@@ -81,9 +87,17 @@ import com.example.ui.components.formatTimestamp
 import com.example.ui.components.pressScale
 import com.example.ui.theme.CatDocuments
 import com.example.ui.theme.CatImages
+import com.example.ui.theme.CrystalRadii
+import com.example.ui.theme.CrystalSpacing
 import com.example.ui.theme.GrayGreen
+import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.crystalGroupedSurface
+import com.google.android.gms.ads.nativead.NativeAd
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun DashboardScreen(
@@ -108,6 +122,7 @@ fun DashboardScreen(
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(Unit) { onRequestNativeAd() }
+    val glass = LocalLiquidGlass.current
     val treePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri -> uri?.let(onExploreSafUri) }
@@ -118,8 +133,13 @@ fun DashboardScreen(
     val latestIo = ioHistory.lastOrNull()
     var renameTarget by remember { mutableStateOf<IndexedFileEntity?>(null) }
 
+    // Progressive disclosure states
+    var showIoChartDetails by remember { mutableStateOf(true) }
+    var showFragDiagnostics by remember { mutableStateOf(false) }
+    var showCategoryBreakdown by remember { mutableStateOf(false) }
+
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(CrystalSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize()
     ) {
@@ -136,7 +156,7 @@ fun DashboardScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Capacity telemetry, I/O throughput, storage defragmentation, and duplicates",
+                    text = "Capacity overview, storage volumes, throughput, and duplicates",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -149,51 +169,67 @@ fun DashboardScreen(
             }
         } else {
             item(key = "dash_capacity_donut", contentType = { "dash_health" }) {
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+                val donutSweepProgress by animateFloatAsState(
+                    targetValue = 1f,
+                    animationSpec = if (glass.reducedMotion) tween(0) else spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessLow
+                    ),
+                    label = "donut_sweep"
+                )
+                val catPalette = remember(health.categoryStats) {
+                    health.categoryStats.map { it to categoryVisual(it.category).second }
+                }
+
+                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(22.dp),
+                            .padding(CrystalSpacing.xl),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
                         val totalCatBytes = health.categoryStats.sumOf { it.totalBytes }.coerceAtLeast(1L)
                         Box(
-                            modifier = Modifier.size(126.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val stroke = Stroke(width = 18.dp.toPx(), cap = StrokeCap.Round)
-                                val pad = 10.dp.toPx()
-                                val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
-                                if (health.categoryStats.isEmpty()) {
-                                    drawArc(
-                                        color = GrayGreen.copy(alpha = 0.35f),
-                                        startAngle = 0f,
-                                        sweepAngle = 360f,
-                                        useCenter = false,
-                                        topLeft = Offset(pad, pad),
-                                        size = arcSize,
-                                        style = stroke
-                                    )
-                                } else {
-                                    var start = -90f
-                                    health.categoryStats.forEach { stat ->
-                                        val sweep = ((stat.totalBytes.toFloat() / totalCatBytes) * 360f).coerceAtLeast(6f)
-                                        val (_, color) = categoryVisual(stat.category)
+                            modifier = Modifier
+                                .size(124.dp)
+                                .drawWithCache {
+                                    val strokeWidth = 17.dp.toPx()
+                                    val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                                    val pad = 10.dp.toPx()
+                                    val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+                                    val trackColor = GrayGreen.copy(alpha = 0.24f)
+                                    onDrawBehind {
                                         drawArc(
-                                            color = color,
-                                            startAngle = start,
-                                            sweepAngle = (sweep - 3f).coerceAtLeast(2f),
+                                            color = trackColor,
+                                            startAngle = 0f,
+                                            sweepAngle = 360f,
                                             useCenter = false,
                                             topLeft = Offset(pad, pad),
                                             size = arcSize,
                                             style = stroke
                                         )
-                                        start += sweep
+                                        if (catPalette.isNotEmpty()) {
+                                            var start = -90f
+                                            catPalette.forEach { (stat, color) ->
+                                                val fullSweep = ((stat.totalBytes.toFloat() / totalCatBytes) * 360f).coerceAtLeast(8f)
+                                                val animatedSweep = ((fullSweep - 4f).coerceAtLeast(3f)) * donutSweepProgress
+                                                drawArc(
+                                                    color = color,
+                                                    startAngle = start,
+                                                    sweepAngle = animatedSweep,
+                                                    useCenter = false,
+                                                    topLeft = Offset(pad, pad),
+                                                    size = arcSize,
+                                                    style = stroke
+                                                )
+                                                start += fullSweep
+                                            }
+                                        }
                                     }
-                                }
-                            }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = "${health.usedPercent}%",
@@ -210,12 +246,14 @@ fun DashboardScreen(
 
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text("Storage Usage", style = MaterialTheme.typography.titleLarge)
                             Text(
                                 text = "${formatBytes(health.usedDeviceBytes)} of ${formatBytes(health.totalDeviceBytes)}",
-                                style = MaterialTheme.typography.bodyMedium
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${formatBytes(health.availableDeviceBytes)} free",
@@ -223,286 +261,22 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Workspace ${formatBytes(health.workspaceBytes)} / Vault ${formatBytes(health.vaultBytes)}",
+                                text = "Workspace ${formatBytes(health.workspaceBytes)} • Vault ${formatBytes(health.vaultBytes)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
 
-            // Read / Write Speed Telemetry Chart Card
-            item(key = "dash_io_speeds") {
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "I/O Speed Telemetry",
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            SecondaryOutlineButton(
-                                onClick = onRunBenchmark,
-                                enabled = !isBenchmarkRunning,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("run_io_benchmark_btn")
-                            ) {
-                                Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isBenchmarkRunning) "Testing..." else "Test I/O", maxLines = 1, softWrap = false)
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TelemetryStatColumn(
-                                label = "Seq Read",
-                                value = latestIo?.let { String.format(Locale.US, "%.0f MB/s", it.readSpeedMbPs) } ?: "--",
-                                accent = CatImages,
-                                modifier = Modifier.weight(1f)
-                            )
-                            VerticalDivider(
-                                modifier = Modifier
-                                    .height(30.dp)
-                                    .padding(horizontal = 6.dp),
-                                color = GrayGreen.copy(alpha = 0.30f)
-                            )
-                            TelemetryStatColumn(
-                                label = "Seq Write",
-                                value = latestIo?.let { String.format(Locale.US, "%.0f MB/s", it.writeSpeedMbPs) } ?: "--",
-                                accent = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            VerticalDivider(
-                                modifier = Modifier
-                                    .height(30.dp)
-                                    .padding(horizontal = 6.dp),
-                                color = GrayGreen.copy(alpha = 0.30f)
-                            )
-                            TelemetryStatColumn(
-                                label = "Seek Latency",
-                                value = latestIo?.let { String.format(Locale.US, "%.2f ms", it.randomAccessLatencyMs) } ?: "--",
-                                accent = CatDocuments,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        IoThroughputChart(
-                            history = ioHistory,
-                            readColor = CatImages,
-                            writeColor = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(132.dp)
-                        )
-                    }
-                }
-            }
-
-            // Fragmentation Analysis & Real Storage Defragmentation Card
-            if (fragmentation != null) {
-                item(key = "dash_fragmentation") {
-                    val fragColor = when {
-                        fragmentation.fragmentationPercent <= 25 -> CatImages
-                        fragmentation.fragmentationPercent <= 55 -> StatusWarning
-                        else -> MaterialTheme.colorScheme.primary
-                    }
-                    ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(22.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(104.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val stroke = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round)
-                                        val pad = 8.dp.toPx()
-                                        val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
-                                        drawArc(
-                                            color = GrayGreen.copy(alpha = 0.25f),
-                                            startAngle = 135f,
-                                            sweepAngle = 270f,
-                                            useCenter = false,
-                                            topLeft = Offset(pad, pad),
-                                            size = arcSize,
-                                            style = stroke
-                                        )
-                                        drawArc(
-                                            color = fragColor,
-                                            startAngle = 135f,
-                                            sweepAngle = 270f * (fragmentation.fragmentationPercent / 100f),
-                                            useCenter = false,
-                                            topLeft = Offset(pad, pad),
-                                            size = arcSize,
-                                            style = stroke
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "${fragmentation.fragmentationPercent}%",
-                                            style = MaterialTheme.typography.titleLarge,
-                                            color = fragColor
-                                        )
-                                        Text(
-                                            text = "Scatter",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = fragmentation.scatterStatus,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${fragmentation.dbFreelistPercent}% SQLite free pages / ${fragmentation.smallFileRatioPercent}% small objects",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "Avg ${formatBytes(fragmentation.avgFileSizeBytes)} across ${fragmentation.totalIndexedCount} files (depth ${fragmentation.maxDirectoryDepth})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = fragColor
-                                    )
-                                }
-                            }
-
-                            if (isDefragmenting) {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                )
-                            }
-
-                            lastDefragResult?.let { res ->
-                                Text(
-                                    text = "Last pass: compacted ${res.filesCompacted} files, freed ${res.dbPagesFreed} SQLite pages (${res.beforePercent}% to ${res.afterPercent}%)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Rewrites workspace files sequentially and vacuums the index database.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                PrimaryCtaButton(
-                                    onClick = onDefragment,
-                                    enabled = !isDefragmenting,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    modifier = Modifier.testTag("defragment_btn")
-                                ) {
-                                    Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isDefragmenting) "Running..." else "Defragment", maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (nativeAd != null) {
-                item(key = "dash_native_ad") {
-                    LiquidGlassNativeAdCard(nativeAd = nativeAd)
-                }
-            }
-
-            item(key = "dash_cat_breakdown") {
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Category Breakdown", style = MaterialTheme.typography.titleLarge)
-                        val maxBytes = health.categoryStats.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
-                        if (health.categoryStats.isEmpty()) {
-                            Text("No indexed files yet.", style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            health.categoryStats.forEach { stat ->
-                                val (_, color) = categoryVisual(stat.category)
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(10.dp)
-                                                    .height(4.dp)
-                                                    .clip(RoundedCornerShape(2.dp))
-                                                    .background(color)
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("${stat.category} (${stat.fileCount})", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        Text(formatBytes(stat.totalBytes), style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    LinearProgressIndicator(
-                                        progress = { (stat.totalBytes.toFloat() / maxBytes).coerceIn(0.03f, 1f) },
-                                        color = color,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
-                                            .clip(RoundedCornerShape(3.dp))
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
+            // Volumes & Storage (primary navigation action)
             item(key = "dash_volumes_explore") {
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
                     Column(
-                        modifier = Modifier.padding(22.dp),
+                        modifier = Modifier.padding(CrystalSpacing.xl),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
@@ -525,72 +299,425 @@ fun DashboardScreen(
                             ) {
                                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Explore", maxLines = 1)
+                                Text("Explore", maxLines = 1, softWrap = false)
                             }
                         }
 
-                        health.volumes.forEachIndexed { idx, vol ->
-                            if (idx > 0) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                        if (health.volumes.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .crystalGroupedSurface()
+                                    .padding(14.dp)
+                            ) {
+                                Text(
+                                    text = "No storage volumes detected yet. Tap Explore to mount an external folder.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            val usedVolRatio = if (vol.totalBytes > 0) {
-                                ((vol.totalBytes - vol.availableBytes).toFloat() / vol.totalBytes).coerceIn(0f, 1f)
-                            } else 0f
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Icon(
-                                            imageVector = if (vol.isRemovable) Icons.Filled.SdStorage else Icons.Filled.Storage,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column {
-                                            Text(vol.label, style = MaterialTheme.typography.titleSmall)
-                                            Text(
-                                                text = if (vol.totalBytes > 0) {
-                                                    "${formatBytes(vol.availableBytes)} free of ${formatBytes(vol.totalBytes)}"
-                                                } else {
-                                                    "External memory folder"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            health.volumes.forEachIndexed { idx, vol ->
+                                if (idx > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f))
+                                }
+                                val usedVolRatio = if (vol.totalBytes > 0) {
+                                    ((vol.totalBytes - vol.availableBytes).toFloat() / vol.totalBytes).coerceIn(0f, 1f)
+                                } else 0f
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Icon(
+                                                imageVector = if (vol.isRemovable) Icons.Filled.SdStorage else Icons.Filled.Storage,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
                                             )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column {
+                                                Text(vol.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    text = if (vol.totalBytes > 0) {
+                                                        "${formatBytes(vol.availableBytes)} free of ${formatBytes(vol.totalBytes)}"
+                                                    } else {
+                                                        "External memory folder"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        SecondaryOutlineButton(
-                                            onClick = {
-                                                if (vol.treeUri != null || vol.rootPath != null) {
-                                                    onExploreVolume(vol)
-                                                } else {
-                                                    treePicker.launch(null)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            SecondaryOutlineButton(
+                                                onClick = {
+                                                    if (vol.treeUri != null || vol.rootPath != null) {
+                                                        onExploreVolume(vol)
+                                                    } else {
+                                                        treePicker.launch(null)
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Explore", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                            }
+                                            if (vol.treeUri != null) {
+                                                IconButton(
+                                                    onClick = { onUnmountExternalTree(vol.treeUri) },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) {
+                                                    Icon(Icons.Filled.Close, contentDescription = "Disconnect external volume", modifier = Modifier.size(18.dp))
                                                 }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Text("Explore", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                        }
-                                        if (vol.treeUri != null) {
-                                            IconButton(onClick = { onUnmountExternalTree(vol.treeUri) }) {
-                                                Icon(Icons.Filled.Close, contentDescription = "Disconnect external volume", modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }
+                                    if (vol.totalBytes > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { usedVolRatio },
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                        )
+                                    }
                                 }
-                                if (vol.totalBytes > 0) {
-                                    LinearProgressIndicator(
-                                        progress = { usedVolRatio },
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(5.dp)
-                                            .clip(RoundedCornerShape(3.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Read / Write Speed Telemetry Chart Card (fixes heading truncation + cubic Bezier drawWithCache)
+            item(key = "dash_io_speeds") {
+                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(CrystalSpacing.xl),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "I/O Speed Telemetry",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (ioHistory.isEmpty()) "Run a benchmark to measure read/write throughput"
+                                    else "${ioHistory.size} recorded pass(es)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            SecondaryOutlineButton(
+                                onClick = {
+                                    showIoChartDetails = true
+                                    onRunBenchmark()
+                                },
+                                enabled = !isBenchmarkRunning,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("run_io_benchmark_btn")
+                            ) {
+                                Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(if (isBenchmarkRunning) "Testing" else "Test I/O", maxLines = 1, softWrap = false)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .crystalGroupedSurface(shape = RoundedCornerShape(CrystalRadii.input))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TelemetryStatColumn(
+                                label = "Seq Read",
+                                value = latestIo?.let { String.format(Locale.US, "%.0f MB/s", it.readSpeedMbPs) } ?: "--",
+                                accent = CatImages,
+                                modifier = Modifier.weight(1f)
+                            )
+                            VerticalDivider(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .padding(horizontal = 6.dp),
+                                color = GrayGreen.copy(alpha = 0.28f)
+                            )
+                            TelemetryStatColumn(
+                                label = "Seq Write",
+                                value = latestIo?.let { String.format(Locale.US, "%.0f MB/s", it.writeSpeedMbPs) } ?: "--",
+                                accent = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            VerticalDivider(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .padding(horizontal = 6.dp),
+                                color = GrayGreen.copy(alpha = 0.28f)
+                            )
+                            TelemetryStatColumn(
+                                label = "Seek Latency",
+                                value = latestIo?.let { String.format(Locale.US, "%.2f ms", it.randomAccessLatencyMs) } ?: "--",
+                                accent = CatDocuments,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        CrystalAccordionSection(
+                            title = "Throughput Trend Graph",
+                            badgeText = if (ioHistory.isNotEmpty()) "${ioHistory.size} samples" else "No data",
+                            leadingIcon = Icons.Filled.Insights,
+                            expanded = showIoChartDetails,
+                            onToggle = { showIoChartDetails = !showIoChartDetails },
+                            headerTag = "io_chart_accordion_header"
+                        ) {
+                            if (ioHistory.isEmpty()) {
+                                Text(
+                                    text = "No I/O samples recorded yet. Tap Test I/O above to benchmark sequential read, write, and seek latency.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                IoThroughputChart(
+                                    history = ioHistory,
+                                    readColor = CatImages,
+                                    writeColor = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(142.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Fragmentation Analysis & Progressive Diagnostics Accordion
+            if (fragmentation != null) {
+                item(key = "dash_fragmentation") {
+                    val fragColor = when {
+                        fragmentation.fragmentationPercent <= 25 -> CatImages
+                        fragmentation.fragmentationPercent <= 55 -> StatusWarning
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    val arcProgress by animateFloatAsState(
+                        targetValue = (fragmentation.fragmentationPercent / 100f).coerceIn(0f, 1f),
+                        animationSpec = if (glass.reducedMotion) tween(0) else spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "scatter_arc"
+                    )
+
+                    ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(CrystalSpacing.xl),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(100.dp)
+                                        .drawWithCache {
+                                            val strokeWidth = 13.dp.toPx()
+                                            val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                                            val pad = 8.dp.toPx()
+                                            val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+                                            val trackColor = GrayGreen.copy(alpha = 0.24f)
+                                            val tickColor = GrayGreen.copy(alpha = 0.50f)
+                                            val centerPt = Offset(size.width / 2f, size.height / 2f)
+                                            val rInner = (arcSize.width / 2f) - strokeWidth * 0.85f
+                                            val rOuter = rInner - 4.dp.toPx()
+                                            onDrawBehind {
+                                                drawArc(
+                                                    color = trackColor,
+                                                    startAngle = 135f,
+                                                    sweepAngle = 270f,
+                                                    useCenter = false,
+                                                    topLeft = Offset(pad, pad),
+                                                    size = arcSize,
+                                                    style = stroke
+                                                )
+                                                drawArc(
+                                                    color = fragColor,
+                                                    startAngle = 135f,
+                                                    sweepAngle = 270f * arcProgress,
+                                                    useCenter = false,
+                                                    topLeft = Offset(pad, pad),
+                                                    size = arcSize,
+                                                    style = stroke
+                                                )
+                                                for (step in 0..4) {
+                                                    val angleRad = (135.0 + step * 67.5) * PI / 180.0
+                                                    drawLine(
+                                                        color = tickColor,
+                                                        start = Offset(
+                                                            centerPt.x + (rInner * cos(angleRad)).toFloat(),
+                                                            centerPt.y + (rInner * sin(angleRad)).toFloat()
+                                                        ),
+                                                        end = Offset(
+                                                            centerPt.x + (rOuter * cos(angleRad)).toFloat(),
+                                                            centerPt.y + (rOuter * sin(angleRad)).toFloat()
+                                                        ),
+                                                        strokeWidth = 1.5.dp.toPx(),
+                                                        cap = StrokeCap.Round
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "${fragmentation.fragmentationPercent}%",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = fragColor
+                                        )
+                                        Text(
+                                            text = "Scatter",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = fragmentation.scatterStatus,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    Text(
+                                        text = "Rewrites workspace files sequentially and vacuums the index.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    PrimaryCtaButton(
+                                        onClick = onDefragment,
+                                        enabled = !isDefragmenting,
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier.testTag("defragment_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isDefragmenting) "Running..." else "Defragment", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+
+                            if (isDefragmenting) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                )
+                            }
+
+                            CrystalAccordionSection(
+                                title = "SQLite & Directory Telemetry",
+                                badgeText = "${fragmentation.dbFreelistPercent}% free pages",
+                                expanded = showFragDiagnostics,
+                                onToggle = { showFragDiagnostics = !showFragDiagnostics },
+                                headerTag = "frag_diagnostics_accordion"
+                            ) {
+                                Text(
+                                    text = "${fragmentation.dbFreelistPercent}% SQLite free pages • ${fragmentation.smallFileRatioPercent}% small objects",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Average file size ${formatBytes(fragmentation.avgFileSizeBytes)} across ${fragmentation.totalIndexedCount} files (max depth ${fragmentation.maxDirectoryDepth})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                lastDefragResult?.let { res ->
+                                    Text(
+                                        text = "Last pass compacted ${res.filesCompacted} files and freed ${res.dbPagesFreed} SQLite pages (${res.beforePercent}% -> ${res.afterPercent}%).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (nativeAd != null) {
+                item(key = "dash_native_ad") {
+                    LiquidGlassNativeAdCard(nativeAd = nativeAd)
+                }
+            }
+
+            // Progressive Category Breakdown Accordion
+            item(key = "dash_cat_breakdown") {
+                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        CrystalAccordionSection(
+                            title = "Category Breakdown",
+                            subtitle = if (health.categoryStats.isEmpty()) "No indexed files yet" else "${health.categoryStats.size} active file categories",
+                            badgeText = "${health.categoryStats.sumOf { it.fileCount }} files",
+                            leadingIcon = Icons.Filled.Category,
+                            expanded = showCategoryBreakdown,
+                            onToggle = { showCategoryBreakdown = !showCategoryBreakdown },
+                            headerTag = "category_breakdown_accordion"
+                        ) {
+                            val maxBytes = health.categoryStats.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+                            if (health.categoryStats.isEmpty()) {
+                                Text("No indexed files yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                health.categoryStats.forEach { stat ->
+                                    val (_, color) = categoryVisual(stat.category)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(10.dp)
+                                                        .height(4.dp)
+                                                        .clip(RoundedCornerShape(2.dp))
+                                                        .background(color)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("${stat.category} (${stat.fileCount})", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            Text(formatBytes(stat.totalBytes), style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { (stat.totalBytes.toFloat() / maxBytes).coerceIn(0.03f, 1f) },
+                                            color = color,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -621,21 +748,27 @@ fun DashboardScreen(
 
         if (dupeGroups.isEmpty()) {
             item(key = "no_duplicates") {
-                Text(
-                    text = "No byte-identical duplicate files found across your indexed storage.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-                )
+                ContentSurfaceCard(
+                    shape = RoundedCornerShape(CrystalRadii.card),
+                    tonalContainer = true
+                ) {
+                    Text(
+                        text = "No byte-identical duplicate files found across your indexed storage.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
             }
         } else {
             items(
-                items = dupeGroups,
-                key = { it.first().sha256Hash },
+                count = dupeGroups.size,
+                key = { idx -> dupeGroups[idx].first().sha256Hash },
                 contentType = { "dupe_group" }
-            ) { group ->
+            ) { groupIndex ->
+                val group = dupeGroups[groupIndex]
                 val reclaimBytes = group.drop(1).sumOf { it.sizeBytes }
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -660,7 +793,7 @@ fun DashboardScreen(
                                 onClick = { onDeduplicateGroup(group) },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("Keep First", maxLines = 1)
+                                Text("Keep First", maxLines = 1, softWrap = false)
                             }
                         }
 
@@ -724,18 +857,17 @@ private fun DuplicateCopySideCard(
 ) {
     val (catIcon, catTint) = categoryVisual(copy.category)
     val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(CrystalRadii.control)
     Column(
         modifier = modifier
             .pressScale(interactionSource = cardInteraction)
             .clip(cardShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+            .crystalGroupedSurface(shape = cardShape)
             .clickable(
                 interactionSource = cardInteraction,
                 indication = androidx.compose.foundation.LocalIndication.current,
                 onClick = onPreview
             )
-            .border(1.dp, GrayGreen.copy(alpha = 0.28f), cardShape)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -751,6 +883,9 @@ private fun DuplicateCopySideCard(
                 tint = catTint,
                 isSelected = false,
                 isEncrypted = copy.isEncrypted,
+                displayName = copy.displayName,
+                sizeBytes = copy.sizeBytes,
+                lastModified = copy.lastModified,
                 boxSize = 52.dp,
                 cornerRadius = 10.dp
             )
@@ -829,6 +964,10 @@ private fun TelemetryStatColumn(
     }
 }
 
+/**
+ * Custom GPU-cached I/O speed chart rendered via [Modifier.drawWithCache] with smooth
+ * cubic Bezier curves, translucent area gradients, horizontal gridlines, and endpoint markers.
+ */
 @Composable
 private fun IoThroughputChart(
     history: List<IoBenchmarkResult>,
@@ -836,78 +975,110 @@ private fun IoThroughputChart(
     writeColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val peakMbps = remember(history) {
+        history.maxOfOrNull { maxOf(it.readSpeedMbPs, it.writeSpeedMbPs) } ?: 0f
+    }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-        ) {
-            val w = size.width
-            val h = size.height
-            val padH = 8.dp.toPx()
-            val chartH = (h - padH * 2).coerceAtLeast(10f)
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val padH = 10.dp.toPx()
+                    val padX = 6.dp.toPx()
+                    val chartW = (w - padX * 2).coerceAtLeast(10f)
+                    val chartH = (h - padH * 2).coerceAtLeast(10f)
+                    val gridColor = GrayGreen.copy(alpha = 0.22f)
+                    val strokePx = 2.75.dp.toPx()
+                    val pointRadiusPx = 3.75.dp.toPx()
+                    val haloRadiusPx = 6.5.dp.toPx()
 
-            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
-                val y = padH + chartH * frac
-                drawLine(
-                    color = GrayGreen.copy(alpha = 0.25f),
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
+                    if (history.isEmpty()) {
+                        onDrawBehind {
+                            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
+                                val y = padH + chartH * frac
+                                drawLine(gridColor, Offset(padX, y), Offset(w - padX, y), strokeWidth = 1.dp.toPx())
+                            }
+                        }
+                    } else {
+                        val points = if (history.size == 1) listOf(history.first(), history.first()) else history
+                        val maxSpeed = points.maxOf { maxOf(it.readSpeedMbPs, it.writeSpeedMbPs) }.coerceAtLeast(50f)
+                        val stepX = if (points.size > 1) chartW / (points.size - 1) else chartW
 
-            if (history.isEmpty()) return@Canvas
+                        val readOffsets = points.mapIndexed { idx, sample ->
+                            val x = padX + idx * stepX
+                            val ratio = (sample.readSpeedMbPs / maxSpeed).coerceIn(0.05f, 1f)
+                            Offset(x, padH + chartH * (1f - ratio))
+                        }
+                        val writeOffsets = points.mapIndexed { idx, sample ->
+                            val x = padX + idx * stepX
+                            val ratio = (sample.writeSpeedMbPs / maxSpeed).coerceIn(0.05f, 1f)
+                            Offset(x, padH + chartH * (1f - ratio))
+                        }
 
-            val points = if (history.size == 1) listOf(history.first(), history.first()) else history
-            val maxSpeed = points.maxOf { maxOf(it.readSpeedMbPs, it.writeSpeedMbPs) }.coerceAtLeast(50f)
-            val stepX = if (points.size > 1) w / (points.size - 1) else w
+                        fun buildSmoothCubicPath(pts: List<Offset>): Path = Path().apply {
+                            if (pts.isEmpty()) return@apply
+                            moveTo(pts.first().x, pts.first().y)
+                            for (i in 1 until pts.size) {
+                                val prev = pts[i - 1]
+                                val curr = pts[i]
+                                val midX = (prev.x + curr.x) / 2f
+                                cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                            }
+                        }
 
-            fun buildPath(selector: (IoBenchmarkResult) -> Float): Path {
-                val p = Path()
-                points.forEachIndexed { idx, sample ->
-                    val x = idx * stepX
-                    val ratio = (selector(sample) / maxSpeed).coerceIn(0.05f, 1f)
-                    val y = padH + chartH * (1f - ratio)
-                    if (idx == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                        val readPath = buildSmoothCubicPath(readOffsets)
+                        val writePath = buildSmoothCubicPath(writeOffsets)
+                        val readArea = Path().apply {
+                            addPath(readPath)
+                            lineTo(readOffsets.last().x, padH + chartH)
+                            lineTo(readOffsets.first().x, padH + chartH)
+                            close()
+                        }
+                        val writeArea = Path().apply {
+                            addPath(writePath)
+                            lineTo(writeOffsets.last().x, padH + chartH)
+                            lineTo(writeOffsets.first().x, padH + chartH)
+                            close()
+                        }
+                        val readFill = Brush.verticalGradient(
+                            colors = listOf(readColor.copy(alpha = 0.22f), Color.Transparent),
+                            startY = padH,
+                            endY = padH + chartH
+                        )
+                        val writeFill = Brush.verticalGradient(
+                            colors = listOf(writeColor.copy(alpha = 0.14f), Color.Transparent),
+                            startY = padH,
+                            endY = padH + chartH
+                        )
+                        val curveStroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+                        onDrawBehind {
+                            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
+                                val y = padH + chartH * frac
+                                drawLine(gridColor, Offset(padX, y), Offset(w - padX, y), strokeWidth = 1.dp.toPx())
+                            }
+                            drawPath(path = readArea, brush = readFill)
+                            drawPath(path = writeArea, brush = writeFill)
+                            drawPath(path = readPath, color = readColor, style = curveStroke)
+                            drawPath(path = writePath, color = writeColor, style = curveStroke)
+
+                            readOffsets.forEach { pt ->
+                                drawCircle(color = readColor.copy(alpha = 0.20f), radius = haloRadiusPx, center = pt)
+                                drawCircle(color = readColor, radius = pointRadiusPx, center = pt)
+                            }
+                            writeOffsets.forEach { pt ->
+                                drawCircle(color = writeColor.copy(alpha = 0.20f), radius = haloRadiusPx, center = pt)
+                                drawCircle(color = writeColor, radius = pointRadiusPx, center = pt)
+                            }
+                        }
+                    }
                 }
-                return p
-            }
+        )
 
-            val readPath = buildPath { it.readSpeedMbPs }
-            val writePath = buildPath { it.writeSpeedMbPs }
-
-            val readArea = Path().apply {
-                addPath(readPath)
-                lineTo(w, padH + chartH)
-                lineTo(0f, padH + chartH)
-                close()
-            }
-            drawPath(
-                path = readArea,
-                brush = Brush.verticalGradient(listOf(readColor.copy(alpha = 0.22f), Color.Transparent))
-            )
-            drawPath(
-                path = readPath,
-                color = readColor,
-                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            drawPath(
-                path = writePath,
-                color = writeColor,
-                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-
-            points.forEachIndexed { idx, sample ->
-                val x = idx * stepX
-                val ry = padH + chartH * (1f - (sample.readSpeedMbPs / maxSpeed).coerceIn(0.05f, 1f))
-                val wy = padH + chartH * (1f - (sample.writeSpeedMbPs / maxSpeed).coerceIn(0.05f, 1f))
-                drawCircle(color = readColor, radius = 4.dp.toPx(), center = Offset(x, ry))
-                drawCircle(color = writeColor, radius = 4.dp.toPx(), center = Offset(x, wy))
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
@@ -917,7 +1088,7 @@ private fun IoThroughputChart(
                         .background(readColor)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Read MB/s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Read", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -928,10 +1099,14 @@ private fun IoThroughputChart(
                         .background(writeColor)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Write MB/s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Write", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.weight(1f))
-            Text("${history.size} sample(s)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = String.format(Locale.US, "Peak %.0f MB/s", peakMbps),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

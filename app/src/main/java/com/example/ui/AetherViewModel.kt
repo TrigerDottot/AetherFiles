@@ -157,6 +157,14 @@ data class BatchSharePayload(
     val skippedCount: Int
 )
 
+/**
+ * Reactive workspace state holder for AetherFiles.
+ *
+ * Coordinates instant cold-start rendering via [HomeScreenSnapshotCache], two-phase storage
+ * indexing (`rescanHomescreenDiff` followed by throttled `passiveScanRemainingStorage`),
+ * paginated Room queries, batch file operations & sharing, Vault/Decoy session lifecycle,
+ * APK metadata inspection/installation, cloud mounts, and plug-and-play LAN E2EE transfers.
+ */
 class AetherViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AetherFilesApp
     private val repo = app.fileRepository
@@ -1443,6 +1451,11 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         return null
     }
 
+    /**
+     * Resolves a collection of selected [uriStrings] into shareable `content://` URIs
+     * (`FileProvider`) and computes their common MIME type for `Intent.ACTION_SEND_MULTIPLE`.
+     * Directories and locked Vault files that cannot be decrypted are skipped cleanly.
+     */
     suspend fun prepareBatchShare(uriStrings: Collection<String>): BatchSharePayload? {
         if (uriStrings.isEmpty()) return null
         val indexedLookup = (activeFolderFiles.value + vaultFiles.value + filteredFiles.value)

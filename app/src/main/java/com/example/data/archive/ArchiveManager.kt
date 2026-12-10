@@ -27,6 +27,10 @@ data class ArchiveEntryInfo(
     val isDirectory: Boolean
 )
 
+/**
+ * Archive engine supporting ZIP inspection/compression, WinZip AES-256 encrypted ZIP creation
+ * and extraction (via Zip4j), RAR extraction (via Junrar), and DOCX text reading.
+ */
 object ArchiveManager {
 
     suspend fun isZipEncrypted(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {

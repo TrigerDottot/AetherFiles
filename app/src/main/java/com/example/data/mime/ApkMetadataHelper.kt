@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Scraped package archive identity, versioning, SDK bounds, and launcher icon bitmap. */
 data class ApkMetadata(
     val packageName: String,
     val appLabel: String,
@@ -29,15 +30,21 @@ data class ApkMetadata(
     val iconBitmap: ImageBitmap?
 )
 
+/** Outcome of delegating an `.apk` installation to Android's native Package Installer. */
 sealed interface ApkInstallResult {
     data object Launched : ApkInstallResult
     data object PermissionSettingsOpened : ApkInstallResult
     data class Failed(val reason: String) : ApkInstallResult
 }
 
+/**
+ * Extracts package metadata and app icons from local or `content://` APK archives (cached in an
+ * in-memory [LruCache]) and launches Android's native package installer via `FileProvider`.
+ */
 object ApkMetadataHelper {
     private val cache = LruCache<String, ApkMetadata>(64)
 
+    /** Returns true when [mimeType] or [fileName] indicates an Android application package (`.apk`). */
     fun isApkFile(mimeType: String, fileName: String): Boolean {
         return mimeType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
             fileName.endsWith(".apk", ignoreCase = true)
@@ -145,6 +152,10 @@ object ApkMetadataHelper {
         )
     }
 
+    /**
+     * Checks `REQUEST_INSTALL_PACKAGES` authorization on API 26+ (opening system Unknown App
+     * Sources settings if needed) and otherwise launches Android's native `ACTION_VIEW` installer.
+     */
     fun launchNativeApkInstaller(
         context: Context,
         uriString: String,

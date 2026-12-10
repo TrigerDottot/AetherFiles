@@ -60,6 +60,10 @@ data class LiquidGlassTokens(
     val isDark: Boolean,
     val glassSurface: Color,
     val glassSurfaceElevated: Color,
+    val dataSurface: Color,
+    val dataSurfaceTonal: Color,
+    val groupedSubSurface: Color,
+    val dataBorder: Color,
     val glassHighlight: Color,
     val glassBorder: Color,
     val glassMistTint: Color,
@@ -83,31 +87,35 @@ data class LiquidGlassTokens(
 val LocalLiquidGlass = staticCompositionLocalOf {
     LiquidGlassTokens(
         isDark = false,
-        glassSurface = CrystalFrostWhite.copy(alpha = 0.82f),
-        glassSurfaceElevated = PureWhite.copy(alpha = 0.90f),
+        glassSurface = CrystalFrostWhite.copy(alpha = 0.78f),
+        glassSurfaceElevated = PureWhite.copy(alpha = 0.88f),
+        dataSurface = PureWhite.copy(alpha = 0.94f),
+        dataSurfaceTonal = Color(0xFFF0F7FA).copy(alpha = 0.94f),
+        groupedSubSurface = Color(0xFFE7F2F7).copy(alpha = 0.82f),
+        dataBorder = CrystalHairline.copy(alpha = 0.28f),
         glassHighlight = PureWhite.copy(alpha = 0.94f),
-        glassBorder = CrystalHairline.copy(alpha = 0.60f),
+        glassBorder = CrystalHairline.copy(alpha = 0.56f),
         glassMistTint = CrystalMint.copy(alpha = 0.10f),
         crystalMintTint = CrystalMint,
         softLavenderTint = SoftLavender,
         pastelCoralTint = PastelCoral,
         pillContainer = CrystalFrostWhite.copy(alpha = 0.84f),
-        pillBorder = CrystalHairline.copy(alpha = 0.55f),
-        recessedInputFill = Color(0xFFEDF5F9).copy(alpha = 0.86f),
+        pillBorder = CrystalHairline.copy(alpha = 0.48f),
+        recessedInputFill = Color(0xFFEDF5F9).copy(alpha = 0.88f),
         ctaGradientStart = CrystalTeal,
         ctaGradientEnd = CrystalTealDeep,
         secondaryText = CrystalInkMuted,
-        shadowColor = Color(0xFF12303B).copy(alpha = 0.08f),
+        shadowColor = Color(0xFF12303B).copy(alpha = 0.07f),
         intensity = GlassIntensity.CRYSTAL
     )
 }
 
 val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(14.dp),
-    small = RoundedCornerShape(20.dp),
-    medium = RoundedCornerShape(26.dp),
-    large = RoundedCornerShape(32.dp),
-    extraLarge = RoundedCornerShape(38.dp)
+    extraSmall = RoundedCornerShape(CrystalRadii.badge),
+    small = RoundedCornerShape(CrystalRadii.input),
+    medium = RoundedCornerShape(CrystalRadii.card),
+    large = RoundedCornerShape(CrystalRadii.sheet),
+    extraLarge = RoundedCornerShape(CrystalRadii.dialog)
 )
 
 fun concentricCornerRadius(outerRadius: Dp, padding: Dp, minRadius: Dp = 8.dp): Dp {
@@ -138,6 +146,14 @@ private fun isReducedTransparencyActive(context: Context): Boolean {
     }.getOrDefault(false)
 }
 
+/**
+ * Root Material 3 + Liquid Glass theme wrapper for AetherFiles.
+ *
+ * Applies the **Expressive Crystal** palette (`SkyMist`, `CrystalMint`, `SoftLavender`,
+ * `PastelCoral`), `Plus Jakarta Sans` + `Inter` typography, optional 6-slot [CustomThemeOverrides],
+ * and provides [LocalLiquidGlass] surface/border/highlight tokens while respecting system
+ * reduced-motion and reduced-transparency accessibility settings.
+ */
 @Composable
 fun AetherFilesTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -336,10 +352,25 @@ fun AetherFilesTheme(
         else -> lerp(primaryColor, Color.Black, 0.18f)
     }
 
+    val resolvedDataAlpha = if (reducedTransparency) 1f else if (effectiveDark) 0.91f else 0.94f
+    val resolvedTonalDataBase = if (effectiveDark) {
+        lerp(elevatedBase, DarkCrystalBg, 0.25f)
+    } else {
+        lerp(elevatedBase, Color(0xFFE7F2F7), 0.50f)
+    }
+
     val glassTokens = LiquidGlassTokens(
         isDark = effectiveDark,
         glassSurface = glassBase.copy(alpha = resolvedFillAlpha),
         glassSurfaceElevated = elevatedBase.copy(alpha = resolvedElevatedAlpha),
+        dataSurface = elevatedBase.copy(alpha = resolvedDataAlpha),
+        dataSurfaceTonal = resolvedTonalDataBase.copy(alpha = resolvedDataAlpha),
+        groupedSubSurface = if (effectiveDark) {
+            DarkCrystalBg.copy(alpha = if (reducedTransparency) 0.96f else 0.62f)
+        } else {
+            Color(0xFFE8F2F7).copy(alpha = if (reducedTransparency) 0.96f else 0.78f)
+        },
+        dataBorder = borderBase.copy(alpha = if (reducedTransparency) 0.50f else if (effectiveDark) 0.20f else 0.26f),
         glassHighlight = if (effectiveDark) Color.White.copy(alpha = 0.24f) else PureWhite.copy(alpha = 0.94f),
         glassBorder = borderBase.copy(alpha = if (reducedTransparency) 0.70f else glassIntensity.borderAlpha),
         glassMistTint = if (reducedTransparency) Color.Transparent
@@ -350,18 +381,18 @@ fun AetherFilesTheme(
         pillContainer = if (effectiveDark) {
             DarkCrystalCard.copy(alpha = if (reducedTransparency) 0.98f else 0.78f)
         } else {
-            PureWhite.copy(alpha = if (reducedTransparency) 0.98f else 0.78f)
+            PureWhite.copy(alpha = if (reducedTransparency) 0.98f else 0.80f)
         },
-        pillBorder = borderBase.copy(alpha = if (effectiveDark) 0.34f else 0.48f),
+        pillBorder = borderBase.copy(alpha = if (effectiveDark) 0.30f else 0.40f),
         recessedInputFill = if (effectiveDark) {
             DarkCrystalBg.copy(alpha = 0.70f)
         } else {
-            Color(0xFFEAF3F8).copy(alpha = if (reducedTransparency) 0.98f else 0.84f)
+            Color(0xFFEAF3F8).copy(alpha = if (reducedTransparency) 0.98f else 0.86f)
         },
         ctaGradientStart = ctaStart,
         ctaGradientEnd = ctaEnd,
         secondaryText = finalOnSurfaceVar,
-        shadowColor = if (effectiveDark) Color.Black.copy(alpha = 0.38f) else Color(0xFF143440).copy(alpha = 0.08f),
+        shadowColor = if (effectiveDark) Color.Black.copy(alpha = 0.36f) else Color(0xFF143440).copy(alpha = 0.07f),
         intensity = glassIntensity,
         customIconTint = customOverrides.iconColor,
         hasCustomBackground = customOverrides.backgroundColor != null,
