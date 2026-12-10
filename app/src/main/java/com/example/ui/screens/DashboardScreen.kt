@@ -407,8 +407,8 @@ fun DashboardScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "I/O Speed Telemetry",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(

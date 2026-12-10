@@ -1181,7 +1181,7 @@ internal fun CrystalLiquidBottomNav(
                                 indication = LocalIndication.current,
                                 onClick = { onSelectTab(tab) }
                             )
-                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                            .padding(vertical = 4.dp, horizontal = 1.dp)
                             .testTag(tab.tag),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -1201,8 +1201,9 @@ internal fun CrystalLiquidBottomNav(
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 lineHeight = 13.sp,
+                                letterSpacing = (-0.15).sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                             ),
                             color = labelColor,
