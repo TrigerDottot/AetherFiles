@@ -11,13 +11,14 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,32 +77,52 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border
 import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.CustomFolderWithCount
 import com.example.data.db.FileWithTags
@@ -119,9 +140,7 @@ import com.example.data.repo.StorageHealthSummary
 import com.example.network.RemoteEntry
 import com.example.ui.BrowseCrumb
 import com.example.ui.StorageSource
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import com.example.ui.components.AetherBrandBadge
-import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.BatchActionBar
 import com.example.ui.components.BrowserNodeCard
@@ -132,20 +151,23 @@ import com.example.ui.components.FileGridTile
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GridFastScrollSlider
-import com.example.ui.components.HelpTopicId
 import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.ListFastScrollSlider
-import com.example.ui.components.MediaPickerTile
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.categoryVisual
 import com.example.ui.components.formatBytes
 import com.example.ui.components.staggeredEntrance
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalPillSurface
+import com.example.ui.theme.pressScale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.zip.Deflater
+import kotlin.math.abs
 
 @Composable
 fun FilesDashboardScreen(
@@ -176,16 +198,8 @@ fun FilesDashboardScreen(
     preferences: WorkspacePreferences,
     storageHealth: StorageHealthSummary?,
     hasAllFilesPermission: Boolean,
-    isPickerMode: Boolean,
-    isMediaPicker: Boolean = false,
-    allowMultiplePick: Boolean,
-    maxPickCount: Int = Int.MAX_VALUE,
-    pickerMimeFilter: String?,
     onPermissionRefresh: () -> Unit,
     onDismissPermissionRundown: () -> Unit,
-    onPickerConfirmMultiple: (List<IndexedFileEntity>) -> Unit,
-    onPickerCancel: () -> Unit,
-    onOpenInAppMediaPicker: () -> Unit = {},
     onSelectSource: (StorageSource) -> Unit,
     onNavigateIntoFolder: (BrowserNode) -> Unit,
     onNavigateToCrumb: (Int) -> Unit,
@@ -193,7 +207,7 @@ fun FilesDashboardScreen(
     onSearchChange: (String) -> Unit,
     onSelectCategory: (FileCategory?) -> Unit,
     onSelectTag: (Long?) -> Unit,
-    onOpenCustomFolder: (Long?) -> Unit,
+    onOpenCustomFolder: (Long) -> Unit,
     onToggleLayoutMode: () -> Unit,
     onRescan: () -> Unit,
     onLoadMoreFiles: () -> Unit = {},
@@ -213,6 +227,7 @@ fun FilesDashboardScreen(
     onDownloadRemoteEntry: (RemoteEntry) -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
+    onBatchShare: () -> Unit = {},
     onBatchTag: (Long) -> Unit,
     onBatchAddToFolder: (Long) -> Unit,
     onBatchCopyTo: () -> Unit = {},
@@ -220,36 +235,103 @@ fun FilesDashboardScreen(
     onBatchZip: (String, Int) -> Unit,
     onBatchEncrypt: () -> Unit,
     onBatchDelete: () -> Unit,
-    onOpenHelpCenter: (HelpTopicId) -> Unit = {},
-    onOpenMediaPickerGuide: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val glass = LocalLiquidGlass.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val headerIconTint = glass.customIconTint ?: MaterialTheme.colorScheme.onBackground
     val listState = rememberLazyListState()
     val dirListState = rememberLazyListState()
     val cloudListState = rememberLazyListState()
     val gridState = rememberLazyGridState()
-    var isFiltersCollapsed by remember { mutableStateOf(false) }
+    var dirVisibleLimit by remember(browseTrail) { mutableIntStateOf(100) }
     var searchFocusToken by remember { mutableIntStateOf(0) }
     val searchFocusRequester = remember { FocusRequester() }
 
+    var drawerHeightPx by remember { mutableIntStateOf(0) }
+    var collapsePx by remember { mutableFloatStateOf(0f) }
+    var isFastScrolling by remember { mutableStateOf(false) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+
+    val collapseFraction by remember {
+        derivedStateOf {
+            if (drawerHeightPx <= 0) 0f
+            else (collapsePx / drawerHeightPx.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+    val topContentPaddingDp = with(density) {
+        if (drawerHeightPx > 0) drawerHeightPx.toDp() + 2.dp else 188.dp
+    }
+
     val isDirectoryMode = browseTrail.isNotEmpty()
     val isCloudMode = activeSource is StorageSource.CloudSource
-    val isGridActive = isMediaPicker || (!isCloudMode && !isDirectoryMode && preferences.layoutMode == WorkspaceLayoutMode.GRID)
+    val isGridActive = !isCloudMode && !isDirectoryMode && preferences.layoutMode == WorkspaceLayoutMode.GRID
 
-    ScrollCollapseObserver(
-        isCloudMode = isCloudMode,
-        isDirectoryMode = isDirectoryMode,
-        isGridActive = isGridActive,
-        searchQuery = searchQuery,
-        listState = listState,
-        dirListState = dirListState,
-        cloudListState = cloudListState,
-        gridState = gridState,
-        onCollapseChange = { collapsed -> isFiltersCollapsed = collapsed }
-    )
+    fun isActiveScrollAtTop(): Boolean {
+        return when {
+            isCloudMode -> cloudListState.firstVisibleItemIndex == 0 && cloudListState.firstVisibleItemScrollOffset < 24
+            isDirectoryMode -> dirListState.firstVisibleItemIndex == 0 && dirListState.firstVisibleItemScrollOffset < 24
+            isGridActive -> gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 24
+            else -> listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 24
+        }
+    }
+
+    LaunchedEffect(searchQuery.isNotEmpty()) {
+        if (searchQuery.isNotEmpty() && collapsePx > 0f) {
+            settleJob?.cancel()
+            val anim = Animatable(collapsePx)
+            anim.animateTo(0f, tween(200, easing = AetherMotion.EaseOut)) {
+                collapsePx = value
+            }
+        }
+    }
+
+    LaunchedEffect(drawerHeightPx) {
+        if (drawerHeightPx > 0 && collapsePx > drawerHeightPx.toFloat()) {
+            collapsePx = drawerHeightPx.toFloat()
+        }
+    }
+
+    val headerNestedScroll = remember(searchQuery, drawerHeightPx, isFastScrolling, isCloudMode, isDirectoryMode, isGridActive) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!isFastScrolling && searchQuery.isBlank() && drawerHeightPx > 0) {
+                    settleJob?.cancel()
+                    val maxPx = drawerHeightPx.toFloat()
+                    val next = (collapsePx - available.y).coerceIn(0f, maxPx)
+                    if (next != collapsePx) {
+                        collapsePx = next
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!isFastScrolling && searchQuery.isBlank() && drawerHeightPx > 0) {
+                    val maxPx = drawerHeightPx.toFloat()
+                    val target = if (isActiveScrollAtTop() || collapsePx < maxPx * 0.42f) 0f else maxPx
+                    if (abs(collapsePx - target) > 1f) {
+                        settleJob?.cancel()
+                        settleJob = scope.launch {
+                            val anim = Animatable(collapsePx)
+                            anim.animateTo(
+                                targetValue = target,
+                                animationSpec = spring(
+                                    stiffness = Spring.StiffnessMediumLow,
+                                    dampingRatio = Spring.DampingRatioNoBouncy
+                                )
+                            ) {
+                                collapsePx = value
+                            }
+                        }
+                    }
+                }
+                return Velocity.Zero
+            }
+        }
+    }
 
     LaunchedEffect(listState, hasMoreFiles) {
         if (!hasMoreFiles) return@LaunchedEffect
@@ -334,217 +416,264 @@ fun FilesDashboardScreen(
             qOk && catOk
         }
     }
+    val pagedDirNodes = remember(displayedNodes, dirVisibleLimit) {
+        if (displayedNodes.size <= dirVisibleLimit) displayedNodes else displayedNodes.take(dirVisibleLimit)
+    }
+    val hasMoreDirNodes = pagedDirNodes.size < displayedNodes.size
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Picker / Media Picker Mode Banner
-            if (isPickerMode) {
-                FilesPickerModeBanner(
-                    isMediaPicker = isMediaPicker,
-                    allowMultiplePick = allowMultiplePick,
-                    maxPickCount = maxPickCount,
-                    pickerMimeFilter = pickerMimeFilter,
-                    selectedUris = selectedUris,
-                    files = files,
-                    browserNodes = browserNodes,
-                    browseTrail = browseTrail,
-                    onPickerConfirmMultiple = onPickerConfirmMultiple,
-                    onPickerCancel = onPickerCancel,
-                    onOpenHelpCenter = onOpenHelpCenter,
-                    onOpenMediaPickerGuide = onOpenMediaPickerGuide
-                )
-            }
-
-            // Top Header & Source Picker
-            val showExpandedControls = !isFiltersCollapsed || searchQuery.isNotBlank()
-            FilesTopControlsHeader(
+            // Fixed-height compact top header bar (never resizes scrollable area)
+            val showHeaderSearchBtn = collapseFraction > 0.65f && searchQuery.isBlank()
+            FilesCompactTopBar(
                 activeFolder = activeFolder,
                 browseTrail = browseTrail,
                 activeSource = activeSource,
                 isDirectoryMode = isDirectoryMode,
                 isCloudMode = isCloudMode,
-                isMediaPicker = isMediaPicker,
                 isScanning = isScanning,
-                showExpandedControls = showExpandedControls,
-                searchFocusRequester = searchFocusRequester,
-                searchFocusToken = searchFocusToken,
+                showHeaderSearchBtn = showHeaderSearchBtn,
                 preferences = preferences,
                 headerIconTint = headerIconTint,
-                activeCustomFolderId = activeCustomFolderId,
-                externalDiskRoots = externalDiskRoots,
-                mountedRoots = mountedRoots,
-                cloudConnections = cloudConnections,
-                displayedNodesCount = displayedNodes.size,
-                totalFilteredCount = totalFilteredCount,
-                searchQuery = searchQuery,
-                selectedCategory = selectedCategory,
-                selectedTagId = selectedTagId,
-                tags = tags,
                 onNavigateUp = onNavigateUp,
                 onExpandSearchFromHeader = {
-                    isFiltersCollapsed = false
-                    searchFocusToken += 1
+                    settleJob?.cancel()
+                    settleJob = scope.launch {
+                        val anim = Animatable(collapsePx)
+                        anim.animateTo(0f, tween(220, easing = AetherMotion.EaseOut)) {
+                            collapsePx = value
+                        }
+                        searchFocusToken += 1
+                    }
                 },
                 onToggleLayoutMode = onToggleLayoutMode,
-                onRescan = onRescan,
-                onSelectSource = onSelectSource,
-                onExploreSafClick = { treeExplorerPicker.launch(null) },
-                onNavigateToCrumb = onNavigateToCrumb,
-                onSearchChange = onSearchChange,
-                onSelectCategory = onSelectCategory,
-                onSelectTag = onSelectTag,
-                onShowNewTagDialog = { showNewTagDialog = true }
+                onRescan = onRescan
             )
 
-            // Content Switcher: Cloud Browser | Folder Navigator | Indexed Dashboard
-            when {
-                isCloudMode -> {
-                    FilesCloudBrowserBody(
-                        cloudListState = cloudListState,
-                        isRemoteLoading = isRemoteLoading,
-                        activeSourceLabel = activeSource.label,
-                        remoteEntries = remoteEntries,
-                        activeRemoteStatusMessage = activeRemoteConn?.statusMessage,
-                        onDownloadRemoteEntry = onDownloadRemoteEntry,
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
+            // Fixed-bounds scrollable viewport: FastScrollSlider is anchored directly here
+            // so scrolling or scrubbing never shifts its bounds or snatches it out of touch.
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .nestedScroll(headerNestedScroll)
+            ) {
+                when {
+                    isCloudMode -> {
+                        FilesCloudBrowserBody(
+                            cloudListState = cloudListState,
+                            topContentPadding = topContentPaddingDp,
+                            isRemoteLoading = isRemoteLoading,
+                            activeSourceLabel = activeSource.label,
+                            remoteEntries = remoteEntries,
+                            activeRemoteStatusMessage = activeRemoteConn?.statusMessage,
+                            onDownloadRemoteEntry = onDownloadRemoteEntry,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    isDirectoryMode -> {
+                        FilesDirectoryBrowserBody(
+                            dirListState = dirListState,
+                            topContentPadding = topContentPaddingDp,
+                            displayedNodes = displayedNodes,
+                            pagedNodes = pagedDirNodes,
+                            hasMoreDirNodes = hasMoreDirNodes,
+                            onLoadMoreDirNodes = { dirVisibleLimit += 100 },
+                            isDirectoryLoading = isDirectoryLoading,
+                            hasAllFilesPermission = hasAllFilesPermission,
+                            isInternalSource = activeSource is StorageSource.InternalStorage,
+                            browseTrail = browseTrail,
+                            selectedUris = selectedUris,
+                            preferences = preferences,
+                            onRequestAllFilesAccess = { requestAllFilesAccess() },
+                            onNavigateIntoFolder = onNavigateIntoFolder,
+                            onFileTap = onFileTap,
+                            onFileLongPress = onFileLongPress,
+                            onToggleStar = onToggleStar,
+                            onEncryptFile = onEncryptFile,
+                            onQuickTagUri = { quickTagTargetUri = it },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    preferences.layoutMode == WorkspaceLayoutMode.GRID -> {
+                        FilesIndexedGridBody(
+                            gridState = gridState,
+                            topContentPadding = topContentPaddingDp,
+                            files = files,
+                            totalFilteredCount = totalFilteredCount,
+                            hasMoreFiles = hasMoreFiles,
+                            isInitialHomeLoading = isInitialHomeLoading && activeCustomFolderId == null && searchQuery.isBlank() && selectedCategory == null && selectedTagId == null,
+                            selectedUris = selectedUris,
+                            onLoadMoreFiles = onLoadMoreFiles,
+                            onFileTap = onFileTap,
+                            onFileLongPress = onFileLongPress,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    else -> {
+                        FilesIndexedListBody(
+                            listState = listState,
+                            topContentPadding = topContentPaddingDp,
+                            files = files,
+                            totalFilteredCount = totalFilteredCount,
+                            hasMoreFiles = hasMoreFiles,
+                            isInitialHomeLoading = isInitialHomeLoading,
+                            recentFiles = recentFiles,
+                            customFolders = customFolders,
+                            activeCustomFolderId = activeCustomFolderId,
+                            activeFolderExists = activeFolder != null,
+                            searchQuery = searchQuery,
+                            selectedCategory = selectedCategory,
+                            selectedTagId = selectedTagId,
+                            selectedUris = selectedUris,
+                            preferences = preferences,
+                            storageHealth = storageHealth,
+                            hasAllFilesPermission = hasAllFilesPermission,
+                            onRequestAllFilesAccess = { requestAllFilesAccess() },
+                            onDismissPermissionRundown = onDismissPermissionRundown,
+                            onSelectSource = onSelectSource,
+                            onShowNewFolderDialog = { showNewFolderDialog = true },
+                            onOpenCustomFolder = onOpenCustomFolder,
+                            onImportMediaClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            },
+                            onImportDocClick = { docPicker.launch(arrayOf("*/*")) },
+                            onLoadMoreFiles = onLoadMoreFiles,
+                            onFileTap = onFileTap,
+                            onFileLongPress = onFileLongPress,
+                            onToggleStar = onToggleStar,
+                            onEncryptFile = onEncryptFile,
+                            onQuickTagUri = { quickTagTargetUri = it },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
-                isDirectoryMode -> {
-                    FilesDirectoryBrowserBody(
-                        dirListState = dirListState,
-                        displayedNodes = displayedNodes,
-                        isDirectoryLoading = isDirectoryLoading,
-                        hasAllFilesPermission = hasAllFilesPermission,
-                        isInternalSource = activeSource is StorageSource.InternalStorage,
-                        browseTrail = browseTrail,
-                        selectedUris = selectedUris,
-                        allowMultiplePick = allowMultiplePick,
-                        preferences = preferences,
-                        onRequestAllFilesAccess = { requestAllFilesAccess() },
-                        onNavigateIntoFolder = onNavigateIntoFolder,
-                        onFileTap = onFileTap,
-                        onFileLongPress = onFileLongPress,
-                        onToggleStar = onToggleStar,
-                        onEncryptFile = onEncryptFile,
-                        onQuickTagUri = { quickTagTargetUri = it },
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
-                }
+                // Floating Frosted Liquid Glass controls drawer smoothly translating over scroll
+                FilesFloatingControlsDrawer(
+                    browseTrail = browseTrail,
+                    activeSource = activeSource,
+                    isDirectoryMode = isDirectoryMode,
+                    isCloudMode = isCloudMode,
+                    searchFocusRequester = searchFocusRequester,
+                    searchFocusToken = searchFocusToken,
+                    isExpandedVisible = collapseFraction < 0.85f,
+                    activeCustomFolderId = activeCustomFolderId,
+                    externalDiskRoots = externalDiskRoots,
+                    mountedRoots = mountedRoots,
+                    cloudConnections = cloudConnections,
+                    displayedNodesCount = displayedNodes.size,
+                    totalFilteredCount = totalFilteredCount,
+                    searchQuery = searchQuery,
+                    selectedCategory = selectedCategory,
+                    selectedTagId = selectedTagId,
+                    tags = tags,
+                    onSelectSource = onSelectSource,
+                    onExploreSafClick = { treeExplorerPicker.launch(null) },
+                    onNavigateToCrumb = onNavigateToCrumb,
+                    onSearchChange = onSearchChange,
+                    onSelectCategory = onSelectCategory,
+                    onSelectTag = onSelectTag,
+                    onShowNewTagDialog = { showNewTagDialog = true },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            if (size.height > 0 && size.height != drawerHeightPx) {
+                                drawerHeightPx = size.height
+                            }
+                        }
+                        .graphicsLayer {
+                            translationY = -collapsePx
+                            alpha = (1f - collapseFraction * 0.25f).coerceIn(0f, 1f)
+                        }
+                )
 
-                isMediaPicker -> {
-                    FilesMediaPickerGridBody(
-                        gridState = gridState,
-                        files = files,
-                        totalFilteredCount = totalFilteredCount,
-                        hasMoreFiles = hasMoreFiles,
-                        hasAllFilesPermission = hasAllFilesPermission,
-                        selectedUris = selectedUris,
-                        onImportMediaClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                        },
-                        onRequestAllFilesAccess = { requestAllFilesAccess() },
-                        onLoadMoreFiles = onLoadMoreFiles,
-                        onFileTap = onFileTap,
-                        onFileLongPress = onFileLongPress,
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
-                }
-
-                preferences.layoutMode == WorkspaceLayoutMode.GRID -> {
-                    FilesIndexedGridBody(
-                        gridState = gridState,
-                        files = files,
-                        totalFilteredCount = totalFilteredCount,
-                        hasMoreFiles = hasMoreFiles,
-                        isInitialHomeLoading = isInitialHomeLoading && activeCustomFolderId == null && searchQuery.isBlank() && selectedCategory == null && selectedTagId == null,
-                        selectedUris = selectedUris,
-                        onLoadMoreFiles = onLoadMoreFiles,
-                        onFileTap = onFileTap,
-                        onFileLongPress = onFileLongPress,
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
-                }
-
-                else -> {
-                    FilesIndexedListBody(
-                        listState = listState,
-                        files = files,
-                        totalFilteredCount = totalFilteredCount,
-                        hasMoreFiles = hasMoreFiles,
-                        isInitialHomeLoading = isInitialHomeLoading,
-                        recentFiles = recentFiles,
-                        customFolders = customFolders,
-                        activeCustomFolderId = activeCustomFolderId,
-                        activeFolderExists = activeFolder != null,
-                        searchQuery = searchQuery,
-                        selectedCategory = selectedCategory,
-                        selectedTagId = selectedTagId,
-                        selectedUris = selectedUris,
-                        allowMultiplePick = allowMultiplePick,
-                        preferences = preferences,
-                        storageHealth = storageHealth,
-                        hasAllFilesPermission = hasAllFilesPermission,
-                        onRequestAllFilesAccess = { requestAllFilesAccess() },
-                        onDismissPermissionRundown = onDismissPermissionRundown,
-                        onSelectSource = onSelectSource,
-                        onShowNewFolderDialog = { showNewFolderDialog = true },
-                        onOpenCustomFolder = onOpenCustomFolder,
-                        onImportMediaClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                        },
-                        onImportDocClick = { docPicker.launch(arrayOf("*/*")) },
-                        onLoadMoreFiles = onLoadMoreFiles,
-                        onFileTap = onFileTap,
-                        onFileLongPress = onFileLongPress,
-                        onToggleStar = onToggleStar,
-                        onEncryptFile = onEncryptFile,
-                        onQuickTagUri = { quickTagTargetUri = it },
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
+                // Decoupled static-height FastScrollSlider rendered above list & drawer
+                when {
+                    isCloudMode -> {
+                        ListFastScrollSlider(
+                            listState = cloudListState,
+                            totalItemCount = remoteEntries.size,
+                            labelForIndex = { idx -> remoteEntries.getOrNull(idx)?.name ?: "#${idx + 1}" },
+                            onDragStateChanged = { isFastScrolling = it },
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
+                    isDirectoryMode -> {
+                        ListFastScrollSlider(
+                            listState = dirListState,
+                            totalItemCount = pagedDirNodes.size,
+                            labelForIndex = { idx -> pagedDirNodes.getOrNull(idx)?.name ?: "#${idx + 1}" },
+                            onNearEnd = { if (hasMoreDirNodes) dirVisibleLimit += 100 },
+                            onDragStateChanged = { isFastScrolling = it },
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
+                    preferences.layoutMode == WorkspaceLayoutMode.GRID -> {
+                        GridFastScrollSlider(
+                            gridState = gridState,
+                            totalItemCount = files.size,
+                            labelForIndex = { idx -> files.getOrNull(idx)?.file?.displayName ?: "#${idx + 1}" },
+                            onNearEnd = { if (hasMoreFiles) onLoadMoreFiles() },
+                            onDragStateChanged = { isFastScrolling = it },
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
+                    else -> {
+                        ListFastScrollSlider(
+                            listState = listState,
+                            totalItemCount = files.size,
+                            labelForIndex = { idx -> files.getOrNull(idx)?.file?.displayName ?: "#${idx + 1}" },
+                            onNearEnd = { if (hasMoreFiles) onLoadMoreFiles() },
+                            onDragStateChanged = { isFastScrolling = it },
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
                 }
             }
         }
 
-        if (!isPickerMode) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-            ) {
-                BatchActionBar(
-                    selectedCount = selectedUris.size,
-                    onSelectAll = onSelectAll,
-                    onClear = onClearSelection,
-                    onTag = { showBatchTagPicker = true },
-                    onAddToFolder = { showBatchFolderPicker = true },
-                    onCopyTo = onBatchCopyTo,
-                    onMoveTo = onBatchMoveTo,
-                    onZip = { showZipDialog = true },
-                    onEncrypt = onBatchEncrypt,
-                    onDelete = onBatchDelete
-                )
-            }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            BatchActionBar(
+                selectedCount = selectedUris.size,
+                onSelectAll = onSelectAll,
+                onClear = onClearSelection,
+                onShare = onBatchShare,
+                onTag = { showBatchTagPicker = true },
+                onAddToFolder = { showBatchFolderPicker = true },
+                onCopyTo = onBatchCopyTo,
+                onMoveTo = onBatchMoveTo,
+                onZip = { showZipDialog = true },
+                onEncrypt = onBatchEncrypt,
+                onDelete = onBatchDelete
+            )
+        }
 
-            if (selectedUris.isEmpty()) {
-                FilesActionFab(
-                    fabMenuOpen = fabMenuOpen,
-                    onSetFabMenuOpen = { fabMenuOpen = it },
-                    onNewDoc = { showNewDocDialog = true },
-                    onNewDir = { showNewDirDialog = true },
-                    onImportMedia = {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                    },
-                    onOpenInAppMediaPicker = onOpenInAppMediaPicker,
-                    onOpenMediaPickerGuide = onOpenMediaPickerGuide,
-                    onImportDoc = { docPicker.launch(arrayOf("*/*")) },
-                    onExploreSaf = { treeExplorerPicker.launch(null) },
-                    onNewCustomFolder = { showNewFolderDialog = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(16.dp)
-                )
-            }
+        if (selectedUris.isEmpty()) {
+            FilesActionFab(
+                fabMenuOpen = fabMenuOpen,
+                onSetFabMenuOpen = { fabMenuOpen = it },
+                onNewDoc = { showNewDocDialog = true },
+                onNewDir = { showNewDirDialog = true },
+                onImportMedia = {
+                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                },
+                onImportDoc = { docPicker.launch(arrayOf("*/*")) },
+                onExploreSaf = { treeExplorerPicker.launch(null) },
+                onNewCustomFolder = { showNewFolderDialog = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            )
         }
     }
 
@@ -586,212 +715,28 @@ fun FilesDashboardScreen(
     )
 }
 
-@Composable
-private fun FilesPickerModeBanner(
-    isMediaPicker: Boolean,
-    allowMultiplePick: Boolean,
-    maxPickCount: Int,
-    pickerMimeFilter: String?,
-    selectedUris: Set<String>,
-    files: List<FileWithTags>,
-    browserNodes: List<BrowserNode>,
-    browseTrail: List<BrowseCrumb>,
-    onPickerConfirmMultiple: (List<IndexedFileEntity>) -> Unit,
-    onPickerCancel: () -> Unit,
-    onOpenHelpCenter: (HelpTopicId) -> Unit,
-    onOpenMediaPickerGuide: () -> Unit
-) {
-    GlassCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .testTag("picker_mode_banner"),
-        shape = RoundedCornerShape(24.dp),
-        elevated = true
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = if (isMediaPicker) "Media Picker Mode" else "File Picker Mode",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    AetherInfoTooltipButton(
-                        topicId = HelpTopicId.NATIVE_MEDIA_PICKER,
-                        onOpenHelpCenter = onOpenHelpCenter
-                    )
-                    TextButton(
-                        onClick = onOpenMediaPickerGuide,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.testTag("picker_banner_guide_btn")
-                    ) {
-                        Text("Picker Tips", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                val countText = if (maxPickCount in 2 until Int.MAX_VALUE) {
-                    "${selectedUris.size}/$maxPickCount chosen"
-                } else {
-                    "${selectedUris.size} chosen"
-                }
-                Text(
-                    text = if (allowMultiplePick) {
-                        "Tap ${if (isMediaPicker) "media" else "files"} to select ($countText)"
-                    } else {
-                        "Tap any ${if (isMediaPicker) "photo, video, or audio" else "file"} (${pickerMimeFilter ?: "*/*"})"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (allowMultiplePick && selectedUris.isNotEmpty()) {
-                    PrimaryCtaButton(
-                        onClick = {
-                            val indexedMap = files.map { it.file }.associateBy { it.uriString }
-                            val nodeMap = browserNodes.associate { node ->
-                                val nodeUri = node.fileItem?.file?.uriString
-                                    ?: node.localPath?.let { Uri.fromFile(File(it)).toString() }
-                                    ?: node.id
-                                val item = node.fileItem?.file ?: IndexedFileEntity(
-                                    uriString = nodeUri,
-                                    displayName = node.name,
-                                    parentPath = browseTrail.lastOrNull()?.label ?: "Folder",
-                                    sourceType = "DEVICE_STORAGE",
-                                    sourceId = "browse",
-                                    mimeType = node.mimeType,
-                                    category = FileCategory.OTHER.name,
-                                    sizeBytes = node.sizeBytes,
-                                    lastModified = node.lastModified,
-                                    lastAccessedAt = node.lastModified,
-                                    sha256Hash = "",
-                                    isEncrypted = false,
-                                    isStarred = false,
-                                    isHiddenOrTemp = false
-                                )
-                                nodeUri to item
-                            }
-                            val chosen = selectedUris.mapNotNull { indexedMap[it] ?: nodeMap[it] }
-                            onPickerConfirmMultiple(chosen)
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("picker_confirm_btn")
-                    ) {
-                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isMediaPicker) "Use Media" else "Select")
-                    }
-                }
-                TextButton(onClick = onPickerCancel) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        }
-    }
-}
 
 @Composable
-private fun ScrollCollapseObserver(
-    isCloudMode: Boolean,
-    isDirectoryMode: Boolean,
-    isGridActive: Boolean,
-    searchQuery: String,
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    dirListState: androidx.compose.foundation.lazy.LazyListState,
-    cloudListState: androidx.compose.foundation.lazy.LazyListState,
-    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
-    onCollapseChange: (Boolean) -> Unit
-) {
-    val modeKey = when {
-        isCloudMode -> 1
-        isDirectoryMode -> 2
-        isGridActive -> 3
-        else -> 4
-    }
-    LaunchedEffect(modeKey, searchQuery.isNotEmpty()) {
-        var prevIndex = 0
-        var prevOffset = 0
-        snapshotFlow {
-            when (modeKey) {
-                1 -> cloudListState.firstVisibleItemIndex to cloudListState.firstVisibleItemScrollOffset
-                2 -> dirListState.firstVisibleItemIndex to dirListState.firstVisibleItemScrollOffset
-                3 -> gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-                else -> listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-            }
-        }.collect { (currIndex, currOffset) ->
-            if (searchQuery.isNotEmpty()) {
-                onCollapseChange(false)
-            } else if (currIndex == 0 && currOffset < 28) {
-                onCollapseChange(false)
-            } else {
-                val scrolledDown = currIndex > prevIndex || (currIndex == prevIndex && currOffset - prevOffset > 28)
-                val scrolledUp = currIndex < prevIndex || (currIndex == prevIndex && prevOffset - currOffset > 36)
-                if (scrolledDown) onCollapseChange(true)
-                else if (scrolledUp) onCollapseChange(false)
-            }
-            prevIndex = currIndex
-            prevOffset = currOffset
-        }
-    }
-}
-
-@Composable
-private fun FilesTopControlsHeader(
+private fun FilesCompactTopBar(
     activeFolder: CustomFolderWithCount?,
     browseTrail: List<BrowseCrumb>,
     activeSource: StorageSource,
     isDirectoryMode: Boolean,
     isCloudMode: Boolean,
-    isMediaPicker: Boolean,
     isScanning: Boolean,
-    showExpandedControls: Boolean,
-    searchFocusRequester: FocusRequester,
-    searchFocusToken: Int,
+    showHeaderSearchBtn: Boolean,
     preferences: WorkspacePreferences,
     headerIconTint: Color,
-    activeCustomFolderId: Long?,
-    externalDiskRoots: List<ExternalRootDescriptor>,
-    mountedRoots: List<MountedRootEntity>,
-    cloudConnections: List<CloudConnectionEntity>,
-    displayedNodesCount: Int,
-    totalFilteredCount: Int,
-    searchQuery: String,
-    selectedCategory: FileCategory?,
-    selectedTagId: Long?,
-    tags: List<TagEntity>,
     onNavigateUp: () -> Boolean,
     onExpandSearchFromHeader: () -> Unit,
     onToggleLayoutMode: () -> Unit,
-    onRescan: () -> Unit,
-    onSelectSource: (StorageSource) -> Unit,
-    onExploreSafClick: () -> Unit,
-    onNavigateToCrumb: (Int) -> Unit,
-    onSearchChange: (String) -> Unit,
-    onSelectCategory: (FileCategory?) -> Unit,
-    onSelectTag: (Long?) -> Unit,
-    onShowNewTagDialog: () -> Unit
+    onRescan: () -> Unit
 ) {
-    LaunchedEffect(searchFocusToken, showExpandedControls) {
-        if (searchFocusToken > 0 && showExpandedControls) {
-            delay(180L)
-            runCatching { searchFocusRequester.requestFocus() }
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -844,9 +789,13 @@ private fun FilesTopControlsHeader(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            val pillGlass = LocalLiquidGlass.current
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 AnimatedVisibility(
-                    visible = !showExpandedControls,
+                    visible = showHeaderSearchBtn,
                     enter = fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
                         scaleIn(initialScale = 0.95f, animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
                     exit = fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) +
@@ -854,7 +803,10 @@ private fun FilesTopControlsHeader(
                 ) {
                     IconButton(
                         onClick = onExpandSearchFromHeader,
-                        modifier = Modifier.testTag("header_search_btn")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .crystalPillSurface(shape = RoundedCornerShape(14.dp))
+                            .testTag("header_search_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
@@ -863,7 +815,13 @@ private fun FilesTopControlsHeader(
                         )
                     }
                 }
-                IconButton(onClick = onToggleLayoutMode, modifier = Modifier.testTag("toggle_layout_btn")) {
+                IconButton(
+                    onClick = onToggleLayoutMode,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .crystalPillSurface(shape = RoundedCornerShape(14.dp))
+                        .testTag("toggle_layout_btn")
+                ) {
                     Icon(
                         imageVector = if (preferences.layoutMode == WorkspaceLayoutMode.LIST)
                             Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
@@ -874,7 +832,10 @@ private fun FilesTopControlsHeader(
                 IconButton(
                     onClick = onRescan,
                     enabled = !isScanning,
-                    modifier = Modifier.testTag("rescan_btn")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .crystalPillSurface(shape = RoundedCornerShape(14.dp))
+                        .testTag("rescan_btn")
                 ) {
                     if (isScanning) {
                         CircularProgressIndicator(
@@ -899,204 +860,344 @@ private fun FilesTopControlsHeader(
                     .height(2.dp)
             )
         }
+    }
+}
 
-        AnimatedVisibility(
-            visible = showExpandedControls,
-            enter = expandVertically(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
-                fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
-            exit = shrinkVertically(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut)) +
-                fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+@Composable
+private fun FilesFloatingControlsDrawer(
+    browseTrail: List<BrowseCrumb>,
+    activeSource: StorageSource,
+    isDirectoryMode: Boolean,
+    isCloudMode: Boolean,
+    searchFocusRequester: FocusRequester,
+    searchFocusToken: Int,
+    isExpandedVisible: Boolean,
+    activeCustomFolderId: Long?,
+    externalDiskRoots: List<ExternalRootDescriptor>,
+    mountedRoots: List<MountedRootEntity>,
+    cloudConnections: List<CloudConnectionEntity>,
+    displayedNodesCount: Int,
+    totalFilteredCount: Int,
+    searchQuery: String,
+    selectedCategory: FileCategory?,
+    selectedTagId: Long?,
+    tags: List<TagEntity>,
+    onSelectSource: (StorageSource) -> Unit,
+    onExploreSafClick: () -> Unit,
+    onNavigateToCrumb: (Int) -> Unit,
+    onSearchChange: (String) -> Unit,
+    onSelectCategory: (FileCategory?) -> Unit,
+    onSelectTag: (Long?) -> Unit,
+    onShowNewTagDialog: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LaunchedEffect(searchFocusToken, isExpandedVisible) {
+        if (searchFocusToken > 0 && isExpandedVisible) {
+            delay(180L)
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    val glass = LocalLiquidGlass.current
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = glass.pillContainer,
+        labelColor = MaterialTheme.colorScheme.onSurface,
+        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+    )
+    val chipShape = RoundedCornerShape(999.dp)
+
+    Box(modifier = modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp)) {
+        GlassCard(
+            shape = RoundedCornerShape(28.dp),
+            elevated = true,
+            shadowElevation = 10.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-
-        // Top Source Picker Bar (All Indexed, Workspace, Internal, SAF External, Cloud endpoints)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .testTag("source_picker_bar"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilterChip(
-                selected = activeSource is StorageSource.AllIndexed && activeCustomFolderId == null,
-                onClick = { onSelectSource(StorageSource.AllIndexed) },
-                leadingIcon = { Icon(Icons.Filled.AllInbox, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text("All Indexed") }
-            )
-            FilterChip(
-                selected = activeSource is StorageSource.Workspace,
-                onClick = { onSelectSource(StorageSource.Workspace) },
-                leadingIcon = { Icon(Icons.Filled.Workspaces, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text("Workspace") }
-            )
-            FilterChip(
-                selected = activeSource is StorageSource.InternalStorage,
-                onClick = { onSelectSource(StorageSource.InternalStorage) },
-                leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text("Internal") }
-            )
-            externalDiskRoots.forEach { ext ->
-                val diskSource = StorageSource.ExternalDisk(ext.rootDir.absolutePath, ext.label)
-                FilterChip(
-                    selected = activeSource == diskSource,
-                    onClick = { onSelectSource(diskSource) },
-                    leadingIcon = { Icon(Icons.Filled.SdStorage, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(ext.label, maxLines = 1) }
-                )
-            }
-            mountedRoots.forEach { root ->
-                val safSource = StorageSource.SafVolume(root.treeUri, root.label)
-                FilterChip(
-                    selected = activeSource == safSource,
-                    onClick = { onSelectSource(safSource) },
-                    leadingIcon = { Icon(Icons.Filled.SdStorage, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(root.label, maxLines = 1) }
-                )
-            }
-            cloudConnections.forEach { conn ->
-                val cSource = StorageSource.CloudSource(conn)
-                FilterChip(
-                    selected = (activeSource as? StorageSource.CloudSource)?.connection?.id == conn.id,
-                    onClick = { onSelectSource(cSource) },
-                    leadingIcon = { Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(conn.displayName, maxLines = 1) }
-                )
-            }
-            TextButton(
-                onClick = onExploreSafClick,
-                modifier = Modifier.testTag("source_explore_btn")
-            ) {
-                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Explore")
-            }
-        }
-
-        // Folder Breadcrumb Trail when navigating storage folders
-        if (browseTrail.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                browseTrail.forEachIndexed { idx, crumb ->
-                    if (idx > 0) {
-                        Text(
-                            text = " / ",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                // Top Source Picker Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("source_picker_bar"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val allSelected = activeSource is StorageSource.AllIndexed && activeCustomFolderId == null
+                    FilterChip(
+                        selected = allSelected,
+                        onClick = { onSelectSource(StorageSource.AllIndexed) },
+                        leadingIcon = { Icon(Icons.Filled.AllInbox, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("All Indexed") },
+                        shape = chipShape,
+                        colors = chipColors,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = allSelected,
+                            borderColor = glass.pillBorder,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        )
+                    )
+                    val wsSelected = activeSource is StorageSource.Workspace
+                    FilterChip(
+                        selected = wsSelected,
+                        onClick = { onSelectSource(StorageSource.Workspace) },
+                        leadingIcon = { Icon(Icons.Filled.Workspaces, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Workspace") },
+                        shape = chipShape,
+                        colors = chipColors,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = wsSelected,
+                            borderColor = glass.pillBorder,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        )
+                    )
+                    val intSelected = activeSource is StorageSource.InternalStorage
+                    FilterChip(
+                        selected = intSelected,
+                        onClick = { onSelectSource(StorageSource.InternalStorage) },
+                        leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Internal") },
+                        shape = chipShape,
+                        colors = chipColors,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = intSelected,
+                            borderColor = glass.pillBorder,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        )
+                    )
+                    externalDiskRoots.forEach { ext ->
+                        val diskSource = StorageSource.ExternalDisk(ext.rootDir.absolutePath, ext.label)
+                        val isSel = activeSource == diskSource
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { onSelectSource(diskSource) },
+                            leadingIcon = { Icon(Icons.Filled.SdStorage, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(ext.label, maxLines = 1) },
+                            shape = chipShape,
+                            colors = chipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSel,
+                                borderColor = glass.pillBorder,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            )
                         )
                     }
-                    Text(
-                        text = crumb.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (idx == browseTrail.lastIndex) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onNavigateToCrumb(idx) }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-        }
-
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = {
-                Text(
-                    if (isDirectoryMode) "Filter $displayedNodesCount folder items..."
-                    else "Search $totalFilteredCount files, MIME types, or tags..."
-                )
-            },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                    mountedRoots.forEach { root ->
+                        val safSource = StorageSource.SafVolume(root.treeUri, root.label)
+                        val isSel = activeSource == safSource
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { onSelectSource(safSource) },
+                            leadingIcon = { Icon(Icons.Filled.SdStorage, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(root.label, maxLines = 1) },
+                            shape = chipShape,
+                            colors = chipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSel,
+                                borderColor = glass.pillBorder,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            )
+                        )
+                    }
+                    cloudConnections.forEach { conn ->
+                        val cSource = StorageSource.CloudSource(conn)
+                        val isSel = (activeSource as? StorageSource.CloudSource)?.connection?.id == conn.id
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { onSelectSource(cSource) },
+                            leadingIcon = { Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(conn.displayName, maxLines = 1) },
+                            shape = chipShape,
+                            colors = chipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSel,
+                                borderColor = glass.pillBorder,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            )
+                        )
+                    }
+                    TextButton(
+                        onClick = onExploreSafClick,
+                        modifier = Modifier.testTag("source_explore_btn")
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Explore")
                     }
                 }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(searchFocusRequester)
-                .testTag("search_input")
-        )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = selectedCategory == null,
-                onClick = { onSelectCategory(null) },
-                label = { Text(if (isMediaPicker) "All Media" else "All") }
-            )
-            val categoryChoices = if (isMediaPicker) {
-                listOf(FileCategory.IMAGES, FileCategory.VIDEO, FileCategory.AUDIO)
-            } else {
-                listOf(
-                    FileCategory.DOCUMENTS,
-                    FileCategory.IMAGES,
-                    FileCategory.VIDEO,
-                    FileCategory.AUDIO,
-                    FileCategory.ARCHIVES,
-                    FileCategory.CODE
-                )
-            }
-            categoryChoices.forEach { cat ->
-                FilterChip(
-                    selected = selectedCategory == cat,
-                    onClick = { onSelectCategory(cat) },
-                    label = { Text(cat.label) }
-                )
-            }
-        }
-
-        if (!isDirectoryMode && !isCloudMode) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tags.forEach { tag ->
-                    val color = Color(tag.colorHex)
-                    FilterChip(
-                        selected = selectedTagId == tag.id,
-                        onClick = { onSelectTag(tag.id) },
-                        leadingIcon = {
-                            Box(
+                // Folder Breadcrumb Trail when navigating storage folders
+                if (browseTrail.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(glass.recessedInputFill)
+                            .border(1.dp, glass.glassBorder, RoundedCornerShape(16.dp))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        browseTrail.forEachIndexed { idx, crumb ->
+                            if (idx > 0) {
+                                Text(
+                                    text = " / ",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = crumb.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (idx == browseTrail.lastIndex) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(color)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onNavigateToCrumb(idx) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
-                        },
-                        label = { Text(tag.name) }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = {
+                        Text(
+                            if (isDirectoryMode) "Filter $displayedNodesCount folder items..."
+                            else "Search $totalFilteredCount files, MIME types, or tags..."
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = glass.recessedInputFill,
+                        unfocusedContainerColor = glass.recessedInputFill,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.68f),
+                        unfocusedBorderColor = glass.glassBorder,
+                        focusedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(searchFocusRequester)
+                        .testTag("search_input")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val allCatSelected = selectedCategory == null
+                    FilterChip(
+                        selected = allCatSelected,
+                        onClick = { onSelectCategory(null) },
+                        label = { Text("All") },
+                        shape = chipShape,
+                        colors = chipColors,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = allCatSelected,
+                            borderColor = glass.pillBorder,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        )
                     )
+                    val categoryChoices = listOf(
+                        FileCategory.DOCUMENTS,
+                        FileCategory.IMAGES,
+                        FileCategory.VIDEO,
+                        FileCategory.AUDIO,
+                        FileCategory.ARCHIVES,
+                        FileCategory.CODE
+                    )
+                    categoryChoices.forEach { cat ->
+                        val catSelected = selectedCategory == cat
+                        FilterChip(
+                            selected = catSelected,
+                            onClick = { onSelectCategory(cat) },
+                            label = { Text(cat.label) },
+                            shape = chipShape,
+                            colors = chipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = catSelected,
+                                borderColor = glass.pillBorder,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            )
+                        )
+                    }
                 }
-                TextButton(onClick = onShowNewTagDialog) {
-                    Icon(Icons.Filled.Label, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("New Tag")
+
+                if (!isDirectoryMode && !isCloudMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        tags.forEach { tag ->
+                            val color = Color(tag.colorHex)
+                            val tagSelected = selectedTagId == tag.id
+                            FilterChip(
+                                selected = tagSelected,
+                                onClick = { onSelectTag(tag.id) },
+                                shape = chipShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = color.copy(alpha = if (glass.isDark) 0.22f else 0.16f),
+                                    labelColor = MaterialTheme.colorScheme.onSurface,
+                                    selectedContainerColor = color.copy(alpha = if (glass.isDark) 0.38f else 0.28f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = tagSelected,
+                                    borderColor = color.copy(alpha = 0.28f),
+                                    selectedBorderColor = color.copy(alpha = 0.72f)
+                                ),
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(color)
+                                    )
+                                },
+                                label = { Text(tag.name) }
+                            )
+                        }
+                        TextButton(onClick = onShowNewTagDialog) {
+                            Icon(Icons.Filled.Label, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New Tag")
+                        }
+                    }
                 }
-            }
-        }
             }
         }
     }
@@ -1188,16 +1289,39 @@ private fun FilesDialogsOverlay(
             title = { Text("Custom Folder") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val glass = LocalLiquidGlass.current
+                    val dialogChipColors = FilterChipDefaults.filterChipColors(
+                        containerColor = glass.pillContainer,
+                        labelColor = MaterialTheme.colorScheme.onSurface,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = !modeExisting,
                             onClick = { modeExisting = false },
-                            label = { Text("New Virtual") }
+                            shape = RoundedCornerShape(999.dp),
+                            colors = dialogChipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = !modeExisting,
+                                borderColor = glass.pillBorder,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                            ),
+                            label = { Text("New Virtual", maxLines = 1, softWrap = false) }
                         )
                         FilterChip(
                             selected = modeExisting,
                             onClick = { modeExisting = true },
-                            label = { Text("Pick Existing") }
+                            shape = RoundedCornerShape(999.dp),
+                            colors = dialogChipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = modeExisting,
+                                borderColor = glass.pillBorder,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                            ),
+                            label = { Text("Pick Existing", maxLines = 1, softWrap = false) }
                         )
                     }
                     if (!modeExisting) {
@@ -1365,22 +1489,34 @@ private fun FilesDialogsOverlay(
                         singleLine = true
                     )
                     Text("Compression level", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val glass = LocalLiquidGlass.current
+                    val zipChipColors = FilterChipDefaults.filterChipColors(
+                        containerColor = glass.pillContainer,
+                        labelColor = MaterialTheme.colorScheme.onSurface,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = level == Deflater.BEST_SPEED,
-                            onClick = { level = Deflater.BEST_SPEED },
-                            label = { Text("Fast") }
-                        )
-                        FilterChip(
-                            selected = level == Deflater.DEFAULT_COMPRESSION,
-                            onClick = { level = Deflater.DEFAULT_COMPRESSION },
-                            label = { Text("Balanced") }
-                        )
-                        FilterChip(
-                            selected = level == Deflater.BEST_COMPRESSION,
-                            onClick = { level = Deflater.BEST_COMPRESSION },
-                            label = { Text("Maximum") }
-                        )
+                        listOf(
+                            Deflater.BEST_SPEED to "Fast",
+                            Deflater.DEFAULT_COMPRESSION to "Balanced",
+                            Deflater.BEST_COMPRESSION to "Maximum"
+                        ).forEach { (compLevel, compLabel) ->
+                            val isSelected = level == compLevel
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { level = compLevel },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = zipChipColors,
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                label = { Text(compLabel, maxLines = 1, softWrap = false) }
+                            )
+                        }
                     }
                 }
             },
@@ -1400,6 +1536,7 @@ private fun FilesDialogsOverlay(
 @Composable
 private fun FilesCloudBrowserBody(
     cloudListState: LazyListState,
+    topContentPadding: Dp,
     isRemoteLoading: Boolean,
     activeSourceLabel: String,
     remoteEntries: List<RemoteEntry>,
@@ -1411,6 +1548,7 @@ private fun FilesCloudBrowserBody(
         LazyColumn(
             state = cloudListState,
             contentPadding = PaddingValues(
+                top = topContentPadding,
                 start = 16.dp,
                 end = if (remoteEntries.size > 6) 30.dp else 16.dp,
                 bottom = 96.dp
@@ -1484,12 +1622,6 @@ private fun FilesCloudBrowserBody(
                 }
             }
         }
-        ListFastScrollSlider(
-            listState = cloudListState,
-            totalItemCount = remoteEntries.size,
-            labelForIndex = { idx -> remoteEntries.getOrNull(idx)?.name ?: "#${idx + 1}" },
-            modifier = Modifier.align(Alignment.CenterEnd)
-        )
     }
 }
 
@@ -1527,13 +1659,16 @@ private fun buildDirFileSiblings(
 @Composable
 private fun FilesDirectoryBrowserBody(
     dirListState: LazyListState,
+    topContentPadding: Dp,
     displayedNodes: List<BrowserNode>,
+    pagedNodes: List<BrowserNode>,
+    hasMoreDirNodes: Boolean,
+    onLoadMoreDirNodes: () -> Unit,
     isDirectoryLoading: Boolean,
     hasAllFilesPermission: Boolean,
     isInternalSource: Boolean,
     browseTrail: List<BrowseCrumb>,
     selectedUris: Set<String>,
-    allowMultiplePick: Boolean,
     preferences: WorkspacePreferences,
     onRequestAllFilesAccess: () -> Unit,
     onNavigateIntoFolder: (BrowserNode) -> Unit,
@@ -1544,12 +1679,6 @@ private fun FilesDirectoryBrowserBody(
     onQuickTagUri: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var dirVisibleLimit by remember(browseTrail) { mutableIntStateOf(100) }
-    val pagedNodes = remember(displayedNodes, dirVisibleLimit) {
-        if (displayedNodes.size <= dirVisibleLimit) displayedNodes else displayedNodes.take(dirVisibleLimit)
-    }
-    val hasMoreDirNodes = pagedNodes.size < displayedNodes.size
-
     LaunchedEffect(dirListState, hasMoreDirNodes) {
         if (!hasMoreDirNodes) return@LaunchedEffect
         snapshotFlow {
@@ -1558,7 +1687,7 @@ private fun FilesDirectoryBrowserBody(
             info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
         }.distinctUntilChanged().collect { nearEnd ->
             if (nearEnd && hasMoreDirNodes) {
-                dirVisibleLimit += 100
+                onLoadMoreDirNodes()
             }
         }
     }
@@ -1567,6 +1696,7 @@ private fun FilesDirectoryBrowserBody(
         LazyColumn(
             state = dirListState,
             contentPadding = PaddingValues(
+                top = topContentPadding,
                 start = 16.dp,
                 end = if (pagedNodes.size > 6) 30.dp else 16.dp,
                 bottom = 96.dp
@@ -1662,7 +1792,7 @@ private fun FilesDirectoryBrowserBody(
                         FileRowCard(
                             item = resolvedItem,
                             isSelected = resolvedItem.file.uriString in selectedUris,
-                            isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
+                            isBatchMode = selectedUris.isNotEmpty(),
                             rightAction = preferences.rightSwipeAction,
                             leftAction = preferences.leftSwipeAction,
                             onTap = {
@@ -1693,7 +1823,7 @@ private fun FilesDirectoryBrowserBody(
                 if (hasMoreDirNodes) {
                     item(key = "dir_load_more", contentType = { "load_more" }) {
                         SecondaryOutlineButton(
-                            onClick = { dirVisibleLimit += 100 },
+                            onClick = onLoadMoreDirNodes,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 8.dp)
@@ -1705,117 +1835,13 @@ private fun FilesDirectoryBrowserBody(
                 }
             }
         }
-        ListFastScrollSlider(
-            listState = dirListState,
-            totalItemCount = pagedNodes.size,
-            labelForIndex = { idx -> pagedNodes.getOrNull(idx)?.name ?: "#${idx + 1}" },
-            onNearEnd = { if (hasMoreDirNodes) dirVisibleLimit += 100 },
-            modifier = Modifier.align(Alignment.CenterEnd)
-        )
-    }
-}
-
-@Composable
-private fun FilesMediaPickerGridBody(
-    gridState: LazyGridState,
-    files: List<FileWithTags>,
-    totalFilteredCount: Int,
-    hasMoreFiles: Boolean,
-    hasAllFilesPermission: Boolean,
-    selectedUris: Set<String>,
-    onImportMediaClick: () -> Unit,
-    onRequestAllFilesAccess: () -> Unit,
-    onLoadMoreFiles: () -> Unit,
-    onFileTap: (FileWithTags, List<FileWithTags>) -> Unit,
-    onFileLongPress: (FileWithTags) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (files.isEmpty()) {
-        Box(
-            modifier = modifier.padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            ContentSurfaceCard(
-                shape = RoundedCornerShape(28.dp),
-                tonalContainer = true
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(26.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text("No matching media", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Import photos/videos or grant All Files Access to browse device media.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrimaryCtaButton(onClick = onImportMediaClick) { Text("Import Media") }
-                        if (!hasAllFilesPermission) {
-                            SecondaryOutlineButton(onClick = onRequestAllFilesAccess) { Text("Allow Files") }
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        Box(modifier = modifier) {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = 112.dp),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = if (files.size > 6) 30.dp else 16.dp,
-                    bottom = 96.dp
-                ),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("media_picker_grid")
-            ) {
-                itemsIndexed(
-                    items = files,
-                    key = { _, it -> it.file.uriString },
-                    contentType = { _, _ -> "media_tile" }
-                ) { idx, item ->
-                    MediaPickerTile(
-                        item = item,
-                        isSelected = item.file.uriString in selectedUris,
-                        onTap = { onFileTap(item, files) },
-                        onLongPress = { onFileLongPress(item) },
-                        modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
-                    )
-                }
-                if (hasMoreFiles) {
-                    item(key = "media_load_more", span = { GridItemSpan(maxLineSpan) }, contentType = { "load_more" }) {
-                        SecondaryOutlineButton(
-                            onClick = onLoadMoreFiles,
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-                        ) {
-                            Text("Load More (${files.size} / $totalFilteredCount)")
-                        }
-                    }
-                }
-            }
-            GridFastScrollSlider(
-                gridState = gridState,
-                totalItemCount = files.size,
-                labelForIndex = { idx -> files.getOrNull(idx)?.file?.displayName ?: "#${idx + 1}" },
-                onNearEnd = { if (hasMoreFiles) onLoadMoreFiles() },
-                modifier = Modifier.align(Alignment.CenterEnd)
-            )
-        }
     }
 }
 
 @Composable
 private fun FilesIndexedGridBody(
     gridState: LazyGridState,
+    topContentPadding: Dp,
     files: List<FileWithTags>,
     totalFilteredCount: Int,
     hasMoreFiles: Boolean,
@@ -1827,7 +1853,7 @@ private fun FilesIndexedGridBody(
     modifier: Modifier = Modifier
 ) {
     if (isInitialHomeLoading && files.isEmpty()) {
-        HomeLoadingSkeleton(modifier = modifier)
+        HomeLoadingSkeleton(modifier = modifier.padding(top = topContentPadding))
         return
     }
     Box(modifier = modifier) {
@@ -1835,6 +1861,7 @@ private fun FilesIndexedGridBody(
             state = gridState,
             columns = GridCells.Adaptive(minSize = 160.dp),
             contentPadding = PaddingValues(
+                top = topContentPadding,
                 start = 16.dp,
                 end = if (files.size > 6) 30.dp else 16.dp,
                 bottom = 96.dp
@@ -1867,19 +1894,13 @@ private fun FilesIndexedGridBody(
                 }
             }
         }
-        GridFastScrollSlider(
-            gridState = gridState,
-            totalItemCount = files.size,
-            labelForIndex = { idx -> files.getOrNull(idx)?.file?.displayName ?: "#${idx + 1}" },
-            onNearEnd = { if (hasMoreFiles) onLoadMoreFiles() },
-            modifier = Modifier.align(Alignment.CenterEnd)
-        )
     }
 }
 
 @Composable
 private fun FilesIndexedListBody(
     listState: LazyListState,
+    topContentPadding: Dp,
     files: List<FileWithTags>,
     totalFilteredCount: Int,
     hasMoreFiles: Boolean,
@@ -1892,7 +1913,6 @@ private fun FilesIndexedListBody(
     selectedCategory: FileCategory?,
     selectedTagId: Long?,
     selectedUris: Set<String>,
-    allowMultiplePick: Boolean,
     preferences: WorkspacePreferences,
     storageHealth: StorageHealthSummary?,
     hasAllFilesPermission: Boolean,
@@ -1915,6 +1935,7 @@ private fun FilesIndexedListBody(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(
+                top = topContentPadding,
                 start = 16.dp,
                 end = if (files.size > 6) 30.dp else 16.dp,
                 bottom = 96.dp
@@ -1936,7 +1957,7 @@ private fun FilesIndexedListBody(
                         ) {
                             Text("See all your device files", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = "Grant All Files Access to browse device folders, detect duplicates, compress ZIP/extract RAR, and pick any file from other apps.",
+                                text = "Grant All Files Access to browse device folders, inspect APKs, detect duplicates, and compress or extract archives.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2182,7 +2203,7 @@ private fun FilesIndexedListBody(
                     FileRowCard(
                         item = item,
                         isSelected = item.file.uriString in selectedUris,
-                        isBatchMode = selectedUris.isNotEmpty() || allowMultiplePick,
+                        isBatchMode = selectedUris.isNotEmpty(),
                         rightAction = preferences.rightSwipeAction,
                         leftAction = preferences.leftSwipeAction,
                         onTap = { onFileTap(item, files) },
@@ -2222,13 +2243,6 @@ private fun FilesIndexedListBody(
                 }
             }
         }
-        ListFastScrollSlider(
-            listState = listState,
-            totalItemCount = files.size,
-            labelForIndex = { idx -> files.getOrNull(idx)?.file?.displayName ?: "#${idx + 1}" },
-            onNearEnd = { if (hasMoreFiles) onLoadMoreFiles() },
-            modifier = Modifier.align(Alignment.CenterEnd)
-        )
     }
 }
 
@@ -2239,20 +2253,37 @@ private fun FilesActionFab(
     onNewDoc: () -> Unit,
     onNewDir: () -> Unit,
     onImportMedia: () -> Unit,
-    onOpenInAppMediaPicker: () -> Unit,
-    onOpenMediaPickerGuide: () -> Unit,
     onImportDoc: () -> Unit,
     onExploreSaf: () -> Unit,
     onNewCustomFolder: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val glass = LocalLiquidGlass.current
+    val fabShape = RoundedCornerShape(24.dp)
     Box(modifier = modifier) {
         FloatingActionButton(
             onClick = { onSetFabMenuOpen(true) },
-            shape = RoundedCornerShape(24.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.testTag("add_file_fab")
+            shape = fabShape,
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+            modifier = Modifier
+                .pressScale()
+                .shadow(
+                    elevation = 12.dp,
+                    shape = fabShape,
+                    clip = false,
+                    ambientColor = glass.shadowColor,
+                    spotColor = glass.shadowColor
+                )
+                .clip(fabShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(glass.ctaGradientStart, glass.ctaGradientEnd)
+                    )
+                )
+                .border(1.dp, glass.glassHighlight.copy(alpha = 0.72f), fabShape)
+                .testTag("add_file_fab")
         ) {
             Icon(Icons.Filled.Add, contentDescription = "Add or import files")
         }
@@ -2282,22 +2313,6 @@ private fun FilesActionFab(
                 onClick = {
                     onSetFabMenuOpen(false)
                     onImportMedia()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("Open Media Picker") },
-                leadingIcon = { Icon(Icons.Filled.GridView, null) },
-                onClick = {
-                    onSetFabMenuOpen(false)
-                    onOpenInAppMediaPicker()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("How Native Media Picker Works") },
-                leadingIcon = { Icon(Icons.AutoMirrored.Filled.HelpOutline, null) },
-                onClick = {
-                    onSetFabMenuOpen(false)
-                    onOpenMediaPickerGuide()
                 }
             )
             DropdownMenuItem(

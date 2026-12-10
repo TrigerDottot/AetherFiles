@@ -102,6 +102,7 @@ object MimeDetector {
             "rar" -> "application/vnd.rar"
             "mkv" -> "video/x-matroska"
             "flac" -> "audio/flac"
+            "apk" -> "application/vnd.android.package-archive"
             "aethervault" -> "application/x-aether-vault"
             else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                 ?: "application/octet-stream"

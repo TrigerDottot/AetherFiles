@@ -52,6 +52,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,6 +102,7 @@ import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
 import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.LocalLiquidGlass
 import com.google.android.gms.ads.nativead.NativeAd
 
 @Composable
@@ -202,7 +204,7 @@ fun ConnectSyncScreen(
                 Text(
                     text = "Cloud & Remote Mounts",
                     style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
@@ -676,19 +678,34 @@ private fun AddCloudConnectionDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val glass = LocalLiquidGlass.current
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     CloudProvider.entries.forEach { p ->
+                        val isSelected = provider == p
                         FilterChip(
-                            selected = provider == p,
+                            selected = isSelected,
                             onClick = {
                                 provider = p
                                 host = p.endpointHint
                                 portText = p.defaultPort.toString()
                             },
-                            label = { Text(p.name.replace("_", " ")) }
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = glass.pillContainer,
+                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = glass.pillBorder,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                            ),
+                            label = { Text(p.name.replace("_", " "), maxLines = 1, softWrap = false) }
                         )
                     }
                 }

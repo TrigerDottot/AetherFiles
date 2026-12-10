@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Checkbox
@@ -112,17 +111,6 @@ private val WelcomeSlides = listOf(
             "DLNA UPnP server streams local video, music, and photos to Smart TVs on the same Wi-Fi."
         ),
         icon = Icons.Filled.WifiTethering
-    ),
-    WelcomeSlide(
-        badgeLabel = "Media Picker",
-        title = "Use AetherFiles as Your Media Picker",
-        summary = "Break out of Android's flat Photo Picker whenever apps let you browse files and choose your organized folders instead.",
-        highlights = listOf(
-            "Registered natively for GET_CONTENT, OPEN_DOCUMENT, and PICK across photos, video, audio, and docs.",
-            "Browse your folders, search, and custom tags instead of scrolling an unsorted camera roll.",
-            "Includes a live System Chooser Tester inside Studio & Help Center."
-        ),
-        icon = Icons.Filled.PhotoLibrary
     )
 )
 
@@ -478,7 +466,7 @@ private fun LegalDocumentContent(
         }
 
         LegalTab.ADS -> {
-            LegalClause("1. Advertising Model & Ad-Free Safety Zones", "Free access to AetherFiles is supported by Google Mobile Ads banners and native cards shown in general browsing views (Files, Dashboard, Connect). Zero ads ever appear inside the Encrypted Vault, File Previews, Share Sheet, Theme Studio, or System Media Picker.")
+            LegalClause("1. Advertising Model & Ad-Free Safety Zones", "Free access to AetherFiles is supported by Google Mobile Ads banners and native cards shown in general browsing views (Files, Dashboard, Connect). Zero ads ever appear inside the Encrypted Vault, File Previews, Share Sheet, or Theme Studio.")
             LegalClause("2. Consent Management (UMP)", "Where required by regional privacy laws (GDPR, EEA, UK, or US state frameworks), Google User Messaging Platform (UMP) collects your personalized vs. non-personalized advertising choices. Status: ${adsConsentState.consentStatusLabel}.")
             LegalClause("3. Changing Your Choice", "You can revisit your ad consent choice anytime from Studio -> Legal, EULA & Ad Terms.")
             SecondaryOutlineButton(

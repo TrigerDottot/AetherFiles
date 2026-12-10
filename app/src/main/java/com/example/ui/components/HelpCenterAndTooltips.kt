@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -73,7 +72,6 @@ enum class HelpCategory(val label: String) {
     ENCRYPTION("Encryption & Vault"),
     SHARING("Safe Sharing"),
     CONNECT("LAN, Cloud & DLNA"),
-    PICKER("Media Picker"),
     LEGAL("Legal & Ads")
 }
 
@@ -84,12 +82,10 @@ enum class HelpTopicId {
     LAN_E2EE,
     CLOUD_E2EE_OAUTH,
     DLNA_STREAMING,
-    NATIVE_MEDIA_PICKER,
     LEGAL_AND_ADS
 }
 
 enum class HelpQuickAction(val label: String) {
-    OPEN_PICKER_GUIDE("Open Interactive Picker Guide"),
     OPEN_CLOUD_TUTORIAL("Open Cloud OAuth Guide"),
     REPLAY_WELCOME("Replay Welcome Tour"),
     OPEN_LEGAL_TERMS("View EULA & Ad Terms")
@@ -188,25 +184,11 @@ val AetherHelpCatalog: List<HelpTopic> = listOf(
         icon = Icons.Filled.CastConnected
     ),
     HelpTopic(
-        id = HelpTopicId.NATIVE_MEDIA_PICKER,
-        category = HelpCategory.PICKER,
-        title = "Using AetherFiles Instead of System Photo Picker",
-        tooltipSummary = "AetherFiles registers natively for Android GET_CONTENT, OPEN_DOCUMENT, and PICK intents so you can browse folders, tags, and search inside your own UI when other apps ask for files or media.",
-        visualFlow = "Other App -> 'Browse...' / File Attachment -> Chooser -> AetherFiles UI",
-        steps = listOf(
-            "Why System Photo Picker Appears First: On Android 13+, apps calling PickVisualMedia open the OS Photo Picker directly.",
-            "How to Switch to AetherFiles: Inside the OS Photo Picker, tap the top-right 3-dot menu -> Browse... -> select AetherFiles, or in chat/mail apps pick 'File / Document' instead of 'Gallery'.",
-            "Try It Live: Use the Interactive Picker Guide to test Android's system chooser on your device right now."
-        ),
-        icon = Icons.Filled.PhotoLibrary,
-        quickAction = HelpQuickAction.OPEN_PICKER_GUIDE
-    ),
-    HelpTopic(
         id = HelpTopicId.LEGAL_AND_ADS,
         category = HelpCategory.LEGAL,
         title = "EULA, Privacy & Ad-Free Safety Zones",
-        tooltipSummary = "AetherFiles processes all files and encryption locally. Ads never appear inside Vault, Previews, Share Sheet, Theme Studio, or Media Picker modes.",
-        visualFlow = "Vault / Previews / Share / Picker = 0 Ads  |  Studio -> Ad Consent (UMP)",
+        tooltipSummary = "AetherFiles processes all files and encryption locally. Ads never appear inside Vault, Previews, Share Sheet, or Theme Studio.",
+        visualFlow = "Vault / Previews / Share / Studio = 0 Ads  |  Studio -> Ad Consent (UMP)",
         steps = listOf(
             "Local Ownership: You retain full rights to your data; no Vault PIN or passphrase ever leaves your phone.",
             "Ad Consent Control: Review or adjust personalized vs. non-personalized Google AdMob UMP choices anytime from Studio."
@@ -385,7 +367,7 @@ fun HelpCenterDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Help Center & Tutorials", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = "How encryption, sharing, LAN E2EE, DLNA & picker work",
+                            text = "How encryption, sharing, LAN E2EE, Cloud & DLNA work",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -398,7 +380,7 @@ fun HelpCenterDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search PIN, Decoy, QR, DLNA, Photo Picker...") },
+                    placeholder = { Text("Search PIN, Decoy, QR, DLNA, Cloud...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
@@ -442,7 +424,7 @@ fun HelpCenterDialog(
                                 Column(modifier = Modifier.padding(20.dp)) {
                                     Text("No matching tutorials", style = MaterialTheme.typography.titleSmall)
                                     Text(
-                                        text = "Try searching 'Vault', 'QR', 'ZIP', 'DLNA', or 'Picker'.",
+                                        text = "Try searching 'Vault', 'QR', 'ZIP', or 'DLNA'.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

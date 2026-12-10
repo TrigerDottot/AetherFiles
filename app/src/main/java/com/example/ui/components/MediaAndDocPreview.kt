@@ -32,9 +32,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Pause
@@ -76,6 +78,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.archive.ArchiveEntryInfo
+import com.example.data.mime.ApkMetadata
 import com.example.ui.theme.GrayGreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -662,6 +665,121 @@ fun ArchiveInspectorSection(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun ApkInspectorSection(
+    fileName: String,
+    sizeBytes: Long,
+    apkMetadata: ApkMetadata?,
+    onInstallApk: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, GrayGreen.copy(alpha = 0.34f), RoundedCornerShape(24.dp))
+            .testTag("apk_inspector")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bmp = apkMetadata?.iconBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = apkMetadata.appLabel,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(4.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Android,
+                            contentDescription = "Android package icon",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = apkMetadata?.appLabel ?: fileName.removeSuffix(".apk"),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = apkMetadata?.packageName ?: "Android Package (.apk)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val versionText = if (apkMetadata != null) {
+                        buildString {
+                            append("v")
+                            append(apkMetadata.versionName ?: "?")
+                            append(" (")
+                            append(apkMetadata.versionCode)
+                            append(")")
+                            apkMetadata.targetSdk?.let { append(" • SDK $it") }
+                        }
+                    } else {
+                        "Size ${formatBytes(sizeBytes)}"
+                    }
+                    Text(
+                        text = versionText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (apkMetadata != null) {
+                val sdkSummary = buildString {
+                    apkMetadata.minSdk?.let { append("Min SDK $it") }
+                    if (apkMetadata.minSdk != null && apkMetadata.targetSdk != null) append("  •  ")
+                    apkMetadata.targetSdk?.let { append("Target SDK $it") }
+                    if (isNotEmpty()) append("  •  ")
+                    append(formatBytes(sizeBytes))
+                }
+                Text(
+                    text = sdkSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            PrimaryCtaButton(
+                onClick = onInstallApk,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("install_apk_btn")
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Install APK")
             }
         }
     }

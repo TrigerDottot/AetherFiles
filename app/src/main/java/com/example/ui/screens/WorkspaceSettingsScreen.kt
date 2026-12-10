@@ -9,9 +9,10 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,13 +21,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -65,6 +64,7 @@ import com.example.ui.theme.ThemeMode
 import com.example.widget.AetherWidgetReceiver
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkspaceSettingsScreen(
     preferences: WorkspacePreferences,
@@ -80,8 +80,6 @@ fun WorkspaceSettingsScreen(
     onUpdateWidgetConfig: (String, String, Int, Boolean) -> Unit,
     onSetItemsPerPage: (Int) -> Unit = {},
     onOpenColorCustomizer: () -> Unit = {},
-    onOpenMediaPicker: () -> Unit = {},
-    onOpenMediaPickerGuide: () -> Unit = {},
     onOpenHelpCenter: () -> Unit = {},
     onReplayWelcomeTour: () -> Unit = {},
     onOpenLegalDialog: () -> Unit = {},
@@ -90,7 +88,8 @@ fun WorkspaceSettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val iconTint = LocalLiquidGlass.current.customIconTint ?: MaterialTheme.colorScheme.primary
+    val glass = LocalLiquidGlass.current
+    val iconTint = glass.customIconTint ?: MaterialTheme.colorScheme.primary
     var widgetSource by remember(preferences.widgetFolderSource) { mutableStateOf(preferences.widgetFolderSource) }
     var widgetMime by remember(preferences.widgetMimeFilter) { mutableStateOf(preferences.widgetMimeFilter) }
     var widgetLimit by remember(preferences.widgetRecentLimit) { mutableFloatStateOf(preferences.widgetRecentLimit.toFloat()) }
@@ -120,9 +119,10 @@ fun WorkspaceSettingsScreen(
     }
 
     val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = glass.pillContainer,
         labelColor = MaterialTheme.colorScheme.onSurface,
-        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-        selectedContainerColor = MaterialTheme.colorScheme.primary
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
     )
 
     LazyColumn(
@@ -193,53 +193,6 @@ fun WorkspaceSettingsScreen(
             }
         }
 
-        // System File & Media Picker Capability Card
-        item(key = "media_picker_section") {
-            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = iconTint)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "System File & Media Picker",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Browse your AetherFiles folders inside other apps instead of the flat Photo Picker",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SecondaryOutlineButton(
-                            onClick = onOpenMediaPickerGuide,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("open_media_picker_guide_btn")
-                        ) {
-                            Text("Picker Guide")
-                        }
-                        PrimaryCtaButton(
-                            onClick = onOpenMediaPicker,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("open_media_picker_btn")
-                        ) {
-                            Text("Test Picker")
-                        }
-                    }
-                }
-            }
-        }
-
         // Help Center, Tutorials & Welcome Rundown
         item(key = "help_tutorials_section") {
             ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
@@ -301,46 +254,73 @@ fun WorkspaceSettingsScreen(
                     }
 
                     Text("Appearance mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ThemeMode.entries.forEach { mode ->
+                            val isSelected = preferences.themeMode == mode
                             FilterChip(
-                                selected = preferences.themeMode == mode,
+                                selected = isSelected,
                                 onClick = { onSetThemeMode(mode) },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text(mode.label) }
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text(mode.label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
 
                     Text("Accent palette", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         AccentPreset.entries.forEach { preset ->
+                            val isSelected = preferences.accentPreset == preset
                             FilterChip(
-                                selected = preferences.accentPreset == preset,
+                                selected = isSelected,
                                 onClick = { onSetAccentPreset(preset) },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text(preset.label) }
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text(preset.label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
 
                     Text("Glass translucency", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         GlassIntensity.entries.forEach { intensity ->
+                            val isSelected = preferences.glassIntensity == intensity
                             FilterChip(
-                                selected = preferences.glassIntensity == intensity,
+                                selected = isSelected,
                                 onClick = { onSetGlassIntensity(intensity) },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text(intensity.label) }
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text(intensity.label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -375,30 +355,49 @@ fun WorkspaceSettingsScreen(
                         Text("Workspace Modules", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         WorkspaceLayoutMode.entries.forEach { mode ->
+                            val isSelected = preferences.layoutMode == mode
                             FilterChip(
-                                selected = preferences.layoutMode == mode,
+                                selected = isSelected,
                                 onClick = { onSetLayoutMode(mode) },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text(mode.label) }
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text(mode.label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
 
                     Text("Initial page size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(25, 50, 100, 200, 500).forEach { count ->
+                            val isSelected = preferences.itemsPerPage == count
                             FilterChip(
-                                selected = preferences.itemsPerPage == count,
+                                selected = isSelected,
                                 onClick = { onSetItemsPerPage(count) },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text("$count") },
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text("$count", maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("page_size_$count")
                             )
                         }
@@ -433,32 +432,48 @@ fun WorkspaceSettingsScreen(
                         Text("Custom Swipe Gestures", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
                     Text("Swipe right action", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         SwipeGestureAction.entries.forEach { action ->
+                            val isSelected = preferences.rightSwipeAction == action
                             FilterChip(
-                                selected = preferences.rightSwipeAction == action,
+                                selected = isSelected,
                                 onClick = { onSetGestures(action, preferences.leftSwipeAction) },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text(action.label) }
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text(action.label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
                     Text("Swipe left action", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         SwipeGestureAction.entries.forEach { action ->
+                            val isSelected = preferences.leftSwipeAction == action
                             FilterChip(
-                                selected = preferences.leftSwipeAction == action,
+                                selected = isSelected,
                                 onClick = { onSetGestures(preferences.rightSwipeAction, action) },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text(action.label) }
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text(action.label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -480,33 +495,49 @@ fun WorkspaceSettingsScreen(
                     }
 
                     Text("Folder source", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf("All Workspace", "Documents", "Media", "Encrypted Vault").forEach { src ->
+                            val isSelected = widgetSource == src
                             FilterChip(
-                                selected = widgetSource == src,
+                                selected = isSelected,
                                 onClick = { widgetSource = src },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text(src) }
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text(src, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
 
                     Text("MIME category filter", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf("ALL", "DOCUMENTS", "IMAGES", "VIDEO", "AUDIO", "ARCHIVES").forEach { mime ->
+                            val isSelected = widgetMime == mime
                             FilterChip(
-                                selected = widgetMime == mime,
+                                selected = isSelected,
                                 onClick = { widgetMime = mime },
                                 colors = chipColors,
-                                shape = RoundedCornerShape(24.dp),
-                                label = { Text(mime) }
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = glass.pillBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                label = { Text(mime, maxLines = 1, softWrap = false) }
                             )
                         }
                     }

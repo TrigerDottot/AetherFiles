@@ -35,7 +35,7 @@ import com.example.ui.theme.LocalLiquidGlass
 @Composable
 private fun rememberShimmerBrush(): Brush {
     val glass = LocalLiquidGlass.current
-    val baseColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+    val baseColor = glass.crystalMintTint.copy(alpha = if (glass.isDark) 0.16f else 0.30f)
     if (glass.reducedMotion) {
         return SolidColor(baseColor)
     }
@@ -49,7 +49,7 @@ private fun rememberShimmerBrush(): Brush {
         ),
         label = "shimmer_offset"
     )
-    val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    val highlightColor = glass.glassHighlight.copy(alpha = if (glass.isDark) 0.14f else 0.60f)
     return Brush.linearGradient(
         colors = listOf(baseColor, highlightColor, baseColor),
         start = Offset(progress - 360f, 0f),

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalFloatingChrome
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -55,6 +56,7 @@ fun ListFastScrollSlider(
     totalItemCount: Int,
     labelForIndex: (Int) -> String = { "#${it + 1}" },
     onNearEnd: () -> Unit = {},
+    onDragStateChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val canScroll by remember(listState, totalItemCount) {
@@ -91,6 +93,7 @@ fun ListFastScrollSlider(
             }
             if (frac >= 0.90f) onNearEnd()
         },
+        onDragStateChanged = onDragStateChanged,
         modifier = modifier
     )
 }
@@ -101,6 +104,7 @@ fun GridFastScrollSlider(
     totalItemCount: Int,
     labelForIndex: (Int) -> String = { "#${it + 1}" },
     onNearEnd: () -> Unit = {},
+    onDragStateChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val canScroll by remember(gridState, totalItemCount) {
@@ -137,6 +141,7 @@ fun GridFastScrollSlider(
             }
             if (frac >= 0.90f) onNearEnd()
         },
+        onDragStateChanged = onDragStateChanged,
         modifier = modifier
     )
 }
@@ -148,6 +153,7 @@ private fun FastScrollTrack(
     totalItemCount: Int,
     labelForFraction: (Float) -> String,
     onSeekFraction: (Float) -> Unit,
+    onDragStateChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
@@ -155,6 +161,13 @@ private fun FastScrollTrack(
     var trackHeightPx by remember { mutableIntStateOf(1) }
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+
+    fun setDragging(active: Boolean) {
+        if (isDragging != active) {
+            isDragging = active
+            onDragStateChanged(active)
+        }
+    }
 
     val activeFraction = if (isDragging) dragFraction else externalFraction
     val thumbHeightPx = with(density) { 46.dp.toPx() }
@@ -193,9 +206,7 @@ private fun FastScrollTrack(
                 Box(
                     modifier = Modifier
                         .widthIn(max = 172.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(glass.glassSurfaceElevated)
-                        .border(1.dp, glass.glassBorder, RoundedCornerShape(18.dp))
+                        .crystalFloatingChrome(shape = RoundedCornerShape(18.dp))
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
                     Text(
@@ -224,13 +235,13 @@ private fun FastScrollTrack(
                     .pointerInput(totalItemCount, trackHeightPx) {
                         detectVerticalDragGestures(
                             onDragStart = { startOffset ->
-                                isDragging = true
+                                setDragging(true)
                                 val frac = ((startOffset.y - thumbHeightPx * 0.5f) / usableHeightPx).coerceIn(0f, 1f)
                                 dragFraction = frac
                                 onSeekFraction(frac)
                             },
-                            onDragEnd = { isDragging = false },
-                            onDragCancel = { isDragging = false },
+                            onDragEnd = { setDragging(false) },
+                            onDragCancel = { setDragging(false) },
                             onVerticalDrag = { change, _ ->
                                 change.consume()
                                 val frac = ((change.position.y - thumbHeightPx * 0.5f) / usableHeightPx).coerceIn(0f, 1f)

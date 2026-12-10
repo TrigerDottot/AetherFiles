@@ -249,7 +249,7 @@ fun DashboardScreen(
                             Text(
                                 text = "I/O Speed Telemetry",
                                 style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
@@ -257,12 +257,12 @@ fun DashboardScreen(
                             SecondaryOutlineButton(
                                 onClick = onRunBenchmark,
                                 enabled = !isBenchmarkRunning,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("run_io_benchmark_btn")
                             ) {
                                 Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (isBenchmarkRunning) "Testing..." else "Test I/O", maxLines = 1)
+                                Text(if (isBenchmarkRunning) "Testing..." else "Test I/O", maxLines = 1, softWrap = false)
                             }
                         }
 

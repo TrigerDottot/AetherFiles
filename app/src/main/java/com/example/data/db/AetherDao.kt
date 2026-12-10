@@ -98,11 +98,14 @@ interface AetherDao {
         SELECT * FROM indexed_files
         WHERE isEncrypted = 0
           AND (
-            displayName LIKE '%.docx' OR displayName LIKE '%.xlsx' OR
-            displayName LIKE '%.pptx' OR displayName LIKE '%.odt' OR
-            displayName LIKE '%.ods' OR displayName LIKE '%.odp'
+            (
+              (displayName LIKE '%.docx' OR displayName LIKE '%.xlsx' OR
+               displayName LIKE '%.pptx' OR displayName LIKE '%.odt' OR
+               displayName LIKE '%.ods' OR displayName LIKE '%.odp')
+              AND (mimeType = 'application/zip' OR category = 'ARCHIVES')
+            )
+            OR (displayName LIKE '%.apk' AND mimeType != 'application/vnd.android.package-archive')
           )
-          AND (mimeType = 'application/zip' OR category = 'ARCHIVES')
         """
     )
     suspend fun getMisclassifiedZipOfficeFiles(): List<IndexedFileEntity>

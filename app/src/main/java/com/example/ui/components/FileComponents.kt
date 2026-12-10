@@ -17,15 +17,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,7 +31,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,12 +44,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
@@ -64,6 +60,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderCopy
@@ -73,7 +70,6 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -83,6 +79,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -121,6 +118,7 @@ import com.example.data.db.FileWithTags
 import com.example.data.db.TagEntity
 import com.example.data.media.ThumbnailEngine
 import com.example.data.media.ThumbnailRequest
+import com.example.data.mime.ApkMetadataHelper
 import com.example.data.mime.FileCategory
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.repo.BrowserNode
@@ -168,6 +166,9 @@ fun FileThumbnailBox(
     tint: Color,
     isSelected: Boolean,
     isEncrypted: Boolean,
+    displayName: String = "",
+    sizeBytes: Long = 0L,
+    lastModified: Long = 0L,
     boxSize: Dp = 46.dp,
     cornerRadius: Dp = 16.dp
 ) {
@@ -175,21 +176,48 @@ fun FileThumbnailBox(
     val imageLoader = remember(context) { ThumbnailEngine.getImageLoader(context) }
     val customIconTint = LocalLiquidGlass.current.customIconTint
     val resolvedTint = customIconTint ?: tint
+    val isApk = !isEncrypted && ApkMetadataHelper.isApkFile(mimeType, displayName)
+    var apkMeta by remember(uriString, sizeBytes, lastModified, isApk) {
+        mutableStateOf(
+            if (isApk) ApkMetadataHelper.getCached(uriString, sizeBytes, lastModified) else null
+        )
+    }
+    LaunchedEffect(uriString, sizeBytes, lastModified, isApk) {
+        if (isApk && apkMeta == null) {
+            apkMeta = ApkMetadataHelper.loadApkMetadata(context, uriString, sizeBytes, lastModified)
+        }
+    }
 
+    val glass = LocalLiquidGlass.current
+    val thumbShape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = Modifier
             .size(boxSize)
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(resolvedTint.copy(alpha = 0.12f)),
+            .clip(thumbShape)
+            .background(resolvedTint.copy(alpha = if (glass.isDark) 0.18f else 0.14f))
+            .border(1.dp, resolvedTint.copy(alpha = 0.24f), thumbShape),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = categoryIcon,
-            contentDescription = null,
-            tint = resolvedTint,
-            modifier = Modifier.size(boxSize * 0.48f)
-        )
-        if (!isEncrypted && supportsThumbnail(mimeType)) {
+        val apkIcon = apkMeta?.iconBitmap
+        if (apkIcon != null) {
+            Image(
+                bitmap = apkIcon,
+                contentDescription = apkMeta?.appLabel ?: displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape((cornerRadius.value - 3f).coerceAtLeast(4f).dp))
+            )
+        } else {
+            Icon(
+                imageVector = if (isApk) Icons.Filled.Android else categoryIcon,
+                contentDescription = null,
+                tint = resolvedTint,
+                modifier = Modifier.size(boxSize * 0.48f)
+            )
+        }
+        if (!isEncrypted && !isApk && supportsThumbnail(mimeType)) {
             AsyncImage(
                 model = remember(uriString, mimeType) { ThumbnailRequest(uriString, mimeType) },
                 imageLoader = imageLoader,
@@ -267,6 +295,9 @@ fun BrowserNodeCard(
                     tint = tint,
                     isSelected = isSelected,
                     isEncrypted = false,
+                    displayName = node.name,
+                    sizeBytes = node.sizeBytes,
+                    lastModified = node.lastModified,
                     cornerRadius = 12.dp
                 )
             }
@@ -393,6 +424,19 @@ fun FileRowCard(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val context = LocalContext.current
+                val isApk = !item.file.isEncrypted && ApkMetadataHelper.isApkFile(item.file.mimeType, item.file.displayName)
+                var apkMeta by remember(item.file.uriString, item.file.sizeBytes, item.file.lastModified, isApk) {
+                    mutableStateOf(
+                        if (isApk) ApkMetadataHelper.getCached(item.file.uriString, item.file.sizeBytes, item.file.lastModified) else null
+                    )
+                }
+                LaunchedEffect(item.file.uriString, item.file.sizeBytes, item.file.lastModified, isApk) {
+                    if (isApk && apkMeta == null) {
+                        apkMeta = ApkMetadataHelper.loadApkMetadata(context, item.file.uriString, item.file.sizeBytes, item.file.lastModified)
+                    }
+                }
+
                 FileThumbnailBox(
                     uriString = item.file.uriString,
                     mimeType = item.file.mimeType,
@@ -400,6 +444,9 @@ fun FileRowCard(
                     tint = tint,
                     isSelected = isSelected,
                     isEncrypted = item.file.isEncrypted,
+                    displayName = item.file.displayName,
+                    sizeBytes = item.file.sizeBytes,
+                    lastModified = item.file.lastModified,
                     cornerRadius = 12.dp
                 )
 
@@ -414,8 +461,14 @@ fun FileRowCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
+                    val rowSubtitle = if (isApk && apkMeta != null) {
+                        val ver = apkMeta?.versionName?.let { "v$it" } ?: "v${apkMeta?.versionCode}"
+                        "${apkMeta?.appLabel} (${apkMeta?.packageName}) • $ver • ${formatBytes(item.file.sizeBytes)}"
+                    } else {
+                        "${formatBytes(item.file.sizeBytes)} / ${item.file.parentPath} / ${formatTimestamp(item.file.lastModified)}"
+                    }
                     Text(
-                        text = "${formatBytes(item.file.sizeBytes)} / ${item.file.parentPath} / ${formatTimestamp(item.file.lastModified)}",
+                        text = rowSubtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -495,6 +548,18 @@ fun FileGridTile(
         onClick = onTap,
         onLongClick = onLongPress
     ) {
+        val tileContext = LocalContext.current
+        val isApkTile = !item.file.isEncrypted && ApkMetadataHelper.isApkFile(item.file.mimeType, item.file.displayName)
+        var apkTileMeta by remember(item.file.uriString, item.file.sizeBytes, item.file.lastModified, isApkTile) {
+            mutableStateOf(
+                if (isApkTile) ApkMetadataHelper.getCached(item.file.uriString, item.file.sizeBytes, item.file.lastModified) else null
+            )
+        }
+        LaunchedEffect(item.file.uriString, item.file.sizeBytes, item.file.lastModified, isApkTile) {
+            if (isApkTile && apkTileMeta == null) {
+                apkTileMeta = ApkMetadataHelper.loadApkMetadata(tileContext, item.file.uriString, item.file.sizeBytes, item.file.lastModified)
+            }
+        }
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -511,6 +576,9 @@ fun FileGridTile(
                     tint = tint,
                     isSelected = isSelected,
                     isEncrypted = item.file.isEncrypted,
+                    displayName = item.file.displayName,
+                    sizeBytes = item.file.sizeBytes,
+                    lastModified = item.file.lastModified,
                     boxSize = 44.dp,
                     cornerRadius = 10.dp
                 )
@@ -531,127 +599,13 @@ fun FileGridTile(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${formatBytes(item.file.sizeBytes)} / ${item.file.category}",
+                text = if (isApkTile && apkTileMeta != null) {
+                    "${apkTileMeta?.appLabel} • v${apkTileMeta?.versionName ?: apkTileMeta?.versionCode}"
+                } else {
+                    "${formatBytes(item.file.sizeBytes)} / ${item.file.category}"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun MediaPickerTile(
-    item: FileWithTags,
-    isSelected: Boolean,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val imageLoader = remember(context) { ThumbnailEngine.getImageLoader(context) }
-    val (icon, tint) = categoryVisual(item.file.category)
-    val isVideo = item.file.mimeType.startsWith("video/")
-    val isAudio = item.file.mimeType.startsWith("audio/")
-
-    val tileShape = RoundedCornerShape(22.dp)
-    val tileInteraction = remember { MutableInteractionSource() }
-    val isHovered by tileInteraction.collectIsHoveredAsState()
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .pressScale(interactionSource = tileInteraction)
-            .clip(tileShape)
-            .background(tint.copy(alpha = 0.14f))
-            .then(
-                if (isHovered) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
-                else Modifier
-            )
-            .hoverable(interactionSource = tileInteraction)
-            .combinedClickable(
-                interactionSource = tileInteraction,
-                indication = androidx.compose.foundation.LocalIndication.current,
-                onClick = onTap,
-                onLongClick = onLongPress
-            )
-            .border(
-                width = if (isSelected) 2.5.dp else 1.dp,
-                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.25f),
-                shape = tileShape
-            )
-            .testTag("media_picker_tile_${item.file.displayName}"),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = item.file.displayName,
-            tint = tint,
-            modifier = Modifier.size(34.dp)
-        )
-        if (!item.file.isEncrypted && supportsThumbnail(item.file.mimeType)) {
-            AsyncImage(
-                model = remember(item.file.uriString, item.file.mimeType) {
-                    ThumbnailRequest(item.file.uriString, item.file.mimeType)
-                },
-                imageLoader = imageLoader,
-                contentDescription = item.file.displayName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        if (isVideo || isAudio) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(7.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.58f))
-                    .padding(4.dp)
-            ) {
-                Icon(
-                    imageVector = if (isVideo) Icons.Filled.PlayArrow else Icons.Filled.AudioFile,
-                    contentDescription = if (isVideo) "Video" else "Audio",
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-        if (isSelected) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.30f))
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(7.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .padding(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.52f))
-                .padding(horizontal = 8.dp, vertical = 5.dp)
-        ) {
-            Text(
-                text = item.file.displayName,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -664,6 +618,7 @@ fun BatchActionBar(
     selectedCount: Int,
     onSelectAll: () -> Unit,
     onClear: () -> Unit,
+    onShare: () -> Unit = {},
     onTag: () -> Unit,
     onAddToFolder: () -> Unit,
     onCopyTo: () -> Unit = {},
@@ -681,7 +636,7 @@ fun BatchActionBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             elevated = true
         ) {
             Row(
@@ -702,32 +657,89 @@ fun BatchActionBar(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    IconButton(onClick = onSelectAll, modifier = Modifier.testTag("batch_select_all")) {
+                    IconButton(
+                        onClick = onSelectAll,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_select_all")
+                    ) {
                         Icon(Icons.Filled.SelectAll, contentDescription = "Select all")
                     }
-                    IconButton(onClick = onTag, modifier = Modifier.testTag("batch_tag")) {
+                    IconButton(
+                        onClick = onShare,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_share")
+                    ) {
+                        Icon(
+                            Icons.Filled.Share,
+                            contentDescription = "Share selected",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onTag,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_tag")
+                    ) {
                         Icon(Icons.Filled.Label, contentDescription = "Tag selected")
                     }
-                    IconButton(onClick = onAddToFolder, modifier = Modifier.testTag("batch_folder")) {
+                    IconButton(
+                        onClick = onAddToFolder,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_folder")
+                    ) {
                         Icon(Icons.Filled.CreateNewFolder, contentDescription = "Add to folder")
                     }
-                    IconButton(onClick = onCopyTo, modifier = Modifier.testTag("batch_copy_to")) {
+                    IconButton(
+                        onClick = onCopyTo,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_copy_to")
+                    ) {
                         Icon(Icons.Filled.FolderCopy, contentDescription = "Copy to folder")
                     }
-                    IconButton(onClick = onMoveTo, modifier = Modifier.testTag("batch_move_to")) {
+                    IconButton(
+                        onClick = onMoveTo,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_move_to")
+                    ) {
                         Icon(Icons.Filled.Folder, contentDescription = "Move to folder")
                     }
-                    IconButton(onClick = onZip, modifier = Modifier.testTag("batch_zip")) {
+                    IconButton(
+                        onClick = onZip,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_zip")
+                    ) {
                         Icon(Icons.Filled.FolderZip, contentDescription = "Compress to ZIP")
                     }
-                    IconButton(onClick = onEncrypt, modifier = Modifier.testTag("batch_encrypt")) {
+                    IconButton(
+                        onClick = onEncrypt,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_encrypt")
+                    ) {
                         Icon(Icons.Filled.Lock, contentDescription = "Encrypt to Vault")
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.testTag("batch_delete")) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("batch_delete")
+                    ) {
                         Icon(Icons.Filled.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
                     }
                 }
-                IconButton(onClick = onClear, modifier = Modifier.testTag("batch_clear")) {
+                IconButton(
+                    onClick = onClear,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("batch_clear")
+                ) {
                     Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
                 }
             }
@@ -747,6 +759,7 @@ fun FilePreviewDialog(
     onEncryptOrDecrypt: () -> Unit,
     onExtractArchive: () -> Unit,
     onCompressZip: () -> Unit,
+    onInstallApk: () -> Unit = {},
     onShareClick: () -> Unit = {},
     onRename: () -> Unit = {},
     onMakeCopy: () -> Unit = {},
@@ -979,6 +992,16 @@ fun FilePreviewDialog(
                                             )
                                         }
 
+                                        // Android APK Metadata Inspector & Native Installer Handoff
+                                        if (preview.isApk) {
+                                            ApkInspectorSection(
+                                                fileName = item.file.displayName,
+                                                sizeBytes = item.file.sizeBytes,
+                                                apkMetadata = preview.apkMetadata,
+                                                onInstallApk = onInstallApk
+                                            )
+                                        }
+
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(
                                                 text = "Location: ${item.file.parentPath}",
@@ -1056,7 +1079,14 @@ fun FilePreviewDialog(
                                                     FilterChip(
                                                         selected = isAttached,
                                                         onClick = { onToggleTag(tag.id, !isAttached) },
-                                                        label = { Text(tag.name) }
+                                                        label = { Text(tag.name) },
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        colors = FilterChipDefaults.filterChipColors(
+                                                            containerColor = glass.pillContainer,
+                                                            labelColor = MaterialTheme.colorScheme.onSurface,
+                                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                        )
                                                     )
                                                 }
                                             }
@@ -1066,7 +1096,19 @@ fun FilePreviewDialog(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            if (preview.localUri != null && preview.localUri.scheme != "file") {
+                                            if (preview.isApk && !item.file.isEncrypted) {
+                                                SecondaryOutlineButton(
+                                                    onClick = onInstallApk,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("preview_install_apk_btn")
+                                                ) {
+                                                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Install", maxLines = 1)
+                                                }
+                                            } else if (preview.localUri != null && preview.localUri.scheme != "file") {
                                                 SecondaryOutlineButton(
                                                     onClick = {
                                                         val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -1344,6 +1386,7 @@ fun DestinationFolderPickerDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val pickerGlass = LocalLiquidGlass.current
                     roots.forEach { root ->
                         FilterChip(
                             selected = trail.firstOrNull()?.pathOrUri == root.pathOrUri,
@@ -1355,7 +1398,14 @@ fun DestinationFolderPickerDialog(
                                     isLoading = false
                                 }
                             },
-                            label = { Text(root.label, maxLines = 1) }
+                            label = { Text(root.label, maxLines = 1) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = pickerGlass.pillContainer,
+                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         )
                     }
                 }

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +64,7 @@ import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
 import com.example.ui.components.launchVaultBiometricPrompt
 import com.example.ui.components.queryBiometricCapability
+import com.example.ui.theme.LocalLiquidGlass
 
 @Composable
 fun VaultScreen(
@@ -394,6 +396,7 @@ fun VaultScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text("Auto-Lock Timeout", style = MaterialTheme.typography.titleSmall)
                                 }
+                                val glass = LocalLiquidGlass.current
                                 val timerOptions = listOf(0 to "Immediate", 30 to "30s", 60 to "1m", 300 to "5m")
                                 Row(
                                     modifier = Modifier
@@ -402,10 +405,24 @@ fun VaultScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     timerOptions.forEach { (sec, label) ->
+                                        val isSelected = preferences.vaultAutoLockSeconds == sec
                                         FilterChip(
-                                            selected = preferences.vaultAutoLockSeconds == sec,
+                                            selected = isSelected,
                                             onClick = { onSetAutoLockSeconds(sec) },
-                                            label = { Text(label) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = glass.pillContainer,
+                                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            ),
+                                            border = FilterChipDefaults.filterChipBorder(
+                                                enabled = true,
+                                                selected = isSelected,
+                                                borderColor = glass.pillBorder,
+                                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                            ),
+                                            label = { Text(label, maxLines = 1, softWrap = false) },
                                             modifier = Modifier.testTag("autolock_chip_$sec")
                                         )
                                     }

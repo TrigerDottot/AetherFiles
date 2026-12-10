@@ -39,8 +39,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
@@ -293,6 +295,302 @@ class FileRepository(
     suspend fun initializeWorkspaceAndTags() = withContext(Dispatchers.IO) {
         ensureWorkspaceReadyFast()
         rescanAllSources()
+    }
+
+    /**
+     * Phase 1 (Foreground/Immediate): Checks ONLY the files displayed on the homescreen
+     * (plus shallow workspace/vault roots if needed) for differences — modified timestamps/sizes,
+     * MIME repairs, or deleted entries — without walking external device storage.
+     */
+    suspend fun rescanHomescreenDiff(displayedUris: List<String>): IndexSyncStats = withContext(Dispatchers.IO) {
+        repairMisclassifiedOfficeRows()
+        val uniqueDisplayed = displayedUris.distinct()
+        val existingByUri = if (uniqueDisplayed.isEmpty()) {
+            emptyMap()
+        } else {
+            uniqueDisplayed.chunked(400)
+                .flatMap { dao.getFilesByUris(it) }
+                .associateBy { it.uriString }
+        }
+
+        val toUpsert = ArrayList<IndexedFileEntity>(uniqueDisplayed.size + 24)
+        val urisToDelete = ArrayList<String>()
+        val checkedUris = HashSet<String>(uniqueDisplayed.size + 32)
+        var added = 0
+        var updated = 0
+
+        // 1. Diff every file currently displayed on the homescreen
+        uniqueDisplayed.forEach { uriStr ->
+            checkedUris += uriStr
+            val parsed = Uri.parse(uriStr)
+            val prev = existingByUri[uriStr]
+            if (prev?.isEncrypted == true || uriStr.endsWith(".aethervault")) {
+                val f = parsed.path?.let { File(it) }
+                if (f != null && !f.exists()) {
+                    urisToDelete += uriStr
+                }
+                return@forEach
+            }
+
+            if (parsed.scheme == "file" || parsed.scheme == null) {
+                val localFile = parsed.path?.let { File(it) }
+                if (localFile == null || !localFile.exists() || !localFile.isFile) {
+                    urisToDelete += uriStr
+                    return@forEach
+                }
+                val mod = localFile.lastModified()
+                val size = localFile.length()
+                val detectedMime = MimeDetector.detectMime(localFile)
+                val needsUpdate = prev == null ||
+                    prev.lastModified != mod ||
+                    prev.sizeBytes != size ||
+                    (detectedMime != "application/octet-stream" && prev.mimeType != detectedMime)
+                if (needsUpdate) {
+                    val hidden = MimeDetector.isHiddenOrTemp(localFile.name)
+                    val category = MimeDetector.categorize(detectedMime, localFile.name, false)
+                    val parentLabel = prev?.parentPath ?: localFile.parentFile?.name ?: "Files"
+                    toUpsert += IndexedFileEntity(
+                        uriString = uriStr,
+                        displayName = localFile.name,
+                        parentPath = parentLabel,
+                        sourceType = prev?.sourceType ?: if (localFile.absolutePath.startsWith(workspaceDir.absolutePath)) "LOCAL_WORKSPACE" else "DEVICE_STORAGE",
+                        sourceId = prev?.sourceId ?: "internal",
+                        mimeType = detectedMime,
+                        category = category.name,
+                        sizeBytes = size,
+                        lastModified = mod,
+                        lastAccessedAt = prev?.lastAccessedAt ?: mod,
+                        sha256Hash = if (prev != null && prev.sizeBytes == size && prev.lastModified == mod) prev.sha256Hash else "",
+                        isEncrypted = false,
+                        isStarred = prev?.isStarred ?: false,
+                        isHiddenOrTemp = hidden
+                    )
+                    if (prev == null) added++ else updated++
+                }
+            } else if (parsed.scheme == "content") {
+                val doc = runCatching { DocumentFile.fromSingleUri(context, parsed) }.getOrNull()
+                if (doc != null && !doc.exists()) {
+                    urisToDelete += uriStr
+                    return@forEach
+                }
+                if (doc != null && doc.isFile && prev != null) {
+                    val mod = doc.lastModified()
+                    val size = doc.length()
+                    val name = doc.name ?: prev.displayName
+                    val detectedMime = MimeDetector.detectMime(context, parsed, name)
+                    if (prev.lastModified != mod || prev.sizeBytes != size || prev.mimeType != detectedMime) {
+                        toUpsert += prev.copy(
+                            displayName = name,
+                            mimeType = detectedMime,
+                            category = MimeDetector.categorize(detectedMime, name, false).name,
+                            sizeBytes = size,
+                            lastModified = mod
+                        )
+                        updated++
+                    }
+                }
+            }
+        }
+
+        // 2. Quick shallow diff on app-local Workspace (depth 2) so newly created/added workspace items show immediately
+        val wsExisting = dao.getFilesForSourceSnapshot("LOCAL_WORKSPACE", "internal").associateBy { it.uriString }
+        val wsSeen = HashSet<String>(wsExisting.size + 16)
+        val wsUpsert = ArrayList<IndexedFileEntity>(16)
+        val wsStats = scanDirectoryIncremental(
+            root = workspaceDir,
+            baseForRelative = workspaceDir,
+            defaultParentLabel = "Workspace",
+            sourceType = "LOCAL_WORKSPACE",
+            sourceId = "internal",
+            existingMap = wsExisting,
+            seenUris = wsSeen,
+            toUpsert = wsUpsert,
+            maxFiles = 150,
+            maxDepth = 2
+        )
+        wsUpsert.forEach { entity ->
+            if (entity.uriString !in checkedUris) {
+                toUpsert += entity
+            }
+        }
+        added += wsStats.added
+        updated += wsStats.updated
+        if (!wsStats.hitCap) {
+            wsExisting.keys
+                .filter { it !in wsSeen && it !in urisToDelete }
+                .forEach { staleUri ->
+                    val path = Uri.parse(staleUri).path
+                    if (path == null || !File(path).exists()) {
+                        urisToDelete += staleUri
+                    }
+                }
+        }
+
+        dao.syncSourceFiles(toUpsert = toUpsert, urisToDelete = urisToDelete.distinct())
+        IndexSyncStats(
+            added = added,
+            updated = updated,
+            removed = urisToDelete.size,
+            total = (checkedUris.size + wsSeen.size).coerceAtLeast(wsSeen.size)
+        )
+    }
+
+    /**
+     * Phase 2 (Passive Background): Gently scans remaining non-homescreen storage with
+     * cooperative yields and small delays between directories plus chunked Room commits
+     * so foreground scrolling and interactions remain responsive and low-overhead.
+     */
+    suspend fun passiveScanRemainingStorage(
+        alreadyFreshUris: Set<String> = emptySet(),
+        throttleDelayMs: Long = 22L
+    ): IndexSyncStats = withContext(Dispatchers.IO) {
+        invalidateStorageCache()
+        val existingAll = dao.getAllFilesSnapshot().associateBy { it.uriString }
+        val mountedRootsSnapshot = dao.getMountedRootsSnapshot()
+        val hasAccess = hasAllFilesAccess()
+        val externalRoots = if (hasAccess) discoverExternalStorageRoots() else emptyList()
+
+        val seenUris = HashSet<String>(existingAll.size + 128)
+        val pendingBatch = ArrayList<IndexedFileEntity>(120)
+        val targetSources = HashSet<String>()
+        val cappedDeviceSources = HashSet<String>()
+        val activeDeviceSourceIds = HashSet<String>()
+        var addedCount = 0
+        var updatedCount = 0
+
+        suspend fun flushBatchIfNeeded(force: Boolean = false) {
+            if (pendingBatch.size >= 100 || (force && pendingBatch.isNotEmpty())) {
+                dao.upsertFiles(pendingBatch.toList())
+                pendingBatch.clear()
+                yield()
+            }
+        }
+
+        // Workspace remaining depth
+        targetSources += "LOCAL_WORKSPACE:internal"
+        val wsStats = scanDirectoryIncremental(
+            root = workspaceDir,
+            baseForRelative = workspaceDir,
+            defaultParentLabel = "Workspace",
+            sourceType = "LOCAL_WORKSPACE",
+            sourceId = "internal",
+            existingMap = existingAll,
+            seenUris = seenUris,
+            toUpsert = pendingBatch,
+            skipUnchangedUris = alreadyFreshUris,
+            maxFiles = 2500,
+            throttleDelayMs = throttleDelayMs,
+            onDirectoryBatch = { flushBatchIfNeeded(false) }
+        )
+        addedCount += wsStats.added
+        updatedCount += wsStats.updated
+        flushBatchIfNeeded(true)
+
+        // Vault sync
+        targetSources += "VAULT:vault"
+        vaultDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".aethervault") }
+            ?.forEach { file ->
+                val uriStr = Uri.fromFile(file).toString()
+                seenUris += uriStr
+                val existing = existingAll[uriStr]
+                if (existing == null || existing.lastModified <= 0L) {
+                    val meta = readVaultMeta(file)
+                    val originalName = meta?.displayName ?: existing?.displayName ?: file.name.removeSuffix(".aethervault")
+                    pendingBatch += IndexedFileEntity(
+                        uriString = uriStr,
+                        displayName = originalName,
+                        parentPath = "Encrypted Vault",
+                        sourceType = "VAULT",
+                        sourceId = "vault",
+                        mimeType = meta?.mimeType ?: existing?.mimeType ?: "application/x-aether-vault",
+                        category = FileCategory.VAULT.name,
+                        sizeBytes = existing?.sizeBytes ?: file.length(),
+                        lastModified = file.lastModified(),
+                        lastAccessedAt = existing?.lastAccessedAt ?: file.lastModified(),
+                        sha256Hash = meta?.sha256Hash ?: existing?.sha256Hash ?: "",
+                        isEncrypted = true,
+                        isStarred = existing?.isStarred ?: false,
+                        isHiddenOrTemp = false
+                    )
+                    addedCount++
+                }
+            }
+        flushBatchIfNeeded(true)
+
+        // External storage roots walked sequentially & gently
+        externalRoots.forEach { ext ->
+            yield()
+            val key = "DEVICE_STORAGE:${ext.sourceId}"
+            targetSources += key
+            activeDeviceSourceIds += ext.sourceId
+            val devSeen = HashSet<String>(256)
+            val devStats = scanDirectoryIncremental(
+                root = ext.rootDir,
+                baseForRelative = ext.rootDir,
+                defaultParentLabel = ext.label,
+                sourceType = "DEVICE_STORAGE",
+                sourceId = ext.sourceId,
+                existingMap = existingAll,
+                seenUris = devSeen,
+                toUpsert = pendingBatch,
+                skipUnchangedUris = alreadyFreshUris,
+                skipAndroidAppDirs = true,
+                maxFiles = 3000,
+                throttleDelayMs = throttleDelayMs,
+                onDirectoryBatch = { flushBatchIfNeeded(false) }
+            )
+            seenUris.addAll(devSeen)
+            addedCount += devStats.added
+            updatedCount += devStats.updated
+            if (devStats.hitCap) {
+                cappedDeviceSources += key
+            }
+            flushBatchIfNeeded(true)
+        }
+
+        val urisToDelete = existingAll.values
+            .filter { item ->
+                val key = "${item.sourceType}:${item.sourceId}"
+                when {
+                    key in cappedDeviceSources -> {
+                        val path = Uri.parse(item.uriString).path
+                        path == null || !File(path).exists()
+                    }
+                    key in targetSources -> item.uriString !in seenUris
+                    hasAccess && item.sourceType == "DEVICE_STORAGE" && item.sourceId !in activeDeviceSourceIds -> true
+                    else -> false
+                }
+            }
+            .map { it.uriString }
+
+        if (urisToDelete.isNotEmpty()) {
+            dao.syncSourceFiles(toUpsert = emptyList(), urisToDelete = urisToDelete)
+        }
+
+        var safTotal = 0
+        var safAdded = 0
+        var safUpdated = 0
+        var safRemoved = 0
+        mountedRootsSnapshot.forEach { root ->
+            yield()
+            if (throttleDelayMs > 0L) delay(throttleDelayMs)
+            val stats = scanSafRootDetailed(root.treeUri, root.label)
+            safAdded += stats.added
+            safUpdated += stats.updated
+            safRemoved += stats.removed
+            safTotal += stats.total
+        }
+
+        // Light duplicate hashing pass strictly for remaining size collisions
+        computePendingDuplicateHashes(maxCandidates = 80)
+
+        IndexSyncStats(
+            added = addedCount + safAdded,
+            updated = updatedCount + safUpdated,
+            removed = urisToDelete.size + safRemoved,
+            total = seenUris.size + safTotal
+        )
     }
 
     fun hasAllFilesAccess(): Boolean {
@@ -621,7 +919,7 @@ class FileRepository(
 
     private data class DirScanStats(val added: Int, val updated: Int, val hitCap: Boolean)
 
-    private fun scanDirectoryIncremental(
+    private suspend fun scanDirectoryIncremental(
         root: File,
         baseForRelative: File,
         defaultParentLabel: String,
@@ -630,9 +928,12 @@ class FileRepository(
         existingMap: Map<String, IndexedFileEntity>,
         seenUris: MutableSet<String>,
         toUpsert: MutableList<IndexedFileEntity>,
+        skipUnchangedUris: Set<String> = emptySet(),
         skipAndroidAppDirs: Boolean = false,
         maxFiles: Int = 3000,
-        maxDepth: Int = 7
+        maxDepth: Int = 7,
+        throttleDelayMs: Long = 0L,
+        onDirectoryBatch: (suspend () -> Unit)? = null
     ): DirScanStats {
         var scannedCount = 0
         var added = 0
@@ -646,7 +947,8 @@ class FileRepository(
         val deferredAndroidQueue = ArrayDeque<Pair<File, Int>>()
         primaryQueue.addLast(root to 0)
 
-        fun processQueue(queue: ArrayDeque<Pair<File, Int>>, isDeferredQueue: Boolean) {
+        suspend fun processQueue(queue: ArrayDeque<Pair<File, Int>>, isDeferredQueue: Boolean) {
+            var dirStep = 0
             while (queue.isNotEmpty()) {
                 if (scannedCount >= maxFiles) {
                     hitCap = true
@@ -672,6 +974,10 @@ class FileRepository(
                     val uriStr = Uri.fromFile(file).toString()
                     seenUris += uriStr
                     scannedCount++
+
+                    if (uriStr in skipUnchangedUris && existingMap.containsKey(uriStr)) {
+                        return@forEach
+                    }
 
                     val fileMod = file.lastModified()
                     val fileSize = file.length()
@@ -735,6 +1041,16 @@ class FileRepository(
                             }
                         }
                         queue.addLast(sub to (depth + 1))
+                    }
+                }
+
+                onDirectoryBatch?.invoke()
+                if (throttleDelayMs > 0L) {
+                    dirStep++
+                    if (dirStep % 3 == 0) {
+                        delay(throttleDelayMs)
+                    } else {
+                        yield()
                     }
                 }
             }
@@ -2606,7 +2922,7 @@ class FileRepository(
         }
     }
 
-    suspend fun resolvePickerResultUri(
+    suspend fun resolveShareableFileUri(
         item: IndexedFileEntity,
         vaultDek: SecretKey? = null
     ): Uri? = withContext(Dispatchers.IO) {

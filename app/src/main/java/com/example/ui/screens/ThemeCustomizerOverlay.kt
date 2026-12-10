@@ -82,6 +82,11 @@ import com.example.ui.theme.LocalLiquidGlass
 import java.util.Locale
 
 private val PaletteSwatches: List<Long> = listOf(
+    0xFFE8F3F8L, // Sky Mist
+    0xFFCBEAE2L, // Crystal Mint
+    0xFFE2DCFAL, // Soft Lavender
+    0xFFF7A894L, // Pastel Coral
+    0xFF235B67L, // Crystal Teal
     0xFFCA0013L, // Vibrant Red
     0xFF171E19L, // Charcoal
     0xFFF4F7FAL, // Frost White
@@ -492,15 +497,24 @@ fun ThemeCustomizerOverlay(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             CustomColorSlot.entries.forEach { slot ->
+                                val isSelected = selectedSlot == slot
                                 FilterChip(
-                                    selected = selectedSlot == slot,
+                                    selected = isSelected,
                                     onClick = { selectedSlot = slot },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                        containerColor = glass.pillContainer,
+                                        labelColor = MaterialTheme.colorScheme.onSurface,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                                     ),
-                                    shape = RoundedCornerShape(20.dp),
-                                    label = { Text(slot.label, maxLines = 1) },
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = glass.pillBorder,
+                                        selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                    ),
+                                    shape = RoundedCornerShape(999.dp),
+                                    label = { Text(slot.label, maxLines = 1, softWrap = false) },
                                     modifier = Modifier.testTag("color_slot_${slot.name}")
                                 )
                             }
@@ -540,7 +554,16 @@ fun ThemeCustomizerOverlay(
                                             Icon(
                                                 Icons.Filled.Check,
                                                 contentDescription = "Selected color",
-                                                tint = if (swatchHex == 0xFFFFFFFFL || swatchHex == 0xFFF4F7FAL || swatchHex == 0xFFB7C6C2L) {
+                                                tint = if (swatchHex in setOf(
+                                                        0xFFFFFFFFL,
+                                                        0xFFF4F7FAL,
+                                                        0xFFB7C6C2L,
+                                                        0xFFE8F3F8L,
+                                                        0xFFCBEAE2L,
+                                                        0xFFE2DCFAL,
+                                                        0xFFF7A894L
+                                                    )
+                                                ) {
                                                     Color.Black
                                                 } else {
                                                     Color.White

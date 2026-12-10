@@ -1,22 +1,31 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AetherDatabase
 import com.example.data.db.CustomFolderEntity
-import com.example.data.db.FileTagCrossRef
 import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
 import com.example.data.db.TagEntity
+import com.example.data.mime.ApkMetadataHelper
+import com.example.data.mime.FileCategory
+import com.example.data.mime.MimeDetector
 import com.example.data.prefs.HomeScreenSnapshot
 import com.example.data.prefs.HomeScreenSnapshotCache
+import com.example.data.prefs.WorkspacePreferences
 import com.example.data.repo.FileRepository
 import com.example.data.repo.StorageHealthSummary
+import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.GlassIntensity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -154,6 +163,168 @@ class HomeSnapshotAndPerfTest {
             assertTrue(stats.total >= 1)
             val dbRow = dao.getFileByUri(android.net.Uri.fromFile(wsFile).toString())
             assertNotNull(dbRow)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun homescreenDiffRescansDisplayedOnlyThenPassiveScanIndexesDeepFiles() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AetherDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.aetherDao()
+            val repo = FileRepository(context, dao)
+
+            val extDir = File(context.cacheDir, "homescreen_diff_ext").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+            val displayedExtFile = File(extDir, "shown_on_home.txt").apply {
+                writeText("v2_updated_content")
+            }
+            val deepDir = File(repo.workspaceDir, "l1/l2/l3").apply { mkdirs() }
+            val deepFile = File(deepDir, "passive_only.txt").apply {
+                writeText("deep content")
+            }
+            val shallowWsFile = File(repo.workspaceDir, "shallow_home.txt").apply {
+                writeText("shallow content")
+            }
+
+            val extUri = android.net.Uri.fromFile(displayedExtFile).toString()
+            val missingUri = android.net.Uri.fromFile(File(extDir, "deleted_from_disk.txt")).toString()
+            val shallowUri = android.net.Uri.fromFile(shallowWsFile).toString()
+            val deepUri = android.net.Uri.fromFile(deepFile).toString()
+
+            // Seed outdated metadata for displayedExtFile and a stale deleted file
+            dao.upsertFiles(
+                listOf(
+                    IndexedFileEntity(
+                        uriString = extUri,
+                        displayName = "shown_on_home.txt",
+                        parentPath = "Ext",
+                        sourceType = "DEVICE_STORAGE",
+                        sourceId = "internal",
+                        mimeType = "application/octet-stream",
+                        category = "OTHER",
+                        sizeBytes = 1L,
+                        lastModified = 1L,
+                        lastAccessedAt = 1L,
+                        sha256Hash = "",
+                        isEncrypted = false,
+                        isStarred = false,
+                        isHiddenOrTemp = false
+                    ),
+                    IndexedFileEntity(
+                        uriString = missingUri,
+                        displayName = "deleted_from_disk.txt",
+                        parentPath = "Ext",
+                        sourceType = "DEVICE_STORAGE",
+                        sourceId = "internal",
+                        mimeType = "text/plain",
+                        category = "DOCUMENTS",
+                        sizeBytes = 10L,
+                        lastModified = 10L,
+                        lastAccessedAt = 10L,
+                        sha256Hash = "",
+                        isEncrypted = false,
+                        isStarred = false,
+                        isHiddenOrTemp = false
+                    )
+                )
+            )
+
+            // Phase 1: homescreen diff checks displayed items + shallow workspace only
+            val diffStats = repo.rescanHomescreenDiff(listOf(extUri, missingUri))
+            assertTrue(diffStats.removed >= 1)
+            assertNull(dao.getFileByUri(missingUri))
+
+            val updatedExt = dao.getFileByUri(extUri)
+            assertNotNull(updatedExt)
+            assertEquals(displayedExtFile.length(), updatedExt!!.sizeBytes)
+            assertEquals("text/plain", updatedExt.mimeType)
+            assertNotNull(dao.getFileByUri(shallowUri))
+            // Deep file (depth 3) is NOT scanned during homescreen-first phase
+            assertNull(dao.getFileByUri(deepUri))
+
+            // Phase 2: passive background scan indexes deeper files cleanly
+            repo.passiveScanRemainingStorage(
+                alreadyFreshUris = setOf(extUri, shallowUri),
+                throttleDelayMs = 0L
+            )
+            assertNotNull(dao.getFileByUri(deepUri))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun apkMimeDetectionAndHelperIdentifyPackagesCorrectly() {
+        val apkFile = File("/tmp/AetherSample_v2.apk")
+        val mime = MimeDetector.detectMime(apkFile)
+        assertEquals("application/vnd.android.package-archive", mime)
+        assertEquals(FileCategory.ARCHIVES, MimeDetector.categorize(mime, apkFile.name, false))
+        assertTrue(ApkMetadataHelper.isApkFile(mime, apkFile.name))
+        assertTrue(ApkMetadataHelper.isApkFile("application/octet-stream", "app-release.APK"))
+        assertFalse(ApkMetadataHelper.isApkFile("application/zip", "archive.zip"))
+    }
+
+    @Test
+    fun expressiveCrystalThemeAndGlassAreDefaultPreferences() {
+        val defaults = WorkspacePreferences()
+        assertEquals(AccentPreset.EXPRESSIVE_CRYSTAL, defaults.accentPreset)
+        assertEquals(GlassIntensity.CRYSTAL, defaults.glassIntensity)
+    }
+
+    @Test
+    fun mediaPickerRemovedFromManifestAndShareableFileResolutionWorks() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AetherDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = FileRepository(context, db.aetherDao())
+
+            // Verify AetherDocumentsProvider is no longer registered in the manifest
+            val pkgInfo = context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_PROVIDERS
+            )
+            val providerNames = pkgInfo.providers?.map { it.name }.orEmpty()
+            assertFalse(providerNames.any { it.contains("AetherDocumentsProvider") })
+
+            // Verify this app no longer advertises itself as a system media picker
+            val pickResolve = context.packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_PICK).setType("image/*").setPackage(context.packageName),
+                0
+            )
+            assertTrue(pickResolve.isEmpty())
+
+            // Verify FileRepository still resolves workspace files to shareable content:// URIs
+            val shareDoc = File(repo.workspaceDir, "crystal_share_test.txt").apply {
+                writeText("expressive crystal batch share verification")
+            }
+            val fileEntity = IndexedFileEntity(
+                uriString = android.net.Uri.fromFile(shareDoc).toString(),
+                displayName = shareDoc.name,
+                parentPath = repo.workspaceDir.absolutePath,
+                sourceType = "LOCAL_WORKSPACE",
+                sourceId = "internal",
+                mimeType = "text/plain",
+                category = "DOCUMENTS",
+                sizeBytes = shareDoc.length(),
+                lastModified = shareDoc.lastModified(),
+                lastAccessedAt = shareDoc.lastModified(),
+                sha256Hash = "",
+                isEncrypted = false,
+                isStarred = false,
+                isHiddenOrTemp = false
+            )
+            val shareUri = repo.resolveShareableFileUri(fileEntity)
+            assertNotNull(shareUri)
+            assertEquals("content", shareUri?.scheme)
         } finally {
             db.close()
         }

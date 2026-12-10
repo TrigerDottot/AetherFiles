@@ -54,8 +54,8 @@ enum class CustomColorSlot(val label: String, val description: String) {
 
 data class WorkspacePreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentPreset: AccentPreset = AccentPreset.EDITORIAL_RED,
-    val glassIntensity: GlassIntensity = GlassIntensity.FROSTED,
+    val accentPreset: AccentPreset = AccentPreset.EXPRESSIVE_CRYSTAL,
+    val glassIntensity: GlassIntensity = GlassIntensity.CRYSTAL,
     val layoutMode: WorkspaceLayoutMode = WorkspaceLayoutMode.LIST,
     val showHiddenFiles: Boolean = false,
     val showRecentModule: Boolean = true,
@@ -159,8 +159,8 @@ class WorkspacePreferencesRepository(private val context: Context) {
     val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
         WorkspacePreferences(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
-            accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() } ?: AccentPreset.EDITORIAL_RED,
-            glassIntensity = prefs[Keys.GLASS_INTENSITY]?.let { runCatching { GlassIntensity.valueOf(it) }.getOrNull() } ?: GlassIntensity.FROSTED,
+            accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() } ?: AccentPreset.EXPRESSIVE_CRYSTAL,
+            glassIntensity = prefs[Keys.GLASS_INTENSITY]?.let { runCatching { GlassIntensity.valueOf(it) }.getOrNull() } ?: GlassIntensity.CRYSTAL,
             layoutMode = prefs[Keys.LAYOUT_MODE]?.let { runCatching { WorkspaceLayoutMode.valueOf(it) }.getOrNull() } ?: WorkspaceLayoutMode.LIST,
             showHiddenFiles = prefs[Keys.SHOW_HIDDEN] ?: false,
             showRecentModule = prefs[Keys.SHOW_RECENT] ?: true,

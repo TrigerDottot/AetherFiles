@@ -18,29 +18,31 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class AccentPreset(val label: String) {
-    EDITORIAL_RED("Editorial Red"),
-    AETHER_PEACH("Terracotta Peach"),
+    EXPRESSIVE_CRYSTAL("Expressive Crystal"),
     SAGE_CHARCOAL("Sage & Charcoal"),
     SLATE_COBALT("Slate Cobalt"),
+    EDITORIAL_RED("Editorial Red"),
+    AETHER_PEACH("Terracotta Peach"),
     DYNAMIC_SYSTEM("System Dynamic")
 }
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
-    DARK("Charcoal Dark"),
-    LIGHT("Frost Light")
+    DARK("Crystal Dark"),
+    LIGHT("Sky Mist")
 }
 
 enum class GlassIntensity(val label: String, val fillAlpha: Float, val borderAlpha: Float) {
-    SUBTLE("Subtle", 0.56f, 0.24f),
-    FROSTED("Frosted", 0.72f, 0.34f),
-    CRYSTAL("Crystal", 0.88f, 0.44f)
+    SUBTLE("Subtle", 0.56f, 0.34f),
+    FROSTED("Frosted", 0.72f, 0.48f),
+    CRYSTAL("Crystal", 0.84f, 0.62f)
 }
 
 @Immutable
@@ -60,6 +62,15 @@ data class LiquidGlassTokens(
     val glassSurfaceElevated: Color,
     val glassHighlight: Color,
     val glassBorder: Color,
+    val glassMistTint: Color,
+    val crystalMintTint: Color,
+    val softLavenderTint: Color,
+    val pastelCoralTint: Color,
+    val pillContainer: Color,
+    val pillBorder: Color,
+    val recessedInputFill: Color,
+    val ctaGradientStart: Color,
+    val ctaGradientEnd: Color,
     val secondaryText: Color,
     val shadowColor: Color,
     val intensity: GlassIntensity,
@@ -72,22 +83,31 @@ data class LiquidGlassTokens(
 val LocalLiquidGlass = staticCompositionLocalOf {
     LiquidGlassTokens(
         isDark = false,
-        glassSurface = PureWhite.copy(alpha = 0.72f),
-        glassSurfaceElevated = PureWhite.copy(alpha = 0.86f),
-        glassHighlight = PureWhite.copy(alpha = 0.58f),
-        glassBorder = GrayGreen.copy(alpha = 0.36f),
-        secondaryText = Color(0xFF3E4A44),
-        shadowColor = Color.Black.copy(alpha = 0.08f),
-        intensity = GlassIntensity.FROSTED
+        glassSurface = CrystalFrostWhite.copy(alpha = 0.82f),
+        glassSurfaceElevated = PureWhite.copy(alpha = 0.90f),
+        glassHighlight = PureWhite.copy(alpha = 0.94f),
+        glassBorder = CrystalHairline.copy(alpha = 0.60f),
+        glassMistTint = CrystalMint.copy(alpha = 0.10f),
+        crystalMintTint = CrystalMint,
+        softLavenderTint = SoftLavender,
+        pastelCoralTint = PastelCoral,
+        pillContainer = CrystalFrostWhite.copy(alpha = 0.84f),
+        pillBorder = CrystalHairline.copy(alpha = 0.55f),
+        recessedInputFill = Color(0xFFEDF5F9).copy(alpha = 0.86f),
+        ctaGradientStart = CrystalTeal,
+        ctaGradientEnd = CrystalTealDeep,
+        secondaryText = CrystalInkMuted,
+        shadowColor = Color(0xFF12303B).copy(alpha = 0.08f),
+        intensity = GlassIntensity.CRYSTAL
     )
 }
 
 val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(18.dp),
-    medium = RoundedCornerShape(24.dp),
-    large = RoundedCornerShape(36.dp),
-    extraLarge = RoundedCornerShape(40.dp)
+    extraSmall = RoundedCornerShape(14.dp),
+    small = RoundedCornerShape(20.dp),
+    medium = RoundedCornerShape(26.dp),
+    large = RoundedCornerShape(32.dp),
+    extraLarge = RoundedCornerShape(38.dp)
 )
 
 fun concentricCornerRadius(outerRadius: Dp, padding: Dp, minRadius: Dp = 8.dp): Dp {
@@ -96,7 +116,7 @@ fun concentricCornerRadius(outerRadius: Dp, padding: Dp, minRadius: Dp = 8.dp): 
 }
 
 private fun autoContrastOn(bg: Color): Color =
-    if (bg.luminance() < 0.45f) PureWhite else Charcoal
+    if (bg.luminance() < 0.45f) PureWhite else CrystalInk
 
 private fun isReducedMotionActive(context: Context): Boolean {
     return runCatching {
@@ -121,8 +141,8 @@ private fun isReducedTransparencyActive(context: Context): Boolean {
 @Composable
 fun AetherFilesTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    accentPreset: AccentPreset = AccentPreset.EDITORIAL_RED,
-    glassIntensity: GlassIntensity = GlassIntensity.FROSTED,
+    accentPreset: AccentPreset = AccentPreset.EXPRESSIVE_CRYSTAL,
+    glassIntensity: GlassIntensity = GlassIntensity.CRYSTAL,
     customOverrides: CustomThemeOverrides = CustomThemeOverrides(),
     content: @Composable () -> Unit
 ) {
@@ -138,38 +158,93 @@ fun AetherFilesTheme(
     val reducedTransparency = remember(context) { isReducedTransparencyActive(context) }
 
     val basePrimary = when (accentPreset) {
-        AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> VibrantRed
-        AccentPreset.AETHER_PEACH -> AetherPeachDeep
+        AccentPreset.EXPRESSIVE_CRYSTAL -> if (darkTheme) CrystalMint else CrystalTeal
         AccentPreset.SAGE_CHARCOAL -> SagePrimary
         AccentPreset.SLATE_COBALT -> CobaltPrimary
+        AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> VibrantRed
+        AccentPreset.AETHER_PEACH -> AetherPeachDeep
     }
     val primaryColor = customOverrides.primaryColor ?: basePrimary
-    val onPrimaryColor = if (customOverrides.primaryColor != null) autoContrastOn(primaryColor) else PureWhite
-
-    val secondaryColor = when (accentPreset) {
-        AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> if (darkTheme) GrayGreen else Charcoal
-        AccentPreset.AETHER_PEACH -> AetherPeach
-        AccentPreset.SAGE_CHARCOAL -> SageSecondary
-        AccentPreset.SLATE_COBALT -> CobaltSecondary
+    val onPrimaryColor = when {
+        customOverrides.primaryColor != null -> autoContrastOn(primaryColor)
+        accentPreset == AccentPreset.EXPRESSIVE_CRYSTAL && darkTheme -> CrystalTealDeep
+        else -> PureWhite
     }
 
-    val lightSecondaryText = Color(0xFF3E4A44)
-    val darkSecondaryText = Color(0xFFC8D5D0)
+    val secondaryColor = when (accentPreset) {
+        AccentPreset.EXPRESSIVE_CRYSTAL -> if (darkTheme) SoftLavender else Color(0xFF564B8A)
+        AccentPreset.SAGE_CHARCOAL -> SageSecondary
+        AccentPreset.SLATE_COBALT -> CobaltSecondary
+        AccentPreset.EDITORIAL_RED, AccentPreset.DYNAMIC_SYSTEM -> if (darkTheme) GrayGreen else Charcoal
+        AccentPreset.AETHER_PEACH -> AetherPeach
+    }
+
+    val isCrystalPreset = accentPreset == AccentPreset.EXPRESSIVE_CRYSTAL
+    val lightSecondaryText = if (isCrystalPreset) CrystalInkMuted else Color(0xFF3E4A44)
+    val darkSecondaryText = if (isCrystalPreset) Color(0xFFB5CDD6) else Color(0xFFC8D5D0)
 
     val baseScheme = when {
         accentPreset == AccentPreset.DYNAMIC_SYSTEM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
+        darkTheme && isCrystalPreset -> darkColorScheme(
+            primary = primaryColor,
+            onPrimary = onPrimaryColor,
+            primaryContainer = CrystalTeal.copy(alpha = 0.42f),
+            onPrimaryContainer = CrystalMint,
+            secondary = SoftLavender,
+            onSecondary = Color(0xFF211C3B),
+            secondaryContainer = Color(0xFF2B2742),
+            onSecondaryContainer = SoftLavender,
+            tertiary = PastelCoral,
+            onTertiary = Color(0xFF3B1A14),
+            tertiaryContainer = PastelCoral.copy(alpha = 0.24f),
+            onTertiaryContainer = PastelCoral,
+            background = DarkCrystalBg,
+            onBackground = CrystalFrostWhite,
+            surface = DarkCrystalElevated,
+            onSurface = PureWhite,
+            surfaceVariant = DarkCrystalCard,
+            onSurfaceVariant = darkSecondaryText,
+            outline = CrystalHairline.copy(alpha = 0.34f),
+            outlineVariant = CrystalHairline.copy(alpha = 0.18f),
+            error = PastelCoral,
+            onError = Color(0xFF3B1519)
+        )
+        !darkTheme && isCrystalPreset -> lightColorScheme(
+            primary = primaryColor,
+            onPrimary = onPrimaryColor,
+            primaryContainer = CrystalMint,
+            onPrimaryContainer = CrystalTealDeep,
+            secondary = secondaryColor,
+            onSecondary = PureWhite,
+            secondaryContainer = SoftLavender,
+            onSecondaryContainer = Color(0xFF2B244B),
+            tertiary = PastelCoral,
+            onTertiary = CrystalInk,
+            tertiaryContainer = PastelCoral.copy(alpha = 0.30f),
+            onTertiaryContainer = Color(0xFF4A2018),
+            background = SkyMist,
+            onBackground = CrystalInk,
+            surface = CrystalFrostWhite,
+            onSurface = CrystalInk,
+            surfaceVariant = Color(0xFFDCEBF2),
+            onSurfaceVariant = CrystalInkMuted,
+            outline = CrystalHairline,
+            outlineVariant = CrystalHairline.copy(alpha = 0.52f),
+            error = StatusError,
+            onError = PureWhite
+        )
         darkTheme -> darkColorScheme(
             primary = primaryColor,
             onPrimary = onPrimaryColor,
-            primaryContainer = primaryColor.copy(alpha = 0.22f),
+            primaryContainer = primaryColor.copy(alpha = 0.24f),
             onPrimaryContainer = FrostWhite,
             secondary = secondaryColor,
             onSecondary = Charcoal,
             secondaryContainer = CharcoalCard,
             onSecondaryContainer = FrostWhite,
-            tertiary = GrayGreen,
+            tertiary = PastelCoral,
             onTertiary = Charcoal,
             background = Charcoal,
             onBackground = FrostWhite,
@@ -184,17 +259,17 @@ fun AetherFilesTheme(
         else -> lightColorScheme(
             primary = primaryColor,
             onPrimary = onPrimaryColor,
-            primaryContainer = primaryColor.copy(alpha = 0.10f),
+            primaryContainer = CrystalMint.copy(alpha = 0.55f),
             onPrimaryContainer = primaryColor,
             secondary = secondaryColor,
             onSecondary = PureWhite,
-            secondaryContainer = PureWhite,
+            secondaryContainer = SoftLavender.copy(alpha = 0.55f),
             onSecondaryContainer = Charcoal,
-            tertiary = SagePrimary,
-            onTertiary = PureWhite,
-            background = FrostWhite,
+            tertiary = PastelCoral,
+            onTertiary = Charcoal,
+            background = SkyMist,
             onBackground = Charcoal,
-            surface = PureWhite,
+            surface = CrystalFrostWhite,
             onSurface = Charcoal,
             surfaceVariant = FrostSurfaceTint,
             onSurfaceVariant = lightSecondaryText,
@@ -215,13 +290,24 @@ fun AetherFilesTheme(
         effectiveDark -> darkSecondaryText
         else -> lightSecondaryText
     }
-    val finalOutline = customOverrides.borderColor?.copy(alpha = 0.52f) ?: baseScheme.outline
+    val finalOutline = customOverrides.borderColor?.copy(alpha = 0.55f) ?: baseScheme.outline
+
+    val resolvedPrimaryContainer = when {
+        customOverrides.primaryColor != null -> primaryColor.copy(alpha = if (effectiveDark) 0.28f else 0.16f)
+        isCrystalPreset && !effectiveDark -> CrystalMint
+        else -> baseScheme.primaryContainer
+    }
+    val resolvedOnPrimaryContainer = when {
+        customOverrides.primaryColor != null -> if (effectiveDark) CrystalFrostWhite else primaryColor
+        isCrystalPreset && !effectiveDark -> CrystalTealDeep
+        else -> baseScheme.onPrimaryContainer
+    }
 
     val colorScheme = baseScheme.copy(
         primary = primaryColor,
         onPrimary = onPrimaryColor,
-        primaryContainer = primaryColor.copy(alpha = if (darkTheme) 0.22f else 0.12f),
-        onPrimaryContainer = if (darkTheme) FrostWhite else primaryColor,
+        primaryContainer = resolvedPrimaryContainer,
+        onPrimaryContainer = resolvedOnPrimaryContainer,
         background = finalBg,
         onBackground = finalOnBg,
         surface = finalSurface,
@@ -230,21 +316,52 @@ fun AetherFilesTheme(
         outline = finalOutline
     )
 
-    val glassBase = customOverrides.cardColor ?: if (effectiveDark) CharcoalElevated else PureWhite
-    val elevatedBase = customOverrides.cardColor ?: if (effectiveDark) CharcoalCard else PureWhite
-    val borderBase = customOverrides.borderColor ?: GrayGreen
+    val glassBase = customOverrides.cardColor ?: if (effectiveDark) DarkCrystalElevated else CrystalFrostWhite
+    val elevatedBase = customOverrides.cardColor ?: if (effectiveDark) DarkCrystalCard else PureWhite
+    val borderBase = customOverrides.borderColor ?: if (effectiveDark) Color(0xFF8AB0BE) else CrystalHairline
 
-    val resolvedFillAlpha = if (reducedTransparency) 0.98f else glassIntensity.fillAlpha
-    val resolvedElevatedAlpha = if (reducedTransparency) 1f else (glassIntensity.fillAlpha + 0.14f).coerceAtMost(0.95f)
+    val resolvedFillAlpha = if (reducedTransparency) 0.99f else glassIntensity.fillAlpha
+    val resolvedElevatedAlpha = if (reducedTransparency) 1f else (glassIntensity.fillAlpha + 0.14f).coerceAtMost(0.94f)
+
+    val ctaStart = when {
+        customOverrides.primaryColor != null -> primaryColor
+        isCrystalPreset && !effectiveDark -> CrystalTeal
+        isCrystalPreset && effectiveDark -> CrystalMint
+        else -> primaryColor
+    }
+    val ctaEnd = when {
+        customOverrides.primaryColor != null -> lerp(primaryColor, Color.Black, 0.22f)
+        isCrystalPreset && !effectiveDark -> CrystalTealDeep
+        isCrystalPreset && effectiveDark -> Color(0xFF9CD4C8)
+        else -> lerp(primaryColor, Color.Black, 0.18f)
+    }
 
     val glassTokens = LiquidGlassTokens(
         isDark = effectiveDark,
         glassSurface = glassBase.copy(alpha = resolvedFillAlpha),
         glassSurfaceElevated = elevatedBase.copy(alpha = resolvedElevatedAlpha),
-        glassHighlight = if (effectiveDark) borderBase.copy(alpha = 0.22f) else PureWhite.copy(alpha = 0.74f),
-        glassBorder = borderBase.copy(alpha = if (reducedTransparency) 0.60f else glassIntensity.borderAlpha),
+        glassHighlight = if (effectiveDark) Color.White.copy(alpha = 0.24f) else PureWhite.copy(alpha = 0.94f),
+        glassBorder = borderBase.copy(alpha = if (reducedTransparency) 0.70f else glassIntensity.borderAlpha),
+        glassMistTint = if (reducedTransparency) Color.Transparent
+        else (if (isCrystalPreset) CrystalMint else primaryColor).copy(alpha = if (effectiveDark) 0.08f else 0.10f),
+        crystalMintTint = CrystalMint,
+        softLavenderTint = SoftLavender,
+        pastelCoralTint = PastelCoral,
+        pillContainer = if (effectiveDark) {
+            DarkCrystalCard.copy(alpha = if (reducedTransparency) 0.98f else 0.78f)
+        } else {
+            PureWhite.copy(alpha = if (reducedTransparency) 0.98f else 0.78f)
+        },
+        pillBorder = borderBase.copy(alpha = if (effectiveDark) 0.34f else 0.48f),
+        recessedInputFill = if (effectiveDark) {
+            DarkCrystalBg.copy(alpha = 0.70f)
+        } else {
+            Color(0xFFEAF3F8).copy(alpha = if (reducedTransparency) 0.98f else 0.84f)
+        },
+        ctaGradientStart = ctaStart,
+        ctaGradientEnd = ctaEnd,
         secondaryText = finalOnSurfaceVar,
-        shadowColor = Color.Black.copy(alpha = if (effectiveDark) 0.28f else 0.08f),
+        shadowColor = if (effectiveDark) Color.Black.copy(alpha = 0.38f) else Color(0xFF143440).copy(alpha = 0.08f),
         intensity = glassIntensity,
         customIconTint = customOverrides.iconColor,
         hasCustomBackground = customOverrides.backgroundColor != null,

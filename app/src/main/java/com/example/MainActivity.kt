@@ -45,9 +45,12 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,7 +70,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -84,8 +89,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ads.AnchoredAdaptiveBannerSlot
 import com.example.ads.NativeAdPlacement
-import com.example.data.db.FileWithTags
-import com.example.data.db.IndexedFileEntity
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import androidx.activity.compose.BackHandler
@@ -99,7 +102,6 @@ import com.example.ui.components.HelpQuickAction
 import com.example.ui.components.HelpTopicId
 import com.example.ui.components.IncomingLanTransferDialog
 import com.example.ui.components.LiquidGlassBackground
-import com.example.ui.components.NativeMediaPickerGuideDialog
 import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.SecureShareDialog
 import com.example.ui.components.VaultAuthDialog
@@ -115,96 +117,16 @@ import com.example.ui.screens.WorkspaceSettingsScreen
 import com.example.ui.theme.AetherFilesTheme
 import com.example.ui.theme.CustomThemeOverrides
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.crystalFloatingChrome
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-
-private const val ACTION_PICK_IMAGES = "android.provider.action.PICK_IMAGES"
-private const val EXTRA_PICK_IMAGES_MAX = "android.provider.extra.PICK_IMAGES_MAX"
-
-data class PickerRequest(
-    val isActive: Boolean = false,
-    val isMediaPicker: Boolean = false,
-    val allowMultiple: Boolean = false,
-    val maxPickCount: Int = Int.MAX_VALUE,
-    val mimeFilters: List<String> = emptyList(),
-    val displayFilterLabel: String = "*/*",
-    val isInAppPreview: Boolean = false
-)
 
 private sealed interface ProtectedVaultAction {
     data class DecryptToWorkspace(val uriString: String) : ProtectedVaultAction
 }
 
-private fun parsePickerRequest(intent: Intent?): PickerRequest {
-    if (intent == null) return PickerRequest()
-    val action = intent.action ?: return PickerRequest()
-    val isSupportedPicker = action == Intent.ACTION_GET_CONTENT ||
-        action == Intent.ACTION_OPEN_DOCUMENT ||
-        action == Intent.ACTION_PICK ||
-        action == ACTION_PICK_IMAGES
-    if (!isSupportedPicker) return PickerRequest()
 
-    val rawFilters = mutableListOf<String>()
-    intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.let { extras ->
-        extras.filter { it.isNotBlank() }.forEach { rawFilters += it.lowercase() }
-    }
-    intent.type?.takeIf { it.isNotBlank() }?.let { rawType ->
-        when (rawType.lowercase()) {
-            "vnd.android.cursor.dir/image" -> rawFilters += "image/*"
-            "vnd.android.cursor.dir/video" -> rawFilters += "video/*"
-            "vnd.android.cursor.dir/audio" -> rawFilters += "audio/*"
-            else -> rawFilters += rawType.lowercase()
-        }
-    }
-    if (rawFilters.isEmpty() && action == Intent.ACTION_PICK) {
-        val dataStr = intent.data?.toString()?.lowercase().orEmpty()
-        when {
-            dataStr.contains("/images/") -> rawFilters += "image/*"
-            dataStr.contains("/video/") -> rawFilters += "video/*"
-            dataStr.contains("/audio/") -> rawFilters += "audio/*"
-        }
-    }
-    if (rawFilters.isEmpty() && action == ACTION_PICK_IMAGES) {
-        rawFilters += listOf("image/*", "video/*")
-    }
-
-    val distinctFilters = rawFilters.distinct()
-    val maxImages = if (action == ACTION_PICK_IMAGES) {
-        intent.getIntExtra(EXTRA_PICK_IMAGES_MAX, 1).coerceAtLeast(1)
-    } else {
-        Int.MAX_VALUE
-    }
-    val allowMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) || maxImages > 1
-
-    val isMediaOnly = action == ACTION_PICK_IMAGES || (
-        distinctFilters.isNotEmpty() && distinctFilters.all {
-            it.startsWith("image/") || it.startsWith("video/") || it.startsWith("audio/")
-        }
-    )
-
-    return PickerRequest(
-        isActive = true,
-        isMediaPicker = isMediaOnly,
-        allowMultiple = allowMultiple,
-        maxPickCount = maxImages,
-        mimeFilters = distinctFilters,
-        displayFilterLabel = if (distinctFilters.isEmpty()) "*/*" else distinctFilters.joinToString(", "),
-        isInAppPreview = false
-    )
-}
-
-private fun matchesPickerMime(fileMime: String, filters: List<String>): Boolean {
-    if (filters.isEmpty() || filters.any { it == "*/*" }) return true
-    return filters.any { filter ->
-        if (filter.endsWith("/*")) {
-            val prefix = filter.substringBefore('/')
-            fileMime.startsWith("$prefix/", ignoreCase = true)
-        } else {
-            fileMime.equals(filter, ignoreCase = true)
-        }
-    }
-}
 
 @Serializable object FilesRoute
 @Serializable object VaultRoute
@@ -235,7 +157,6 @@ private fun extractExternalViewUri(intent: Intent?): Uri? {
 
 class MainActivity : FragmentActivity() {
 
-    private var pickerRequestState by mutableStateOf(PickerRequest())
     private var initialTabState by mutableStateOf<String?>(null)
     private var externalViewUriState by mutableStateOf<Uri?>(null)
 
@@ -264,15 +185,12 @@ class MainActivity : FragmentActivity() {
         applyImmersiveStatusBar()
 
         initialTabState = intent?.getStringExtra("extra_tab")
-        pickerRequestState = parsePickerRequest(intent)
         externalViewUriState = extractExternalViewUri(intent)
 
         setContent {
             val viewModel: AetherViewModel = viewModel()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
             val widthSizeClass = calculateWindowSizeClass(this).widthSizeClass
-            val scope = rememberCoroutineScope()
-            val currentPicker = pickerRequestState
 
             val customOverrides = remember(prefs) {
                 CustomThemeOverrides(
@@ -296,87 +214,7 @@ class MainActivity : FragmentActivity() {
                     widthSizeClass = widthSizeClass,
                     initialTab = initialTabState,
                     externalViewUri = externalViewUriState,
-                    onConsumedExternalViewUri = { externalViewUriState = null },
-                    pickerRequest = currentPicker,
-                    onOpenInAppMediaPicker = {
-                        viewModel.clearSelection()
-                        pickerRequestState = PickerRequest(
-                            isActive = true,
-                            isMediaPicker = true,
-                            allowMultiple = true,
-                            mimeFilters = listOf("image/*", "video/*", "audio/*"),
-                            displayFilterLabel = "Photos, Videos & Audio",
-                            isInAppPreview = true
-                        )
-                    },
-                    onPickSingle = { item ->
-                        scope.launch {
-                            val uri = viewModel.resolvePickerUri(item)
-                            if (uri != null) {
-                                if (currentPicker.isInAppPreview) {
-                                    viewModel.clearSelection()
-                                    pickerRequestState = PickerRequest()
-                                    val share = Intent(Intent.ACTION_SEND).apply {
-                                        type = item.mimeType
-                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    runCatching { startActivity(Intent.createChooser(share, "Share picked media")) }
-                                } else {
-                                    val result = Intent().apply {
-                                        data = uri
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    setResult(Activity.RESULT_OK, result)
-                                    finish()
-                                }
-                            }
-                        }
-                    },
-                    onPickMultiple = { items ->
-                        scope.launch {
-                            val uris = items.mapNotNull { viewModel.resolvePickerUri(it) }
-                            if (uris.isNotEmpty()) {
-                                if (currentPicker.isInAppPreview) {
-                                    viewModel.clearSelection()
-                                    pickerRequestState = PickerRequest()
-                                    val shareIntent = if (uris.size == 1) {
-                                        Intent(Intent.ACTION_SEND).apply {
-                                            type = items.first().mimeType
-                                            putExtra(Intent.EXTRA_STREAM, uris.first())
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                    } else {
-                                        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                            type = "*/*"
-                                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                    }
-                                    runCatching { startActivity(Intent.createChooser(shareIntent, "Use ${uris.size} media file(s)")) }
-                                } else {
-                                    val clip = ClipData.newRawUri(null, uris.first())
-                                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
-                                    val result = Intent().apply {
-                                        data = uris.first()
-                                        clipData = clip
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    setResult(Activity.RESULT_OK, result)
-                                    finish()
-                                }
-                            }
-                        }
-                    },
-                    onCancelPick = {
-                        viewModel.clearSelection()
-                        if (currentPicker.isInAppPreview) {
-                            pickerRequestState = PickerRequest()
-                        } else {
-                            setResult(Activity.RESULT_CANCELED)
-                            finish()
-                        }
-                    }
+                    onConsumedExternalViewUri = { externalViewUriState = null }
                 )
             }
         }
@@ -386,10 +224,6 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.getStringExtra("extra_tab")?.let { initialTabState = it }
-        val parsed = parsePickerRequest(intent)
-        if (parsed.isActive) {
-            pickerRequestState = parsed
-        }
         extractExternalViewUri(intent)?.let { externalViewUriState = it }
     }
 }
@@ -400,12 +234,7 @@ private fun AetherRootShell(
     widthSizeClass: WindowWidthSizeClass,
     initialTab: String?,
     externalViewUri: Uri?,
-    onConsumedExternalViewUri: () -> Unit,
-    pickerRequest: PickerRequest,
-    onOpenInAppMediaPicker: () -> Unit,
-    onPickSingle: (IndexedFileEntity) -> Unit,
-    onPickMultiple: (List<IndexedFileEntity>) -> Unit,
-    onCancelPick: () -> Unit
+    onConsumedExternalViewUri: () -> Unit
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -478,7 +307,6 @@ private fun AetherRootShell(
     var showThemeCustomizer by remember { mutableStateOf(false) }
     var showHelpCenter by remember { mutableStateOf(false) }
     var activeHelpTopic by remember { mutableStateOf<HelpTopicId?>(null) }
-    var showMediaPickerGuide by remember { mutableStateOf(false) }
     var showLegalDialog by remember { mutableStateOf(false) }
     var showWelcomeReplay by remember { mutableStateOf(false) }
     var showCloudTutorialDialog by remember { mutableStateOf(false) }
@@ -486,14 +314,6 @@ private fun AetherRootShell(
     fun openHelpCenter(topicId: HelpTopicId?) {
         activeHelpTopic = topicId
         showHelpCenter = true
-    }
-
-    val pickerFilteredFiles = remember(files, pickerRequest) {
-        if (!pickerRequest.isActive) {
-            files
-        } else {
-            files.filter { item -> matchesPickerMime(item.file.mimeType, pickerRequest.mimeFilters) }
-        }
     }
 
     LaunchedEffect(statusBanner) {
@@ -523,10 +343,8 @@ private fun AetherRootShell(
     val useNavRail = widthSizeClass != WindowWidthSizeClass.Compact
     val isOnboardingOverlayActive = (isPreferencesLoaded &&
         prefs.requiresInitialSetupGate &&
-        !pickerRequest.isActive &&
         externalViewUri == null) || showWelcomeReplay
     val isProtectedAdFreeFlow = isOnVaultTab ||
-        pickerRequest.isActive ||
         previewState != null ||
         showThemeCustomizer ||
         isOnboardingOverlayActive
@@ -560,6 +378,7 @@ private fun AetherRootShell(
     Box(modifier = Modifier.fillMaxSize()) {
         LiquidGlassBackground {
         val glass = LocalLiquidGlass.current
+        val navShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         Scaffold(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -575,16 +394,25 @@ private fun AetherRootShell(
                             isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
                         )
                         NavigationBar(
-                            containerColor = glass.glassSurfaceElevated,
+                            containerColor = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            windowInsets = NavigationBarDefaults.windowInsets,
                             modifier = Modifier
-                                .border(0.5.dp, glass.glassBorder)
-                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .crystalFloatingChrome(shape = navShape)
                         ) {
+                            val navItemColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
+                                unselectedIconColor = glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             TopTabs.forEach { tab ->
                                 val selected = currentDest?.hasRoute(tab.route::class) == true
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { navigateToTab(tab.route) },
+                                    colors = navItemColors,
                                     icon = {
                                         AnimatedContent(
                                             targetState = selected,
@@ -600,12 +428,19 @@ private fun AetherRootShell(
                                         ) { isSel ->
                                             Icon(
                                                 imageVector = if (isSel) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label,
-                                                tint = if (isSel) MaterialTheme.colorScheme.primary else (glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                                                contentDescription = tab.label
                                             )
                                         }
                                     },
-                                    label = { Text(tab.label, maxLines = 1) },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Clip
+                                        )
+                                    },
                                     modifier = Modifier.testTag(tab.tag)
                                 )
                             }
@@ -622,17 +457,27 @@ private fun AetherRootShell(
             ) {
                 if (useNavRail) {
                     NavigationRail(
-                        containerColor = glass.glassSurfaceElevated,
+                        containerColor = Color.Transparent,
                         modifier = Modifier
                             .fillMaxHeight()
-                            .width(84.dp)
-                            .border(0.5.dp, glass.glassBorder)
+                            .width(88.dp)
+                            .crystalFloatingChrome(
+                                shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+                            )
                     ) {
+                        val railItemColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
+                            unselectedIconColor = glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         TopTabs.forEach { tab ->
                             val selected = currentDest?.hasRoute(tab.route::class) == true
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
+                                colors = railItemColors,
                                 icon = {
                                     AnimatedContent(
                                         targetState = selected,
@@ -648,12 +493,19 @@ private fun AetherRootShell(
                                     ) { isSel ->
                                         Icon(
                                             imageVector = if (isSel) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label,
-                                            tint = if (isSel) MaterialTheme.colorScheme.primary else (glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                                            contentDescription = tab.label
                                         )
                                     }
                                 },
-                                label = { Text(tab.label) },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip
+                                    )
+                                },
                                 modifier = Modifier.testTag(tab.tag)
                             )
                         }
@@ -702,7 +554,7 @@ private fun AetherRootShell(
                         ) {
                         composable<FilesRoute> {
                             FilesDashboardScreen(
-                                files = pickerFilteredFiles,
+                                files = files,
                                 totalFilteredCount = totalFilteredCount,
                                 hasMoreFiles = hasMoreFiles,
                                 recentFiles = recentFiles,
@@ -729,16 +581,8 @@ private fun AetherRootShell(
                                 preferences = prefs,
                                 storageHealth = storageHealth,
                                 hasAllFilesPermission = hasAllFilesPermission,
-                                isPickerMode = pickerRequest.isActive,
-                                isMediaPicker = pickerRequest.isMediaPicker,
-                                allowMultiplePick = pickerRequest.allowMultiple,
-                                maxPickCount = pickerRequest.maxPickCount,
-                                pickerMimeFilter = pickerRequest.displayFilterLabel,
                                 onPermissionRefresh = viewModel::refreshPermissionState,
                                 onDismissPermissionRundown = viewModel::dismissPermissionRundown,
-                                onPickerConfirmMultiple = onPickMultiple,
-                                onPickerCancel = onCancelPick,
-                                onOpenInAppMediaPicker = onOpenInAppMediaPicker,
                                 onSelectSource = viewModel::selectSource,
                                 onNavigateIntoFolder = viewModel::navigateIntoFolder,
                                 onNavigateToCrumb = viewModel::navigateToCrumb,
@@ -755,21 +599,14 @@ private fun AetherRootShell(
                                 onRescan = { viewModel.rescanStorage() },
                                 onLoadMoreFiles = viewModel::loadMoreFiles,
                                 onFileTap = { item, siblings ->
-                                    when {
-                                        pickerRequest.isActive && pickerRequest.allowMultiple -> {
-                                            viewModel.toggleSelection(item.file.uriString, pickerRequest.maxPickCount)
-                                        }
-                                        pickerRequest.isActive -> onPickSingle(item.file)
-                                        selectedUris.isNotEmpty() -> viewModel.toggleSelection(item.file.uriString)
-                                        else -> viewModel.handleFileOrVaultTap(item, siblings)
+                                    if (selectedUris.isNotEmpty()) {
+                                        viewModel.toggleSelection(item.file.uriString)
+                                    } else {
+                                        viewModel.handleFileOrVaultTap(item, siblings)
                                     }
                                 },
                                 onFileLongPress = { item ->
-                                    if (pickerRequest.isActive) {
-                                        viewModel.toggleSelection(item.file.uriString, pickerRequest.maxPickCount)
-                                    } else {
-                                        viewModel.toggleSelection(item.file.uriString)
-                                    }
+                                    viewModel.toggleSelection(item.file.uriString)
                                 },
                                 onToggleStar = viewModel::toggleStar,
                                 onEncryptFile = viewModel::encryptSingleFile,
@@ -785,6 +622,52 @@ private fun AetherRootShell(
                                 onDownloadRemoteEntry = viewModel::downloadRemoteEntry,
                                 onSelectAll = viewModel::selectAllVisible,
                                 onClearSelection = viewModel::clearSelection,
+                                onBatchShare = {
+                                    val urisToShare = selectedUris.toList()
+                                    if (urisToShare.size == 1) {
+                                        navScope.launch {
+                                            val singleItem = viewModel.resolveSingleItemForShare(urisToShare.first())
+                                            if (singleItem != null) {
+                                                viewModel.clearSelection()
+                                                viewModel.requestShareItem(singleItem)
+                                            }
+                                        }
+                                    } else if (urisToShare.size > 1) {
+                                        navScope.launch {
+                                            val payload = viewModel.prepareBatchShare(urisToShare)
+                                            if (payload != null) {
+                                                viewModel.clearSelection()
+                                                val clip = ClipData.newUri(
+                                                    context.contentResolver,
+                                                    "AetherFiles",
+                                                    payload.uris.first()
+                                                ).apply {
+                                                    payload.uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+                                                }
+                                                val shareIntent = if (payload.uris.size == 1) {
+                                                    Intent(Intent.ACTION_SEND).apply {
+                                                        type = payload.mimeType
+                                                        putExtra(Intent.EXTRA_STREAM, payload.uris.first())
+                                                        this.clipData = clip
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                } else {
+                                                    Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                                        type = payload.mimeType
+                                                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(payload.uris))
+                                                        this.clipData = clip
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                }
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent.createChooser(shareIntent, "Share ${payload.uris.size} file(s)")
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
                                 onBatchTag = viewModel::batchAssignTag,
                                 onBatchAddToFolder = viewModel::addSelectedToCustomFolder,
                                 onBatchCopyTo = {
@@ -797,9 +680,7 @@ private fun AetherRootShell(
                                 },
                                 onBatchZip = viewModel::batchCreateZip,
                                 onBatchEncrypt = viewModel::batchEncryptSelected,
-                                onBatchDelete = viewModel::batchDeleteSelected,
-                                onOpenHelpCenter = { topic -> openHelpCenter(topic) },
-                                onOpenMediaPickerGuide = { showMediaPickerGuide = true }
+                                onBatchDelete = viewModel::batchDeleteSelected
                             )
                         }
                         composable<VaultRoute> {
@@ -823,11 +704,7 @@ private fun AetherRootShell(
                                 onOpenEncryptedContainerUri = { uri -> viewModel.inspectAndOpenExternalUri(uri) },
                                 onCreateEncryptedNote = { name, body -> viewModel.createDocument(name, body, encryptToVault = true) },
                                 onFileTap = { item ->
-                                    if (pickerRequest.isActive) {
-                                        onPickSingle(item.file)
-                                    } else {
-                                        viewModel.openPreview(item, vaultFiles)
-                                    }
+                                    viewModel.openPreview(item, vaultFiles)
                                 },
                                 onDecryptToWorkspace = { uriString ->
                                     if (prefs.isVaultAuthRequired) {
@@ -916,11 +793,6 @@ private fun AetherRootShell(
                                 onUpdateWidgetConfig = viewModel::updateWidgetConfig,
                                 onSetItemsPerPage = viewModel::setItemsPerPage,
                                 onOpenColorCustomizer = { showThemeCustomizer = true },
-                                onOpenMediaPicker = {
-                                    onOpenInAppMediaPicker()
-                                    navigateToTab(FilesRoute)
-                                },
-                                onOpenMediaPickerGuide = { showMediaPickerGuide = true },
                                 onOpenHelpCenter = { openHelpCenter(null) },
                                 onReplayWelcomeTour = { showWelcomeReplay = true },
                                 onOpenLegalDialog = { showLegalDialog = true },
@@ -1000,6 +872,9 @@ private fun AetherRootShell(
                 val baseName = preview.file.file.displayName.substringBeforeLast('.')
                 viewModel.compressSingleOrFolder(preview.file.file.uriString, "$baseName.zip")
                 viewModel.closePreview()
+            },
+            onInstallApk = {
+                viewModel.installApk(preview.file.file)
             },
             onShareClick = {
                 viewModel.requestShareItem(preview.file)
@@ -1112,24 +987,12 @@ private fun AetherRootShell(
             onTriggerAction = { action ->
                 showHelpCenter = false
                 when (action) {
-                    HelpQuickAction.OPEN_PICKER_GUIDE -> showMediaPickerGuide = true
                     HelpQuickAction.OPEN_CLOUD_TUTORIAL -> showCloudTutorialDialog = true
                     HelpQuickAction.REPLAY_WELCOME -> showWelcomeReplay = true
                     HelpQuickAction.OPEN_LEGAL_TERMS -> showLegalDialog = true
                 }
             },
             onDismiss = { showHelpCenter = false }
-        )
-    }
-
-    if (showMediaPickerGuide) {
-        NativeMediaPickerGuideDialog(
-            onOpenInAppMediaPicker = {
-                showMediaPickerGuide = false
-                onOpenInAppMediaPicker()
-                navigateToTab(FilesRoute)
-            },
-            onDismiss = { showMediaPickerGuide = false }
         )
     }
 

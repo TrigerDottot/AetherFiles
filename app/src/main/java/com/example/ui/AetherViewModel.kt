@@ -21,6 +21,9 @@ import com.example.data.db.IndexedFileEntity
 import com.example.data.db.MountedRootEntity
 import com.example.data.db.TagEntity
 import com.example.data.db.TransferRecordEntity
+import com.example.data.mime.ApkInstallResult
+import com.example.data.mime.ApkMetadata
+import com.example.data.mime.ApkMetadataHelper
 import com.example.data.mime.FileCategory
 import com.example.data.prefs.CustomColorSlot
 import com.example.data.prefs.HomeScreenSnapshot
@@ -130,6 +133,8 @@ data class FilePreviewState(
     val isAudio: Boolean = false,
     val isVideo: Boolean = false,
     val isArchive: Boolean = false,
+    val isApk: Boolean = false,
+    val apkMetadata: ApkMetadata? = null,
     val archiveEntries: List<ArchiveEntryInfo> = emptyList(),
     val isExtracting: Boolean = false
 )
@@ -144,6 +149,12 @@ data class EncryptedUnlockTarget(
     val uri: Uri,
     val displayName: String,
     val kind: EncryptedContainerKind
+)
+
+data class BatchSharePayload(
+    val uris: List<Uri>,
+    val mimeType: String,
+    val skippedCount: Int
 )
 
 class AetherViewModel(application: Application) : AndroidViewModel(application) {
@@ -207,6 +218,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     private val scanMutex = Mutex()
     private var isInitialBootComplete = false
+    private var passiveScanJob: Job? = null
 
     private val _ioBenchmarkHistory = MutableStateFlow<List<IoBenchmarkResult>>(emptyList())
     val ioBenchmarkHistory: StateFlow<List<IoBenchmarkResult>> = _ioBenchmarkHistory.asStateFlow()
@@ -561,18 +573,48 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             _hasAllFilesPermission.value = repo.hasAllFilesAccess()
             isInitialBootComplete = true
         }
-        // Delay heavy indexing, external root discovery, and I/O benchmark until after initial frame + cached snapshot render
+        // Phase 1 (Immediate): Check ONLY files shown on the homescreen for diffs,
+        // then kick off Phase 2 passive background scan for remaining storage.
         viewModelScope.launch {
-            delay(1600L)
+            delay(450L)
+            val homescreenUris = collectHomescreenUris()
             scanMutex.withLock {
                 _isScanning.value = true
                 try {
-                    repo.rescanAllSources()
+                    repo.rescanHomescreenDiff(homescreenUris)
+                    _externalDiskRoots.value = repo.getDiscoverableExternalRoots().filter { it.isRemovable }
+                    _existingDeviceFolders.value = repo.listExistingDeviceFolders()
+                } finally {
+                    _isScanning.value = false
+                }
+            }
+            schedulePassiveRemainingStorageScan(alreadyFreshUris = homescreenUris.toSet(), initialDelayMs = 1500L)
+        }
+    }
+
+    private fun collectHomescreenUris(): List<String> {
+        val snapMap = _homeSnapshot.value?.let { snap ->
+            snap.files.map { it.uriString } + snap.recentFiles.map { it.uriString }
+        }.orEmpty()
+        val liveMain = liveFilteredFiles.value.map { it.file.uriString }
+        val liveRecent = recentFiles.value.map { it.file.uriString }
+        return (liveMain + liveRecent + snapMap).distinct()
+    }
+
+    private fun schedulePassiveRemainingStorageScan(
+        alreadyFreshUris: Set<String>,
+        initialDelayMs: Long = 1400L
+    ) {
+        passiveScanJob?.cancel()
+        passiveScanJob = viewModelScope.launch {
+            if (initialDelayMs > 0L) delay(initialDelayMs)
+            scanMutex.withLock {
+                try {
+                    repo.passiveScanRemainingStorage(alreadyFreshUris = alreadyFreshUris)
                     _externalDiskRoots.value = repo.getDiscoverableExternalRoots().filter { it.isRemovable }
                     _existingDeviceFolders.value = repo.listExistingDeviceFolders()
                     _fragmentationMetrics.value = repo.computeFragmentationMetrics()
-                } finally {
-                    _isScanning.value = false
+                } catch (_: Throwable) {
                 }
             }
             runIoBenchmarkInternal()
@@ -633,9 +675,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    suspend fun resolvePickerUri(item: IndexedFileEntity): Uri? {
+    suspend fun resolveShareableUri(item: IndexedFileEntity): Uri? {
         val dek = if (item.isEncrypted) resolveActiveOrWriteDek(item.sourceId) else null
-        return repo.resolvePickerResultUri(item, dek)
+        return repo.resolveShareableFileUri(item, dek)
     }
 
     fun dismissBanner() {
@@ -838,22 +880,24 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun rescanStorage(force: Boolean = false) {
         if (!force && scanMutex.isLocked) return
+        passiveScanJob?.cancel()
         viewModelScope.launch {
             if (!force && scanMutex.isLocked) return@launch
+            val homescreenUris = collectHomescreenUris()
             scanMutex.withLock {
                 _isScanning.value = true
                 try {
-                    val stats = repo.rescanAllSources()
+                    val homeStats = repo.rescanHomescreenDiff(homescreenUris)
                     _externalDiskRoots.value = repo.getDiscoverableExternalRoots().filter { it.isRemovable }
                     _existingDeviceFolders.value = repo.listExistingDeviceFolders()
-                    _fragmentationMetrics.value = repo.computeFragmentationMetrics()
                     refreshActiveDirectoryIfOpen()
                     refreshWidget()
-                    _statusBanner.value = "Index synced: +${stats.added} new, ${stats.updated} updated (${stats.total} files)"
+                    _statusBanner.value = "Homescreen synced (+${homeStats.added} new, ${homeStats.updated} updated). Indexing rest passively..."
                 } finally {
                     _isScanning.value = false
                 }
             }
+            schedulePassiveRemainingStorageScan(alreadyFreshUris = homescreenUris.toSet(), initialDelayMs = 450L)
         }
     }
 
@@ -1358,7 +1402,144 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun prepareDecryptedShareUri(item: IndexedFileEntity): Uri? {
         val dek = if (item.isEncrypted) resolveActiveOrWriteDek(item.sourceId) else null
-        return repo.resolvePickerResultUri(item, dek)
+        return repo.resolveShareableFileUri(item, dek)
+    }
+
+    suspend fun resolveSingleItemForShare(uriString: String): FileWithTags? {
+        val cached = activeFolderFiles.value.firstOrNull { it.file.uriString == uriString }
+            ?: vaultFiles.value.firstOrNull { it.file.uriString == uriString }
+            ?: filteredFiles.value.firstOrNull { it.file.uriString == uriString }
+        if (cached != null) return cached
+
+        val node = _browserNodes.value.firstOrNull {
+            it.fileItem?.file?.uriString == uriString ||
+                it.localPath?.let { path -> Uri.fromFile(File(path)).toString() } == uriString
+        }
+        if (node != null) {
+            if (node.isDirectory) {
+                _statusBanner.value = "Folders cannot be shared directly. Compress to ZIP or select files inside."
+                return null
+            }
+            if (node.fileItem != null) return node.fileItem
+            val localFile = node.localPath?.let { File(it) }
+            if (localFile != null && localFile.isFile) {
+                return buildAdHocFileWithTags(localFile, node.mimeType)
+            }
+        }
+
+        val fromDb = withContext(Dispatchers.IO) { dao.getFileByUri(uriString) }
+        if (fromDb != null) return FileWithTags(fromDb, emptyList())
+
+        val parsed = runCatching { Uri.parse(uriString) }.getOrNull()
+        val localPath = if (parsed?.scheme == "file") parsed.path else null
+        val localFile = localPath?.let { File(it) }
+        if (localFile != null && localFile.isDirectory) {
+            _statusBanner.value = "Folders cannot be shared directly. Compress to ZIP or select files inside."
+            return null
+        }
+        if (localFile != null && localFile.isFile) {
+            return buildAdHocFileWithTags(localFile, null)
+        }
+        return null
+    }
+
+    suspend fun prepareBatchShare(uriStrings: Collection<String>): BatchSharePayload? {
+        if (uriStrings.isEmpty()) return null
+        val indexedLookup = (activeFolderFiles.value + vaultFiles.value + filteredFiles.value)
+            .associateBy { it.file.uriString }
+        val nodeLookup = _browserNodes.value.associateBy { node ->
+            node.fileItem?.file?.uriString ?: node.localPath?.let { Uri.fromFile(File(it)).toString() } ?: node.id
+        }
+
+        val resolvedUris = mutableListOf<Uri>()
+        val resolvedMimes = mutableListOf<String>()
+        var skipped = 0
+
+        for (uriStr in uriStrings) {
+            val node = nodeLookup[uriStr]
+            if (node?.isDirectory == true) {
+                skipped++
+                continue
+            }
+            val parsed = runCatching { Uri.parse(uriStr) }.getOrNull()
+            if (parsed?.scheme == "file") {
+                val f = parsed.path?.let { File(it) }
+                if (f != null && f.isDirectory) {
+                    skipped++
+                    continue
+                }
+            }
+
+            val knownEntity = indexedLookup[uriStr]?.file
+                ?: node?.fileItem?.file
+                ?: withContext(Dispatchers.IO) { dao.getFileByUri(uriStr) }
+                ?: if (parsed?.scheme == "file") {
+                    parsed.path?.let { File(it) }?.takeIf { it.isFile }?.let { buildAdHocFileWithTags(it, node?.mimeType).file }
+                } else null
+
+            val shareUri = if (knownEntity != null) {
+                val dek = if (knownEntity.isEncrypted) resolveActiveOrWriteDek(knownEntity.sourceId) else null
+                repo.resolveShareableFileUri(knownEntity, dek)
+            } else {
+                repo.getShareableUri(uriStr)
+            }
+
+            if (shareUri != null) {
+                resolvedUris += shareUri
+                resolvedMimes += knownEntity?.mimeType ?: "*/*"
+            } else {
+                skipped++
+            }
+        }
+
+        if (resolvedUris.isEmpty()) {
+            _statusBanner.value = "No shareable files selected (folders or locked Vault items cannot be shared)."
+            return null
+        }
+
+        val commonMime = when {
+            resolvedMimes.all { it.startsWith("image/") } -> "image/*"
+            resolvedMimes.all { it.startsWith("video/") } -> "video/*"
+            resolvedMimes.all { it.startsWith("audio/") } -> "audio/*"
+            else -> "*/*"
+        }
+        if (skipped > 0) {
+            _statusBanner.value = "Prepared ${resolvedUris.size} file(s) for sharing ($skipped skipped)."
+        }
+        return BatchSharePayload(uris = resolvedUris, mimeType = commonMime, skippedCount = skipped)
+    }
+
+    private fun buildAdHocFileWithTags(file: File, explicitMime: String?): FileWithTags {
+        val ext = file.extension.lowercase()
+        val mime = explicitMime?.takeIf { it.isNotBlank() && it != "*/*" }
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: "*/*"
+        val category = when {
+            mime.startsWith("image/") -> FileCategory.IMAGES
+            mime.startsWith("video/") -> FileCategory.VIDEO
+            mime.startsWith("audio/") -> FileCategory.AUDIO
+            mime == "application/pdf" || ext in setOf("doc", "docx", "txt", "md", "rtf", "odt", "csv") -> FileCategory.DOCUMENTS
+            ext in setOf("zip", "rar", "7z", "tar", "gz") -> FileCategory.ARCHIVES
+            ext in setOf("kt", "java", "py", "js", "ts", "json", "xml", "html", "css", "sh") -> FileCategory.CODE
+            else -> FileCategory.OTHER
+        }
+        val entity = IndexedFileEntity(
+            uriString = Uri.fromFile(file).toString(),
+            displayName = file.name,
+            parentPath = file.parentFile?.name ?: "Storage",
+            sourceType = "LOCAL_WORKSPACE",
+            sourceId = "local",
+            mimeType = mime,
+            category = category.name,
+            sizeBytes = file.length(),
+            lastModified = file.lastModified(),
+            lastAccessedAt = file.lastModified(),
+            sha256Hash = "",
+            isEncrypted = false,
+            isStarred = false,
+            isHiddenOrTemp = file.name.startsWith(".")
+        )
+        return FileWithTags(entity, emptyList())
     }
 
     suspend fun preparePortableEncryptedShare(
@@ -1395,7 +1576,8 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 mime.contains("wordprocessingml") || mime.contains("opendocument.text")
             val isAudio = mime.startsWith("audio/")
             val isVideo = mime.startsWith("video/")
-            val isArchive = !isDocx && (
+            val isApk = !item.file.isEncrypted && ApkMetadataHelper.isApkFile(item.file.mimeType, item.file.displayName)
+            val isArchive = !isDocx && !isApk && (
                 name.endsWith(".zip") || name.endsWith(".rar") || name.endsWith(".7z") ||
                     mime == "application/zip" || mime.contains("rar")
                 )
@@ -1411,7 +1593,8 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 isDocx = isDocx,
                 isAudio = isAudio,
                 isVideo = isVideo,
-                isArchive = isArchive
+                isArchive = isArchive,
+                isApk = isApk
             )
 
             val text = when {
@@ -1426,6 +1609,10 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 repo.getShareableUri(item.file.uriString)
             }
+
+            val apkMetadata = if (isApk) {
+                ApkMetadataHelper.loadApkMetadata(app, item.file.uriString, item.file.sizeBytes, item.file.lastModified)
+            } else null
 
             val archiveEntries = if (isArchive) {
                 repo.listArchiveEntries(item.file.uriString, item.file.displayName, vaultDek = dek)
@@ -1453,8 +1640,25 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 isAudio = isAudio,
                 isVideo = isVideo,
                 isArchive = isArchive,
+                isApk = isApk,
+                apkMetadata = apkMetadata,
                 archiveEntries = archiveEntries
             )
+        }
+    }
+
+    fun installApk(item: IndexedFileEntity) {
+        viewModelScope.launch {
+            val shareUri = resolveShareableUri(item)
+            when (val res = ApkMetadataHelper.launchNativeApkInstaller(app, item.uriString, shareUri)) {
+                ApkInstallResult.Launched -> Unit
+                ApkInstallResult.PermissionSettingsOpened -> {
+                    _statusBanner.value = "Allow 'Install unknown apps' for AetherFiles, then tap Install again."
+                }
+                is ApkInstallResult.Failed -> {
+                    _statusBanner.value = "Unable to launch package installer: ${res.reason}"
+                }
+            }
         }
     }
 
