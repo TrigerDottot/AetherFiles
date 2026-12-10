@@ -414,7 +414,7 @@ fun DashboardScreen(
                 }
             }
 
-            // Read / Write Speed Telemetry Chart Card (fixes heading truncation + cubic Bezier drawWithCache)
+            // Read / Write Speed Telemetry Chart Card (Vico compose-m3 interactive chart)
             item(key = "dash_io_speeds") {
                 ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
                     Column(
