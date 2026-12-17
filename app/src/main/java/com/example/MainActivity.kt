@@ -1,12 +1,16 @@
 package com.example
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
@@ -72,6 +78,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,11 +143,14 @@ import com.example.ui.screens.WorkspaceSettingsScreen
 import com.example.ui.theme.AetherFilesTheme
 import com.example.ui.theme.CrystalMotion
 import com.example.ui.theme.CrystalRadii
+import com.example.ui.theme.CrystalSpacing
 import com.example.ui.theme.CustomThemeOverrides
+import com.example.ui.theme.LocalCrystalBottomInset
 import com.example.ui.theme.LocalHazeState
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalFloatingChrome
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.rememberMorphingCornerShape
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -148,9 +158,17 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
+import androidx.compose.runtime.withFrameNanos
+
 private sealed interface ProtectedVaultAction {
     data class DecryptToWorkspace(val uriString: String) : ProtectedVaultAction
 }
+
+private data class WidgetFileIntentRequest(
+    val uriString: String,
+    val action: String?,
+    val token: Long = System.nanoTime()
+)
 
 
 
@@ -181,6 +199,12 @@ private fun extractExternalViewUri(intent: Intent?): Uri? {
     return intent.data
 }
 
+private fun extractWidgetFileRequest(intent: Intent?): WidgetFileIntentRequest? {
+    val uriStr = intent?.getStringExtra("extra_file_uri")?.takeIf { it.isNotBlank() } ?: return null
+    val action = intent.getStringExtra("extra_action")?.takeIf { it.isNotBlank() }
+    return WidgetFileIntentRequest(uriString = uriStr, action = action)
+}
+
 /**
  * Single-activity Compose host for AetherFiles.
  *
@@ -193,6 +217,7 @@ class MainActivity : FragmentActivity() {
 
     private var initialTabState by mutableStateOf<String?>(null)
     private var externalViewUriState by mutableStateOf<Uri?>(null)
+    private var widgetFileRequestState by mutableStateOf<WidgetFileIntentRequest?>(null)
 
     private fun applyImmersiveStatusBar() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -220,6 +245,7 @@ class MainActivity : FragmentActivity() {
 
         initialTabState = intent?.getStringExtra("extra_tab")
         externalViewUriState = extractExternalViewUri(intent)
+        widgetFileRequestState = extractWidgetFileRequest(intent)
 
         setContent {
             val viewModel: AetherViewModel = viewModel()
@@ -250,7 +276,9 @@ class MainActivity : FragmentActivity() {
                         widthSizeClass = widthSizeClass,
                         initialTab = initialTabState,
                         externalViewUri = externalViewUriState,
-                        onConsumedExternalViewUri = { externalViewUriState = null }
+                        widgetFileRequest = widgetFileRequestState,
+                        onConsumedExternalViewUri = { externalViewUriState = null },
+                        onConsumedWidgetFileRequest = { widgetFileRequestState = null }
                     )
                 }
             }
@@ -262,6 +290,7 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         intent.getStringExtra("extra_tab")?.let { initialTabState = it }
         extractExternalViewUri(intent)?.let { externalViewUriState = it }
+        extractWidgetFileRequest(intent)?.let { widgetFileRequestState = it }
     }
 }
 
@@ -271,7 +300,9 @@ private fun AetherRootShell(
     widthSizeClass: WindowWidthSizeClass,
     initialTab: String?,
     externalViewUri: Uri?,
-    onConsumedExternalViewUri: () -> Unit
+    widgetFileRequest: WidgetFileIntentRequest?,
+    onConsumedExternalViewUri: () -> Unit,
+    onConsumedWidgetFileRequest: () -> Unit
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -283,6 +314,24 @@ private fun AetherRootShell(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.onAppBackgrounded()
+    }
+    DisposableEffect(context) {
+        val screenOffReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                    viewModel.onScreenTurnedOff()
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            screenOffReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(screenOffReceiver) }
+        }
     }
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -312,6 +361,11 @@ private fun AetherRootShell(
     val activeRemoteConn by viewModel.activeRemoteConn.collectAsStateWithLifecycle()
     val remoteEntries by viewModel.remoteEntries.collectAsStateWithLifecycle()
     val isRemoteLoading by viewModel.isRemoteLoading.collectAsStateWithLifecycle()
+    val remoteSubPath by viewModel.remoteSubPath.collectAsStateWithLifecycle()
+    val inspectedRemoteDetails by viewModel.inspectedRemoteDetails.collectAsStateWithLifecycle()
+    val generatedSshKey by viewModel.generatedSshKey.collectAsStateWithLifecycle()
+    val candidateScopeFolders by viewModel.candidateScopeFolders.collectAsStateWithLifecycle()
+    val lanScopedFiles by viewModel.lanScopedFiles.collectAsStateWithLifecycle()
     val lanState by viewModel.lanState.collectAsStateWithLifecycle()
     val dlnaStatus by viewModel.dlnaStatus.collectAsStateWithLifecycle()
     val transferRecords by viewModel.transferRecords.collectAsStateWithLifecycle()
@@ -335,6 +389,8 @@ private fun AetherRootShell(
     LaunchedEffect(Unit) {
         val activity = context as? Activity
         if (activity != null) {
+            withFrameNanos { }
+            delay(150L)
             viewModel.gatherAdConsentAndInit(activity)
         }
     }
@@ -361,10 +417,34 @@ private fun AetherRootShell(
 
     LaunchedEffect(initialTab) {
         when (initialTab) {
+            "files" -> navController.navigate(FilesRoute) { launchSingleTop = true }
             "vault" -> navController.navigate(VaultRoute) { launchSingleTop = true }
             "health", "dashboard" -> navController.navigate(DashboardRoute) { launchSingleTop = true }
             "connect" -> navController.navigate(ConnectRoute) { launchSingleTop = true }
         }
+    }
+
+    LaunchedEffect(widgetFileRequest) {
+        val req = widgetFileRequest ?: return@LaunchedEffect
+        onConsumedWidgetFileRequest()
+        viewModel.handleWidgetFileIntent(
+            uriString = req.uriString,
+            action = req.action,
+            onNavigateToTab = { tab ->
+                when (tab) {
+                    "files" -> navController.navigate(FilesRoute) { launchSingleTop = true }
+                    "vault" -> navController.navigate(VaultRoute) { launchSingleTop = true }
+                    "health", "dashboard" -> navController.navigate(DashboardRoute) { launchSingleTop = true }
+                    "connect" -> navController.navigate(ConnectRoute) { launchSingleTop = true }
+                }
+            },
+            onRequestRename = { uriStr, currentName ->
+                renameTarget = uriStr to currentName
+            },
+            onRequestVaultDecrypt = { uriStr ->
+                pendingVaultAction = ProtectedVaultAction.DecryptToWorkspace(uriStr)
+            }
+        )
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -415,55 +495,50 @@ private fun AetherRootShell(
     Box(modifier = Modifier.fillMaxSize()) {
         LiquidGlassBackground {
         val glass = LocalLiquidGlass.current
-        val navShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        val navBarBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val floatingBottomClearance = navBarBottomPad +
+            (if (!useNavRail) 96.dp else 12.dp) +
+            (if (showAnchoredBanner && !useNavRail) 54.dp else 0.dp)
+        val railShape = RoundedCornerShape(CrystalRadii.dock)
+
         Scaffold(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            contentWindowInsets = WindowInsets.navigationBars,
-            bottomBar = {
-                if (!useNavRail) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        AnchoredAdaptiveBannerSlot(
-                            adUnitId = viewModel.admobBannerUnitId,
-                            isVisible = showAnchoredBanner,
-                            canRequestAds = adsConsentState.canRequestAds,
-                            isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
-                        )
-                        CrystalLiquidBottomNav(
-                            tabs = TopTabs,
-                            selectedIndex = TopTabs.indexOfFirst { currentDest?.hasRoute(it.route::class) == true }
-                                .coerceAtLeast(0),
-                            onSelectTab = { navigateToTab(it.route) },
-                            navShape = navShape
-                        )
-                    }
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                Box(modifier = Modifier.padding(bottom = floatingBottomClearance)) {
+                    SnackbarHost(hostState = snackbarHostState)
                 }
             }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.displayCutout)
-                    .padding(innerPadding)
-            ) {
-                if (useNavRail) {
-                    NavigationRail(
-                        containerColor = Color.Transparent,
+        ) { _ ->
+            CompositionLocalProvider(LocalCrystalBottomInset provides floatingBottomClearance) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Row(
                         modifier = Modifier
-                            .fillMaxHeight()
-                            .width(88.dp)
-                            .crystalFloatingChrome(
-                                shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
-                            )
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.displayCutout)
                     ) {
-                        val railItemColors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
-                            unselectedIconColor = glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (useNavRail) {
+                            NavigationRail(
+                                containerColor = Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                                    .padding(start = 12.dp, top = 12.dp, bottom = 12.dp)
+                                    .width(86.dp)
+                                    .zIndex(2f)
+                                    .crystalFloatingChrome(
+                                        shape = railShape,
+                                        cornerRadiusHint = CrystalRadii.dock
+                                    )
+                            ) {
+                                val railItemColors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                    unselectedIconColor = glass.customIconTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                         TopTabs.forEach { tab ->
                             val selected = currentDest?.hasRoute(tab.route::class) == true
                             NavigationRailItem(
@@ -674,6 +749,7 @@ private fun AetherRootShell(
                                                     }
                                                 }
                                                 runCatching {
+                                                    viewModel.suppressNextBackgroundLock()
                                                     context.startActivity(
                                                         Intent.createChooser(shareIntent, "Share ${payload.uris.size} file(s)")
                                                     )
@@ -728,6 +804,7 @@ private fun AetherRootShell(
                                     }
                                 },
                                 onUserInteraction = viewModel::notifyVaultInteraction,
+                                onSuppressNextBackgroundLock = { viewModel.suppressNextBackgroundLock() },
                                 onOpenHelpCenter = { topic -> openHelpCenter(topic) }
                             )
                         }
@@ -742,16 +819,32 @@ private fun AetherRootShell(
                                 trustedLanPeers = prefs.trustedLanPeers,
                                 dlnaStatus = dlnaStatus,
                                 transferRecords = transferRecords,
+                                preferences = prefs,
+                                candidateScopeFolders = candidateScopeFolders,
+                                lanScopedFiles = lanScopedFiles,
+                                remoteSubPath = remoteSubPath,
+                                inspectedRemoteDetails = inspectedRemoteDetails,
+                                generatedSshKey = generatedSshKey,
                                 nativeAd = if (!isProtectedAdFreeFlow && adsConsentState.canRequestAds) connectNativeAd else null,
                                 onRequestNativeAd = { viewModel.preloadNativeAd(NativeAdPlacement.CONNECT) },
                                 onSaveConnection = viewModel::saveCloudConnection,
                                 onToggleConnectionE2ee = viewModel::updateCloudConnectionE2ee,
                                 onDeleteConnection = viewModel::deleteCloudConnection,
-                                onBrowseConnection = viewModel::browseCloudConnection,
+                                onBrowseConnection = { conn -> viewModel.browseCloudConnection(conn) },
+                                onBrowseRemoteSubfolder = viewModel::browseCloudSubfolder,
+                                onNavigateUpRemote = viewModel::navigateUpRemote,
+                                onCreateRemoteSubfolder = viewModel::createRemoteSubfolder,
+                                onInspectRemoteEntry = viewModel::inspectRemoteEntry,
+                                onDismissRemoteDetails = viewModel::dismissRemoteDetails,
                                 onCloseRemoteBrowser = viewModel::closeRemoteBrowser,
                                 onDownloadRemoteEntry = viewModel::downloadRemoteEntry,
                                 onUploadLocalFile = viewModel::uploadFileToCloud,
                                 onTriggerBackgroundSync = viewModel::triggerBackgroundSyncNow,
+                                onSyncConnectionNow = viewModel::syncConnectionNow,
+                                onUpdateConnectionSyncAndScope = viewModel::updateConnectionSyncAndScope,
+                                onSaveConnectionSshKey = viewModel::saveConnectionSshKey,
+                                onGenerateSshKey = viewModel::generateSshKeyPair,
+                                onClearGeneratedSshKey = viewModel::clearGeneratedSshKey,
                                 onToggleLanServer = viewModel::toggleLanServer,
                                 onRegenerateLanPin = viewModel::regenerateLanPin,
                                 onRegenerateLanQr = viewModel::regenerateLanQr,
@@ -760,6 +853,11 @@ private fun AetherRootShell(
                                 onSendLanBatchQr = viewModel::sendBatchOverLanQr,
                                 onCancelLanTransfer = viewModel::cancelActiveLanTransfer,
                                 onRemoveTrustedLanPeer = viewModel::removeTrustedLanPeer,
+                                onRenameTrustedLanPeer = viewModel::renameTrustedLanPeer,
+                                onUpdateDlnaConfig = viewModel::updateDlnaConfig,
+                                onUpdateLanConfig = viewModel::updateLanConfig,
+                                onRegisterSafScopeTarget = viewModel::registerScopedSafTarget,
+                                onSuppressNextBackgroundLock = { viewModel.suppressNextBackgroundLock() },
                                 onOpenHelpCenter = { topic -> openHelpCenter(topic) },
                                 onToggleDlna = viewModel::toggleDlnaServer
                             )
@@ -829,6 +927,32 @@ private fun AetherRootShell(
                             isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
                         )
                     }
+                }
+            }
+
+            if (!useNavRail) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .zIndex(2f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CrystalLiquidBottomNav(
+                        tabs = TopTabs,
+                        selectedIndex = TopTabs.indexOfFirst { currentDest?.hasRoute(it.route::class) == true }
+                            .coerceAtLeast(0),
+                        onSelectTab = { navigateToTab(it.route) }
+                    )
+                    AnchoredAdaptiveBannerSlot(
+                        adUnitId = viewModel.admobBannerUnitId,
+                        isVisible = showAnchoredBanner,
+                        canRequestAds = adsConsentState.canRequestAds,
+                        isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
+                    )
+                }
+            }
                 }
             }
         }
@@ -965,7 +1089,8 @@ private fun AetherRootShell(
                     is ProtectedVaultAction.DecryptToWorkspace -> viewModel.decryptVaultItemToWorkspace(action.uriString)
                 }
             },
-            onDismiss = { pendingVaultAction = null }
+            onDismiss = { pendingVaultAction = null },
+            onSuppressNextBackgroundLock = { viewModel.suppressNextBackgroundLock() }
         )
     }
 
@@ -1078,6 +1203,7 @@ private fun VaultAndCryptoOverlays(
             onPrepareDecryptedShare = viewModel::prepareDecryptedShareUri,
             onPrepareEncryptedShare = viewModel::preparePortableEncryptedShare,
             onOpenHelpCenter = onOpenHelpCenter,
+            onSuppressNextBackgroundLock = { viewModel.suppressNextBackgroundLock() },
             onDismiss = viewModel::dismissShareSheet
         )
     }
@@ -1097,15 +1223,15 @@ private fun VaultAndCryptoOverlays(
 }
 
 /**
- * Floating translucent bottom dock featuring an elastic liquid pill indicator driven by
- * critically damped spring physics and subtle horizontal stretch during tab travel.
+ * Floating detached Liquid Glass pill dock featuring a buoyant, elastic morphing capsule
+ * indicator driven by M3E spatial springs and live backdrop refraction over scrolling content.
  */
 @Composable
 internal fun CrystalLiquidBottomNav(
     tabs: List<NavTab>,
     selectedIndex: Int,
     onSelectTab: (NavTab) -> Unit,
-    navShape: RoundedCornerShape = RoundedCornerShape(topStart = CrystalRadii.drawer, topEnd = CrystalRadii.drawer)
+    navShape: RoundedCornerShape = RoundedCornerShape(CrystalRadii.pill)
 ) {
     val glass = LocalLiquidGlass.current
     val density = LocalDensity.current
@@ -1116,32 +1242,41 @@ internal fun CrystalLiquidBottomNav(
         label = "crystal_liquid_tab_index"
     )
     val travelFraction = abs(safeIndex - animatedIndex).coerceIn(0f, 1f)
-    val pillStretchX = if (glass.reducedMotion) 1f else 1f + (sin(travelFraction * PI).toFloat() * 0.14f)
+    val pillStretchX = if (glass.reducedMotion) 1f else 1f + (sin(travelFraction * PI).toFloat() * 0.18f)
+    val pillSquashY = if (glass.reducedMotion) 1f else 1f - (sin(travelFraction * PI).toFloat() * 0.06f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .crystalFloatingChrome(shape = navShape)
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = CrystalSpacing.dockMargin, vertical = 10.dp)
+            .crystalFloatingChrome(
+                shape = navShape,
+                cornerRadiusHint = CrystalRadii.dock
+            )
             .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag("crystal_liquid_bottom_nav")
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 58.dp)
+                .heightIn(min = 56.dp)
         ) {
             val totalWidthPx = with(density) { maxWidth.toPx() }
             val slotWidthPx = if (tabs.isNotEmpty()) totalWidthPx / tabs.size.toFloat() else totalWidthPx
-            val pillWidthPx = with(density) { 60.dp.toPx() }.coerceAtMost((slotWidthPx - 6f).coerceAtLeast(36f))
+            val pillWidthPx = with(density) { 64.dp.toPx() }.coerceAtMost((slotWidthPx - 4f).coerceAtLeast(36f))
             val pillWidthDp = with(density) { pillWidthPx.toDp() }
             val indicatorTopPx = with(density) { 2.dp.toPx() }
             val indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(
-                alpha = if (glass.reducedTransparency) 1f else 0.92f
+                alpha = if (glass.reducedTransparency) 1f else 0.86f
             )
-            val indicatorBorder = glass.glassHighlight.copy(alpha = if (glass.isDark) 0.28f else 0.85f)
+            val indicatorBorder = glass.glassHighlight.copy(alpha = if (glass.isDark) 0.34f else 0.88f)
+            val indicatorShape = rememberMorphingCornerShape(
+                morphed = travelFraction > 0.12f,
+                idleRadius = CrystalRadii.chipIdle,
+                morphedRadius = CrystalRadii.badge
+            )
 
-            // Sliding translucent pill indicator aligned to icon center
+            // Sliding translucent capsule indicator with volume-preserving stretch & corner morph
             Box(
                 modifier = Modifier
                     .width(pillWidthDp)
@@ -1151,21 +1286,27 @@ internal fun CrystalLiquidBottomNav(
                         translationX = slotStart + (slotWidthPx - pillWidthPx) * 0.5f
                         translationY = indicatorTopPx
                         scaleX = pillStretchX
+                        scaleY = pillSquashY
                     }
-                    .clip(RoundedCornerShape(CrystalRadii.pill))
+                    .clip(indicatorShape)
                     .background(indicatorColor)
-                    .border(0.75.dp, indicatorBorder, RoundedCornerShape(CrystalRadii.pill))
+                    .border(0.85.dp, indicatorBorder, indicatorShape)
             )
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 58.dp),
+                    .heightIn(min = 56.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEachIndexed { idx, tab ->
                     val selected = idx == safeIndex
                     val interactionSource = remember { MutableInteractionSource() }
+                    val iconPopScale by animateFloatAsState(
+                        targetValue = if (selected) 1.08f else 1f,
+                        animationSpec = CrystalMotion.spatialFloatSpec(glass.reducedMotion),
+                        label = "nav_icon_scale_${tab.tag}"
+                    )
                     val iconTint = when {
                         selected -> MaterialTheme.colorScheme.onPrimaryContainer
                         glass.customIconTint != null -> glass.customIconTint
@@ -1180,8 +1321,8 @@ internal fun CrystalLiquidBottomNav(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 58.dp)
-                            .clip(RoundedCornerShape(CrystalRadii.control))
+                            .heightIn(min = 56.dp)
+                            .clip(RoundedCornerShape(CrystalRadii.pill))
                             .pressScale(interactionSource = interactionSource)
                             .clickable(
                                 interactionSource = interactionSource,
@@ -1194,7 +1335,12 @@ internal fun CrystalLiquidBottomNav(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Box(
-                            modifier = Modifier.height(32.dp),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .graphicsLayer {
+                                    scaleX = iconPopScale
+                                    scaleY = iconPopScale
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(

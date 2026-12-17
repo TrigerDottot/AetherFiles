@@ -3,6 +3,7 @@ package com.example.network
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,8 @@ import androidx.core.app.NotificationCompat
 import com.example.R
 import com.example.data.db.AetherDatabase
 import com.example.data.db.IndexedFileEntity
+import com.example.data.prefs.WorkspacePreferences
+import com.example.data.prefs.WorkspacePreferencesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +25,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.io.File
@@ -57,6 +61,7 @@ class DlnaMediaService : Service() {
         private const val NOTIFICATION_ID = 4102
         const val ACTION_START = "com.example.dlna.START"
         const val ACTION_STOP = "com.example.dlna.STOP"
+        const val ACTION_REFRESH = "com.example.dlna.REFRESH"
 
         private val _status = MutableStateFlow(DlnaServerStatus())
         val status: StateFlow<DlnaServerStatus> = _status.asStateFlow()
@@ -82,6 +87,12 @@ class DlnaMediaService : Service() {
             val intent = Intent(context, DlnaMediaService::class.java).apply { action = ACTION_STOP }
             context.startService(intent)
         }
+
+        fun refreshIfRunning(context: Context) {
+            if (!_status.value.isRunning) return
+            val intent = Intent(context, DlnaMediaService::class.java).apply { action = ACTION_REFRESH }
+            runCatching { context.startService(intent) }
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -90,17 +101,31 @@ class DlnaMediaService : Service() {
     private var ssdpSocket: MulticastSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     @Volatile
-    private var mediaCatalog: List<IndexedFileEntity> = emptyList()
+    private var catalogSnapshot: DlnaCatalogSnapshot = DlnaCatalogSnapshot(
+        serverName = "AetherFiles Media Server",
+        allItems = emptyList(),
+        rootContainers = emptyList(),
+        containersById = emptyMap(),
+        itemIndexByUri = emptyMap()
+    )
     @Volatile
     private var currentBaseUrl: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopServer()
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopServer()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_REFRESH -> {
+                if (_status.value.isRunning && httpServer != null) {
+                    scope.launch { runCatching { refreshCatalog() } }
+                    return START_STICKY
+                }
+            }
         }
         startForegroundNotification()
         startServer()
@@ -113,6 +138,28 @@ class DlnaMediaService : Service() {
         super.onDestroy()
     }
 
+    private fun buildNotification(serverName: String, sharedCount: Int?): Notification {
+        val stopIntent = Intent(this, DlnaMediaService::class.java).apply { action = ACTION_STOP }
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            0,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val contentText = if (sharedCount != null) {
+            "Sharing $sharedCount media item(s) across your Wi-Fi network"
+        } else {
+            "Streaming local media across your Wi-Fi network"
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("$serverName Active")
+            .setContentText(contentText)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Server", stopPendingIntent)
+            .build()
+    }
+
     private fun startForegroundNotification() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -123,12 +170,7 @@ class DlnaMediaService : Service() {
             )
             nm.createNotificationChannel(channel)
         }
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AetherFiles DLNA Server Active")
-            .setContentText("Streaming local media across your Wi-Fi network")
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setOngoing(true)
-            .build()
+        val notification = buildNotification(catalogSnapshot.serverName, sharedCount = null)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -137,32 +179,46 @@ class DlnaMediaService : Service() {
         }
     }
 
-    private suspend fun refreshCatalog(): List<IndexedFileEntity> {
+    private fun updateNotification(serverName: String, sharedCount: Int) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification(serverName, sharedCount))
+    }
+
+    private suspend fun refreshCatalog(): DlnaCatalogSnapshot {
         val dao = AetherDatabase.getInstance(applicationContext).aetherDao()
-        val items = dao.getAllVisibleFilesSnapshot().filter { item ->
-            if (item.isEncrypted) return@filter false
-            val isMediaMime = item.mimeType.startsWith("video/") ||
-                item.mimeType.startsWith("audio/") ||
-                item.mimeType.startsWith("image/")
-            if (!isMediaMime) return@filter false
-            val uri = Uri.parse(item.uriString)
-            if (uri.scheme == "file") {
-                uri.path?.let { File(it).let { f -> f.exists() && f.isFile } } == true
-            } else {
-                true
+        val prefs = runCatching {
+            WorkspacePreferencesRepository(applicationContext).preferences.first()
+        }.getOrDefault(WorkspacePreferences())
+        val allVisible = dao.getAllVisibleFilesSnapshot()
+        val folderMembers = dao.getAllCustomFolderItemRefsSnapshot()
+            .groupBy({ it.folderId }, { it.uriString })
+            .mapValues { it.value.toSet() }
+
+        val snapshot = DlnaContentBuilder.buildCatalogSnapshot(
+            allVisibleFiles = allVisible,
+            prefs = prefs,
+            customFolderMembers = folderMembers,
+            fileExistsCheck = { item ->
+                val uri = Uri.parse(item.uriString)
+                if (uri.scheme == "file") {
+                    uri.path?.let { File(it).let { f -> f.exists() && f.isFile } } == true
+                } else {
+                    true
+                }
             }
-        }
-        mediaCatalog = items
+        )
+        catalogSnapshot = snapshot
         if (currentBaseUrl.isNotEmpty()) {
             _status.value = DlnaServerStatus(
                 isRunning = true,
                 isInitializing = false,
                 streamUrl = "$currentBaseUrl/device.xml",
-                sharedMediaCount = items.size,
-                statusMessage = "Streaming ${items.size} media item(s)"
+                sharedMediaCount = snapshot.allItems.size,
+                statusMessage = "${snapshot.serverName}: ${snapshot.allItems.size} media item(s)"
             )
+            updateNotification(snapshot.serverName, snapshot.allItems.size)
         }
-        return items
+        return snapshot
     }
 
     private fun startServer() {
@@ -174,7 +230,7 @@ class DlnaMediaService : Service() {
         )
         scope.launch {
             try {
-                val initialMedia = refreshCatalog()
+                val snapshot = refreshCatalog()
 
                 val (netIf, ip) = resolveLocalInterfaceAndIp()
                 val socket = runCatching { ServerSocket(8200) }.getOrElse { ServerSocket(0) }
@@ -187,9 +243,10 @@ class DlnaMediaService : Service() {
                     isRunning = true,
                     isInitializing = false,
                     streamUrl = "$baseUrl/device.xml",
-                    sharedMediaCount = initialMedia.size,
-                    statusMessage = "Streaming ${initialMedia.size} media item(s)"
+                    sharedMediaCount = snapshot.allItems.size,
+                    statusMessage = "${snapshot.serverName}: ${snapshot.allItems.size} media item(s)"
                 )
+                updateNotification(snapshot.serverName, snapshot.allItems.size)
 
                 launch { runSsdpResponder(baseUrl, netIf) }
                 while (!socket.isClosed) {
@@ -374,18 +431,20 @@ class DlnaMediaService : Service() {
                 val out = s.getOutputStream()
                 when {
                     rawPath == "/" || rawPath == "/index.html" -> {
-                        val catalog = refreshCatalog()
-                        val html = buildBrowserHtml(baseUrl, catalog)
+                        val snapshot = refreshCatalog()
+                        val html = buildBrowserHtml(baseUrl, snapshot)
                         writeHttpResponse(out, "200 OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = method == "HEAD")
                     }
 
                     rawPath == "/device.xml" -> {
+                        val snapshot = refreshCatalog()
+                        val safeFriendlyName = DlnaContentBuilder.escapeXml(snapshot.serverName)
                         val xml = """<?xml version="1.0" encoding="utf-8"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0">
   <specVersion><major>1</major><minor>0</minor></specVersion>
   <device>
     <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
-    <friendlyName>AetherFiles Media Server</friendlyName>
+    <friendlyName>$safeFriendlyName</friendlyName>
     <manufacturer>AetherFiles</manufacturer>
     <modelName>AetherDLNA</modelName>
     <modelNumber>1.0</modelNumber>
@@ -437,9 +496,14 @@ class DlnaMediaService : Service() {
                     }
 
                     rawPath == "/ctl/ContentDirectory" -> {
-                        val catalog = refreshCatalog()
+                        val snapshot = refreshCatalog()
                         val soapAction = headers["soapaction"].orEmpty()
-                        val soapBody = buildContentDirectorySoapResponse(soapAction, bodyText, catalog, baseUrl)
+                        val soapBody = DlnaContentBuilder.buildContentDirectorySoapResponse(
+                            soapAction = soapAction,
+                            bodyText = bodyText,
+                            snapshot = snapshot,
+                            baseUrl = baseUrl
+                        )
                         val env = wrapSoapEnvelope(soapBody)
                         writeHttpResponse(out, "200 OK", "text/xml; charset=utf-8", env.toByteArray(Charsets.UTF_8))
                     }
@@ -451,8 +515,8 @@ class DlnaMediaService : Service() {
                     rawPath.startsWith("/media/") -> {
                         val idxStr = rawPath.removePrefix("/media/").substringBefore('/')
                         val idx = idxStr.toIntOrNull()
-                        val catalog = mediaCatalog.ifEmpty { refreshCatalog() }
-                        val item = idx?.let { catalog.getOrNull(it) }
+                        val snapshot = if (catalogSnapshot.allItems.isEmpty()) refreshCatalog() else catalogSnapshot
+                        val item = idx?.let { snapshot.allItems.getOrNull(it) }
                         if (item == null) {
                             writeHttpResponse(out, "404 Not Found", "text/plain", "Not Found".toByteArray())
                             return
@@ -468,87 +532,7 @@ class DlnaMediaService : Service() {
         }
     }
 
-    private fun buildContentDirectorySoapResponse(
-        soapAction: String,
-        bodyText: String,
-        catalog: List<IndexedFileEntity>,
-        baseUrl: String
-    ): String {
-        return when {
-            soapAction.contains("GetSearchCapabilities", ignoreCase = true) ||
-                bodyText.contains("GetSearchCapabilities", ignoreCase = true) -> {
-                """<u:GetSearchCapabilitiesResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><SearchCaps>dc:title,upnp:class</SearchCaps></u:GetSearchCapabilitiesResponse>"""
-            }
 
-            soapAction.contains("GetSortCapabilities", ignoreCase = true) ||
-                bodyText.contains("GetSortCapabilities", ignoreCase = true) -> {
-                """<u:GetSortCapabilitiesResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><SortCaps>dc:title</SortCaps></u:GetSortCapabilitiesResponse>"""
-            }
-
-            soapAction.contains("GetSystemUpdateID", ignoreCase = true) ||
-                bodyText.contains("GetSystemUpdateID", ignoreCase = true) -> {
-                """<u:GetSystemUpdateIDResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><Id>1</Id></u:GetSystemUpdateIDResponse>"""
-            }
-
-            soapAction.contains("Search", ignoreCase = true) ||
-                bodyText.contains(":Search", ignoreCase = true) ||
-                bodyText.contains("<Search", ignoreCase = true) -> {
-                val startIdx = extractXmlTagValue(bodyText, "StartingIndex")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-                val reqCount = extractXmlTagValue(bodyText, "RequestedCount")?.toIntOrNull()?.takeIf { it > 0 } ?: catalog.size
-                val slice = if (startIdx >= catalog.size) emptyList() else catalog.drop(startIdx).take(reqCount)
-                val itemsXml = slice.mapIndexed { offset, item ->
-                    buildDidlItem(startIdx + offset, item, baseUrl)
-                }.joinToString("")
-                val rawDidl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">$itemsXml</DIDL-Lite>"""
-                """<u:SearchResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><Result>${escapeXml(rawDidl)}</Result><NumberReturned>${slice.size}</NumberReturned><TotalMatches>${catalog.size}</TotalMatches><UpdateID>1</UpdateID></u:SearchResponse>"""
-            }
-
-            else -> {
-                val objectId = extractXmlTagValue(bodyText, "ObjectID") ?: "0"
-                val browseFlag = extractXmlTagValue(bodyText, "BrowseFlag") ?: "BrowseDirectChildren"
-                val startIdx = extractXmlTagValue(bodyText, "StartingIndex")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-                val reqCount = extractXmlTagValue(bodyText, "RequestedCount")?.toIntOrNull()?.takeIf { it > 0 } ?: catalog.size
-
-                if (browseFlag.equals("BrowseMetadata", ignoreCase = true)) {
-                    val inner = if (objectId == "0" || objectId.isBlank()) {
-                        """<container id="0" parentID="-1" restricted="1" searchable="1" childCount="${catalog.size}"><dc:title>AetherFiles Media</dc:title><upnp:class>object.container.storageFolder</upnp:class></container>"""
-                    } else {
-                        val itemIdx = objectId.toIntOrNull()
-                        val item = itemIdx?.let { catalog.getOrNull(it) }
-                        if (item != null) buildDidlItem(itemIdx, item, baseUrl) else ""
-                    }
-                    val returned = if (inner.isEmpty()) 0 else 1
-                    val rawDidl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">$inner</DIDL-Lite>"""
-                    """<u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><Result>${escapeXml(rawDidl)}</Result><NumberReturned>$returned</NumberReturned><TotalMatches>$returned</TotalMatches><UpdateID>1</UpdateID></u:BrowseResponse>"""
-                } else {
-                    val (slice, totalMatches) = if (objectId == "0" || objectId.isBlank()) {
-                        val sub = if (startIdx >= catalog.size) emptyList() else catalog.drop(startIdx).take(reqCount)
-                        sub to catalog.size
-                    } else {
-                        emptyList<IndexedFileEntity>() to 0
-                    }
-                    val itemsXml = slice.mapIndexed { offset, item ->
-                        buildDidlItem(startIdx + offset, item, baseUrl)
-                    }.joinToString("")
-                    val rawDidl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">$itemsXml</DIDL-Lite>"""
-                    """<u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><Result>${escapeXml(rawDidl)}</Result><NumberReturned>${slice.size}</NumberReturned><TotalMatches>$totalMatches</TotalMatches><UpdateID>1</UpdateID></u:BrowseResponse>"""
-                }
-            }
-        }
-    }
-
-    private fun buildDidlItem(idx: Int, item: IndexedFileEntity, baseUrl: String): String {
-        val itemClass = when {
-            item.mimeType.startsWith("video/") -> "object.item.videoItem"
-            item.mimeType.startsWith("audio/") -> "object.item.audioItem.musicTrack"
-            else -> "object.item.imageItem.photo"
-        }
-        val safeTitle = escapeXml(item.displayName)
-        val safeMime = escapeXml(item.mimeType)
-        val sizeAttr = if (item.sizeBytes > 0) """ size="${item.sizeBytes}"""" else ""
-        val dlnaOp = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
-        return """<item id="$idx" parentID="0" restricted="1"><dc:title>$safeTitle</dc:title><upnp:class>$itemClass</upnp:class><res protocolInfo="http-get:*:$safeMime:$dlnaOp"$sizeAttr>$baseUrl/media/$idx</res></item>"""
-    }
 
     private fun serveMediaStream(
         out: OutputStream,
@@ -694,32 +678,23 @@ class DlnaMediaService : Service() {
 </s:Envelope>"""
     }
 
-    private fun extractXmlTagValue(xml: String, tagName: String): String? {
-        val regex = Regex("""<(?:\w+:)?$tagName(?:\s[^>]*)?>([^<]*)</(?:\w+:)?$tagName>""", RegexOption.IGNORE_CASE)
-        return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()
-    }
-
-    private fun escapeXml(raw: String): String {
-        return raw
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
-    }
-
-    private fun buildBrowserHtml(baseUrl: String, catalog: List<IndexedFileEntity>): String {
-        val rows = catalog.mapIndexed { idx, item ->
-            val name = escapeXml(item.displayName)
-            val mime = escapeXml(item.mimeType)
-            """<li><a href="$baseUrl/media/$idx">$name</a> <small>($mime, ${item.sizeBytes} B)</small></li>"""
-        }.joinToString("")
+    private fun buildBrowserHtml(baseUrl: String, snapshot: DlnaCatalogSnapshot): String {
+        val safeServer = DlnaContentBuilder.escapeXml(snapshot.serverName)
+        val folderSections = snapshot.rootContainers.joinToString("") { node ->
+            val itemsHtml = node.childItems.joinToString("") { item ->
+                val idx = snapshot.itemIndexByUri[item.uriString] ?: 0
+                val name = DlnaContentBuilder.escapeXml(item.displayName)
+                val mime = DlnaContentBuilder.escapeXml(item.mimeType)
+                """<li><a href="$baseUrl/media/$idx">$name</a> <small>($mime, ${item.sizeBytes} B)</small></li>"""
+            }
+            "<h3>${DlnaContentBuilder.escapeXml(node.title)} (${node.childItems.size})</h3><ul>$itemsHtml</ul>"
+        }
         return """<!doctype html>
-<html><head><meta charset="utf-8"><title>AetherFiles DLNA Media Server</title></head>
+<html><head><meta charset="utf-8"><title>$safeServer</title></head>
 <body style="font-family:sans-serif;background:#131916;color:#f3f6fa;padding:24px;">
-<h2>AetherFiles Media Server</h2>
-<p>Sharing ${catalog.size} media item(s) — <a href="$baseUrl/device.xml" style="color:#ca0013;">device.xml</a></p>
-<ul>$rows</ul>
+<h2>$safeServer</h2>
+<p>Sharing ${snapshot.allItems.size} media item(s) — <a href="$baseUrl/device.xml" style="color:#ca0013;">device.xml</a></p>
+$folderSections
 </body></html>"""
     }
 

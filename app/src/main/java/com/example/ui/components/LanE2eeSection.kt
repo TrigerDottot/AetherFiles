@@ -30,8 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -68,7 +68,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.db.IndexedFileEntity
+import com.example.data.prefs.ProtocolFolderTarget
+import com.example.data.prefs.ProtocolScopeMode
 import com.example.data.prefs.TrustedLanPeer
+import com.example.data.prefs.WorkspacePreferences
 import com.example.network.LanPeer
 import com.example.network.LanQrPayload
 import com.example.network.LanTransferState
@@ -78,10 +81,16 @@ import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalGroupedSurface
 
+/**
+ * Interactive Wi-Fi LAN E2EE hero card supporting one-tap mDNS peer pairing (4-digit SAS match code),
+ * instant `aetherlan://v2` QR code display/scanning, trusted peer badges, and legacy OTP fallback.
+ */
 @Composable
 fun LanE2eeSectionCard(
     lanState: LanTransferState,
     trustedPeers: List<TrustedLanPeer>,
+    preferences: WorkspacePreferences = WorkspacePreferences(),
+    brokenSafTargets: List<ProtocolFolderTarget> = emptyList(),
     onToggleLanServer: () -> Unit,
     onShowReceiveQr: () -> Unit,
     onOpenQrScanner: () -> Unit,
@@ -89,12 +98,22 @@ fun LanE2eeSectionCard(
     onOpenManualIpSend: () -> Unit,
     onRegeneratePin: () -> Unit,
     onRemoveTrustedPeer: (String) -> Unit,
+    onManageTrustedPeers: () -> Unit = {},
+    onOpenLanShareScope: () -> Unit = {},
+    onOpenLanInboxPicker: () -> Unit = {},
+    onToggleLanAutoSeal: (Boolean) -> Unit = {},
+    onToggleLanAutoAccept: (Boolean) -> Unit = {},
+    onReconnectSafTarget: (ProtocolFolderTarget) -> Unit = {},
     onCancelTransfer: () -> Unit,
     onOpenHelpCenter: (HelpTopicId) -> Unit
 ) {
     var showManualFallback by remember { mutableStateOf(false) }
+    var showLanSettings by remember { mutableStateOf(false) }
 
-    ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+    HeroGlassCard(
+        shape = RoundedCornerShape(CrystalRadii.featureCard),
+        cornerRadiusHint = CrystalRadii.featureCard
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -309,11 +328,35 @@ fun LanE2eeSectionCard(
             // Trusted Devices
             if (trustedPeers.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Trusted devices",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Trusted devices",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (preferences.lanAutoAcceptTrustedPeers) {
+                                Text(
+                                    text = "• Auto-Accept",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = onManageTrustedPeers,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("lan_manage_peers_btn")
+                        ) { Text("Manage") }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -323,7 +366,7 @@ fun LanE2eeSectionCard(
                         trustedPeers.forEach { trusted ->
                             InputChip(
                                 selected = true,
-                                onClick = {},
+                                onClick = onManageTrustedPeers,
                                 leadingIcon = {
                                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
                                 },
@@ -339,6 +382,94 @@ fun LanE2eeSectionCard(
                             )
                         }
                     }
+                }
+            }
+
+            if (brokenSafTargets.isNotEmpty()) {
+                SafReconnectBanner(brokenTargets = brokenSafTargets, onReconnect = onReconnectSafTarget)
+            }
+
+            // LAN Scope, Inbox & Auto-Seal Controls
+            val lanScopeBadge = when (preferences.lanShareScopeMode) {
+                ProtocolScopeMode.ALL -> "All Files"
+                ProtocolScopeMode.SINGLE_FOLDER -> "1 Folder"
+                ProtocolScopeMode.SELECTED_FOLDERS -> "${preferences.lanSharedFolders.size} Folders"
+            }
+            CrystalAccordionSection(
+                title = "LAN Folders, Inbox & Vault Seal",
+                badgeText = if (preferences.lanAutoSealToVault) "Auto-Seal" else lanScopeBadge,
+                expanded = showLanSettings,
+                onToggle = { showLanSettings = !showLanSettings },
+                headerTag = "lan_settings_toggle"
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SecondaryOutlineButton(
+                        onClick = onOpenLanShareScope,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lan_share_scope_btn")
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Share: $lanScopeBadge", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SecondaryOutlineButton(
+                        onClick = onOpenLanInboxPicker,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lan_inbox_picker_btn")
+                    ) {
+                        Icon(Icons.Filled.Inbox, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = preferences.lanInboxFolder?.label?.substringAfter(": ") ?: "Inbox: Default",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Seal Incoming to Vault", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Encrypts incoming files immediately; promotes to PIN Vault on unlock",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    AetherSwitch(
+                        checked = preferences.lanAutoSealToVault,
+                        onCheckedChange = onToggleLanAutoSeal,
+                        modifier = Modifier.testTag("lan_auto_seal_switch")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Accept Trusted Peers", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Skip match-code confirmation for saved ECDH peer fingerprints",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    AetherSwitch(
+                        checked = preferences.lanAutoAcceptTrustedPeers,
+                        onCheckedChange = onToggleLanAutoAccept,
+                        modifier = Modifier.testTag("lan_auto_accept_switch")
+                    )
                 }
             }
 

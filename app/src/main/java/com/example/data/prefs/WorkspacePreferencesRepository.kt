@@ -52,6 +52,10 @@ enum class CustomColorSlot(val label: String, val description: String) {
     BORDERS("Borders", "Card hairlines & dividers")
 }
 
+/**
+ * Complete persisted workspace configuration covering Liquid Glass theme presets, custom colors,
+ * layout/swipe gestures, hardened Vault security, Glance widget filters, and legal consent state.
+ */
 data class WorkspacePreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.EXPRESSIVE_CRYSTAL,
@@ -97,7 +101,19 @@ data class WorkspacePreferences(
     val legalAcceptedAtEpochMs: Long = 0L,
     val adAgreementAcknowledged: Boolean = false,
     val trustedLanPeers: List<TrustedLanPeer> = emptyList(),
-    val pinnedFolderOrder: List<Long> = emptyList()
+    val pinnedFolderOrder: List<Long> = emptyList(),
+    // Independent Per-Protocol Folder Scopes & Behavior
+    val dlnaScopeMode: ProtocolScopeMode = ProtocolScopeMode.ALL,
+    val dlnaSelectedFolders: List<ProtocolFolderTarget> = emptyList(),
+    val dlnaAllowVideo: Boolean = true,
+    val dlnaAllowAudio: Boolean = true,
+    val dlnaAllowImages: Boolean = true,
+    val dlnaServerName: String = "AetherFiles Media Server",
+    val lanShareScopeMode: ProtocolScopeMode = ProtocolScopeMode.ALL,
+    val lanSharedFolders: List<ProtocolFolderTarget> = emptyList(),
+    val lanInboxFolder: ProtocolFolderTarget? = null,
+    val lanAutoSealToVault: Boolean = false,
+    val lanAutoAcceptTrustedPeers: Boolean = false
 ) {
     val requiresInitialSetupGate: Boolean
         get() = !onboardingCompleted || acceptedLegalVersion < CURRENT_LEGAL_VERSION || !adAgreementAcknowledged
@@ -156,6 +172,17 @@ class WorkspacePreferencesRepository(private val context: Context) {
         val AD_AGREEMENT_ACKNOWLEDGED = booleanPreferencesKey("ad_agreement_acknowledged")
         val TRUSTED_LAN_PEERS = stringPreferencesKey("trusted_lan_peers")
         val PINNED_FOLDER_ORDER = stringPreferencesKey("pinned_folder_order")
+        val DLNA_SCOPE_MODE = stringPreferencesKey("dlna_scope_mode")
+        val DLNA_SELECTED_FOLDERS = stringPreferencesKey("dlna_selected_folders")
+        val DLNA_ALLOW_VIDEO = booleanPreferencesKey("dlna_allow_video")
+        val DLNA_ALLOW_AUDIO = booleanPreferencesKey("dlna_allow_audio")
+        val DLNA_ALLOW_IMAGES = booleanPreferencesKey("dlna_allow_images")
+        val DLNA_SERVER_NAME = stringPreferencesKey("dlna_server_name")
+        val LAN_SHARE_SCOPE_MODE = stringPreferencesKey("lan_share_scope_mode")
+        val LAN_SHARED_FOLDERS = stringPreferencesKey("lan_shared_folders")
+        val LAN_INBOX_FOLDER = stringPreferencesKey("lan_inbox_folder")
+        val LAN_AUTO_SEAL_TO_VAULT = booleanPreferencesKey("lan_auto_seal_to_vault")
+        val LAN_AUTO_ACCEPT_TRUSTED = booleanPreferencesKey("lan_auto_accept_trusted")
     }
 
     val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
@@ -205,7 +232,24 @@ class WorkspacePreferencesRepository(private val context: Context) {
                 ?.split(',')
                 ?.mapNotNull { it.trim().toLongOrNull() }
                 ?.distinct()
-                ?: emptyList()
+                ?: emptyList(),
+            dlnaScopeMode = prefs[Keys.DLNA_SCOPE_MODE]?.let {
+                runCatching { ProtocolScopeMode.valueOf(it) }.getOrNull()
+            } ?: ProtocolScopeMode.ALL,
+            dlnaSelectedFolders = FolderScopeResolver.decodeTargets(prefs[Keys.DLNA_SELECTED_FOLDERS]),
+            dlnaAllowVideo = prefs[Keys.DLNA_ALLOW_VIDEO] ?: true,
+            dlnaAllowAudio = prefs[Keys.DLNA_ALLOW_AUDIO] ?: true,
+            dlnaAllowImages = prefs[Keys.DLNA_ALLOW_IMAGES] ?: true,
+            dlnaServerName = prefs[Keys.DLNA_SERVER_NAME]?.takeIf { it.isNotBlank() } ?: "AetherFiles Media Server",
+            lanShareScopeMode = prefs[Keys.LAN_SHARE_SCOPE_MODE]?.let {
+                runCatching { ProtocolScopeMode.valueOf(it) }.getOrNull()
+            } ?: ProtocolScopeMode.ALL,
+            lanSharedFolders = FolderScopeResolver.decodeTargets(prefs[Keys.LAN_SHARED_FOLDERS]),
+            lanInboxFolder = prefs[Keys.LAN_INBOX_FOLDER]?.let { raw ->
+                runCatching { prefsJson.decodeFromString<ProtocolFolderTarget>(raw) }.getOrNull()
+            },
+            lanAutoSealToVault = prefs[Keys.LAN_AUTO_SEAL_TO_VAULT] ?: false,
+            lanAutoAcceptTrustedPeers = prefs[Keys.LAN_AUTO_ACCEPT_TRUSTED] ?: false
         )
     }
 
@@ -396,9 +440,61 @@ class WorkspacePreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun renameTrustedLanPeer(fingerprint: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.TRUSTED_LAN_PEERS]?.let { raw ->
+                runCatching { prefsJson.decodeFromString<List<TrustedLanPeer>>(raw) }.getOrNull()
+            } ?: emptyList()
+            val updated = current.map { peer ->
+                if (peer.publicKeyFingerprint == fingerprint) peer.copy(deviceName = clean) else peer
+            }
+            prefs[Keys.TRUSTED_LAN_PEERS] = prefsJson.encodeToString(updated)
+        }
+    }
+
     suspend fun setPinnedFolderOrder(orderedIds: List<Long>) {
         context.dataStore.edit { prefs ->
             prefs[Keys.PINNED_FOLDER_ORDER] = orderedIds.distinct().joinToString(",")
+        }
+    }
+
+    suspend fun updateDlnaConfig(
+        scopeMode: ProtocolScopeMode,
+        selectedFolders: List<ProtocolFolderTarget>,
+        allowVideo: Boolean,
+        allowAudio: Boolean,
+        allowImages: Boolean,
+        serverName: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DLNA_SCOPE_MODE] = scopeMode.name
+            prefs[Keys.DLNA_SELECTED_FOLDERS] = FolderScopeResolver.encodeTargets(selectedFolders)
+            prefs[Keys.DLNA_ALLOW_VIDEO] = allowVideo
+            prefs[Keys.DLNA_ALLOW_AUDIO] = allowAudio
+            prefs[Keys.DLNA_ALLOW_IMAGES] = allowImages
+            prefs[Keys.DLNA_SERVER_NAME] = serverName.trim().ifBlank { "AetherFiles Media Server" }
+        }
+    }
+
+    suspend fun updateLanConfig(
+        shareScopeMode: ProtocolScopeMode,
+        sharedFolders: List<ProtocolFolderTarget>,
+        inboxFolder: ProtocolFolderTarget?,
+        autoSealToVault: Boolean,
+        autoAcceptTrustedPeers: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAN_SHARE_SCOPE_MODE] = shareScopeMode.name
+            prefs[Keys.LAN_SHARED_FOLDERS] = FolderScopeResolver.encodeTargets(sharedFolders)
+            if (inboxFolder == null) {
+                prefs.remove(Keys.LAN_INBOX_FOLDER)
+            } else {
+                prefs[Keys.LAN_INBOX_FOLDER] = prefsJson.encodeToString(inboxFolder)
+            }
+            prefs[Keys.LAN_AUTO_SEAL_TO_VAULT] = autoSealToVault
+            prefs[Keys.LAN_AUTO_ACCEPT_TRUSTED] = autoAcceptTrustedPeers
         }
     }
 }

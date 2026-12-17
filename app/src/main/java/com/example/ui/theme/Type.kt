@@ -22,6 +22,7 @@ val InterFamily = FontFamily(
     Font(R.font.inter, FontWeight.Bold)
 )
 
+/** Expressive Crystal Material 3 typography scale pairing `Plus Jakarta Sans` headings with `Inter` body text. */
 val AppTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = PlusJakartaSansFamily,

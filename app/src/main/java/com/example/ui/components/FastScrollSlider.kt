@@ -50,6 +50,9 @@ import com.example.ui.theme.crystalFloatingChrome
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/**
+ * Tactile vertical fast-scroll rail with floating Liquid Glass bubble indicator for [LazyListState].
+ */
 @Composable
 fun ListFastScrollSlider(
     listState: LazyListState,

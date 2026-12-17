@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,67 +38,29 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.network.CloudProvider
 import com.example.ui.components.PrimaryCtaButton
-import com.example.ui.theme.LocalLiquidGlass
 
-private data class CloudTutorialSpec(
+private data class RemoteTutorialSpec(
     val title: String,
     val endpointSummary: String,
     val steps: List<String>,
     val syncTip: String
 )
 
-private fun tutorialSpecFor(provider: CloudProvider): CloudTutorialSpec {
+private fun tutorialSpecFor(provider: CloudProvider): RemoteTutorialSpec {
     return when (provider) {
-        CloudProvider.GOOGLE_DRIVE -> CloudTutorialSpec(
-            title = "Google Drive OAuth Token Guide",
-            endpointSummary = "Endpoint: https://www.googleapis.com/drive/v3",
-            steps = listOf(
-                "1. Open Google OAuth 2.0 Playground (developers.google.com/oauthplayground) or your Google Cloud Console project.",
-                "2. Under Drive API v3, select the scope https://www.googleapis.com/auth/drive (or drive.readonly for browse/download only).",
-                "3. Click Authorize APIs and sign in with your Google account.",
-                "4. Click Exchange authorization code for tokens and copy the Access token (begins with ya29.).",
-                "5. Paste that token into OAuth Bearer Token here. Short-lived tokens expire after ~1 hour and can be refreshed anytime."
-            ),
-            syncTip = "Uploads and remote listings save downloaded items to Workspace/CloudDownloads and support periodic 15-minute WorkManager sync."
-        )
-
-        CloudProvider.ONEDRIVE -> CloudTutorialSpec(
-            title = "Microsoft OneDrive OAuth Token Guide",
-            endpointSummary = "Endpoint: https://graph.microsoft.com/v1.0",
-            steps = listOf(
-                "1. Open Microsoft Graph Explorer (developer.microsoft.com/graph/graph-explorer) and sign in with your Microsoft account.",
-                "2. Click Modify permissions and consent to Files.ReadWrite (or Files.Read for read-only).",
-                "3. Open the Access token tab in the request panel and copy the bearer token string.",
-                "4. Paste it into OAuth Bearer Token when adding OneDrive (or issue a token via an Azure App Registration)."
-            ),
-            syncTip = "Your token is encrypted locally with Android Keystore AES-256 before being stored for background sync."
-        )
-
-        CloudProvider.ICLOUD -> CloudTutorialSpec(
-            title = "iCloud Drive WebDAV Bridge Guide",
-            endpointSummary = "Endpoint: Your personal HTTPS WebDAV bridge URL",
-            steps = listOf(
-                "1. Apple does not expose a direct public WebDAV API URL for iCloud Drive; point Endpoint URL to your self-hosted iCloud WebDAV bridge or NAS gateway.",
-                "2. Visit account.apple.com -> Sign-In and Security -> App-Specific Passwords.",
-                "3. Generate a dedicated App-Specific Password labeled AetherFiles (never enter your primary Apple ID password).",
-                "4. Enter your Apple ID email in Username and paste the App-Specific Password into Password / Token."
-            ),
-            syncTip = "Always use HTTPS for remote bridges so directory PROPFIND listings and downloads stay encrypted in transit."
-        )
-
-        CloudProvider.WEBDAV -> CloudTutorialSpec(
+        CloudProvider.WEBDAV -> RemoteTutorialSpec(
             title = "WebDAV (Nextcloud / ownCloud / NAS) Guide",
             endpointSummary = "Endpoint: https://your-host/remote.php/dav/files/<user>",
             steps = listOf(
                 "1. In Nextcloud or ownCloud, open Files -> Settings (bottom-left) and copy your personal WebDAV URL.",
-                "2. For Synology/NAS, enable WebDAV HTTPS (typically port 5006 or 443) and use your share root URL.",
-                "3. In Nextcloud Security -> Devices & sessions, create an App Password for AetherFiles.",
-                "4. Fill Host/Endpoint URL, Username, and the App Password."
+                "2. For Synology or TrueNAS, enable WebDAV HTTPS (typically port 5006 or 443) and use your share root URL.",
+                "3. Generate a dedicated App Password (recommended) instead of your primary account password.",
+                "4. Fill Endpoint URL, Username, Port, and Password / App Password."
             ),
             syncTip = "Enable persistent background sync to automatically pull updates during WorkManager periodic runs or tap Sync anytime."
         )
 
-        CloudProvider.SFTP -> CloudTutorialSpec(
+        CloudProvider.SFTP -> RemoteTutorialSpec(
             title = "SFTP (SSH Server / NAS / VPS) Guide",
             endpointSummary = "Host: sftp.example.com or LAN IP / Port: 22",
             steps = listOf(
@@ -112,19 +73,22 @@ private fun tutorialSpecFor(provider: CloudProvider): CloudTutorialSpec {
     }
 }
 
+/**
+ * Interactive setup guide dialog explaining SFTP and WebDAV server configuration,
+ * Android Keystore credential sealing, optional `.aethervault` E2EE, and WorkManager sync.
+ */
 @Composable
 fun CloudSyncTutorialDialog(
     initialProvider: CloudProvider? = null,
     onDismiss: () -> Unit
 ) {
     var selectedProvider by remember(initialProvider) {
-        mutableStateOf(initialProvider ?: CloudProvider.GOOGLE_DRIVE)
+        mutableStateOf(initialProvider ?: CloudProvider.WEBDAV)
     }
     var showSyncOverview by remember(initialProvider) {
         mutableStateOf(initialProvider == null)
     }
     val spec = tutorialSpecFor(selectedProvider)
-    val glass = LocalLiquidGlass.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -136,7 +100,7 @@ fun CloudSyncTutorialDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Filled.HelpOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Cloud Sync & Token Guide", style = MaterialTheme.typography.titleLarge)
+                Text("SFTP & WebDAV Sync Guide", style = MaterialTheme.typography.titleLarge)
             }
         },
         text = {
@@ -181,16 +145,16 @@ fun CloudSyncTutorialDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "How Cloud Sync Works",
+                            text = "How Remote Sync Works",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "1. Tap Add to choose Google Drive, OneDrive, iCloud WebDAV, SFTP, or WebDAV.",
+                            text = "1. Tap Add to configure an SFTP (SSH) or WebDAV server mount.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            text = "2. Tokens and passwords are encrypted via hardware-backed AES-256 Keystore before saving.",
+                            text = "2. Credentials are sealed locally via hardware-backed AES-256 Keystore before saving.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
@@ -203,7 +167,7 @@ fun CloudSyncTutorialDialog(
                         )
                     }
                     Text(
-                        text = "Select a provider chip above for exact OAuth token and password steps.",
+                        text = "Select SFTP or WEBDAV above for exact endpoint and authentication steps.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -261,16 +225,16 @@ fun CloudSyncTutorialDialog(
     )
 }
 
+/**
+ * Compact inline setup hint displayed inside the Add Mount dialog with a shortcut to [CloudSyncTutorialDialog].
+ */
 @Composable
 fun InlineProviderTokenHint(
     provider: CloudProvider,
     onOpenFullGuide: () -> Unit
 ) {
     val summary = when (provider) {
-        CloudProvider.GOOGLE_DRIVE -> "Use an OAuth 2.0 Bearer Token (ya29...) from Google OAuth Playground or Cloud Console."
-        CloudProvider.ONEDRIVE -> "Use a Microsoft Graph OAuth Bearer Token (Files.ReadWrite) from Graph Explorer."
-        CloudProvider.ICLOUD -> "Point to your HTTPS WebDAV bridge and use an Apple App-Specific Password."
-        CloudProvider.WEBDAV -> "Use your Nextcloud/NAS WebDAV endpoint + an App Password."
+        CloudProvider.WEBDAV -> "Use your Nextcloud, ownCloud, or NAS HTTPS WebDAV endpoint + App Password."
         CloudProvider.SFTP -> "Enter hostname/IP (port 22), SSH username, and SSH password."
     }
     Column(
@@ -293,7 +257,7 @@ fun InlineProviderTokenHint(
         ) {
             Icon(Icons.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
-            Text("How to get ${provider.label} token", style = MaterialTheme.typography.labelSmall)
+            Text("How to configure ${provider.label}", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

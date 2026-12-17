@@ -26,9 +26,16 @@ import com.example.data.mime.ApkMetadata
 import com.example.data.mime.ApkMetadataHelper
 import com.example.data.mime.FileCategory
 import com.example.data.prefs.CustomColorSlot
+import com.example.data.prefs.FolderScopeResolver
+import com.example.data.prefs.FolderTargetKind
 import com.example.data.prefs.HomeScreenSnapshot
 import com.example.data.prefs.HomeScreenSnapshotCache
+import com.example.data.prefs.ProtocolFolderTarget
+import com.example.data.prefs.ProtocolScopeMode
+import com.example.data.prefs.SshAuthMode
 import com.example.data.prefs.SwipeGestureAction
+import com.example.data.prefs.SyncConflictPolicy
+import com.example.data.prefs.SyncDirection
 import com.example.data.prefs.TrustedLanPeer
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
@@ -46,13 +53,18 @@ import com.example.data.repo.StorageVolumeInfo
 import com.example.network.CloudProvider
 import com.example.network.DlnaMediaService
 import com.example.network.DlnaServerStatus
+import com.example.network.GeneratedSshKey
 import com.example.network.LanQrPayload
 import com.example.network.LanSendItem
 import com.example.network.LanTransferState
 import com.example.network.RemoteEntry
+import com.example.network.RemoteEntryDetails
+import com.example.network.SshKeyManager
+import com.example.network.SshKeyType
 import com.example.security.AetherFileFormat
 import com.example.security.CryptoManager
 import com.example.sync.CloudSyncWorker
+import com.example.sync.TwoWaySyncEngine
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.GlassIntensity
 import com.example.ui.theme.ThemeMode
@@ -163,7 +175,7 @@ data class BatchSharePayload(
  * Coordinates instant cold-start rendering via [HomeScreenSnapshotCache], two-phase storage
  * indexing (`rescanHomescreenDiff` followed by throttled `passiveScanRemainingStorage`),
  * paginated Room queries, batch file operations & sharing, Vault/Decoy session lifecycle,
- * APK metadata inspection/installation, cloud mounts, and plug-and-play LAN E2EE transfers.
+ * APK metadata inspection/installation, SFTP/WebDAV mounts, and plug-and-play LAN E2EE transfers.
  */
 class AetherViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AetherFilesApp
@@ -259,6 +271,8 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingDekJob: Job? = null
     private var autoLockJob: Job? = null
     private var backgroundedAtMs: Long = 0L
+    @Volatile
+    private var suppressBackgroundLockUntilMs: Long = 0L
 
     private val _shareSheetTarget = MutableStateFlow<FileWithTags?>(null)
     val shareSheetTarget: StateFlow<FileWithTags?> = _shareSheetTarget.asStateFlow()
@@ -282,6 +296,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     val previewSiblings: StateFlow<List<FileWithTags>> = _previewSiblings.asStateFlow()
 
     private var previewLoadJob: Job? = null
+    private var widgetRefreshJob: Job? = null
 
     private val _pageMultiplier = MutableStateFlow(1)
 
@@ -296,6 +311,15 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _remoteEntries = MutableStateFlow<List<RemoteEntry>>(emptyList())
     val remoteEntries: StateFlow<List<RemoteEntry>> = _remoteEntries.asStateFlow()
+
+    private val _remoteSubPath = MutableStateFlow("")
+    val remoteSubPath: StateFlow<String> = _remoteSubPath.asStateFlow()
+
+    private val _inspectedRemoteDetails = MutableStateFlow<RemoteEntryDetails?>(null)
+    val inspectedRemoteDetails: StateFlow<RemoteEntryDetails?> = _inspectedRemoteDetails.asStateFlow()
+
+    private val _generatedSshKey = MutableStateFlow<GeneratedSshKey?>(null)
+    val generatedSshKey: StateFlow<GeneratedSshKey?> = _generatedSshKey.asStateFlow()
 
     private val _isRemoteLoading = MutableStateFlow(false)
     val isRemoteLoading: StateFlow<Boolean> = _isRemoteLoading.asStateFlow()
@@ -376,6 +400,39 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     val lanState: StateFlow<LanTransferState> = lanManager.state
     val dlnaStatus: StateFlow<DlnaServerStatus> = DlnaMediaService.status
+
+    val candidateScopeFolders: StateFlow<List<ProtocolFolderTarget>> = combine(
+        customFolders,
+        mountedRoots
+    ) { folders, mounts ->
+        repo.listCandidateScopeFolders(folders, mounts)
+    }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val lanScopedFiles: StateFlow<List<FileWithTags>> = combine(
+        dao.observeAllFilesWithTags(includeHidden = false),
+        preferences.map { it.lanShareScopeMode to it.lanSharedFolders }.distinctUntilChanged()
+    ) { allWithTags, (scopeMode, targets) ->
+        Triple(allWithTags, scopeMode, targets)
+    }.map { (allWithTags, scopeMode, targets) ->
+        if (scopeMode == ProtocolScopeMode.ALL) {
+            allWithTags.filter { !it.file.isEncrypted }
+        } else {
+            val refs = dao.getAllCustomFolderItemRefsSnapshot()
+                .groupBy({ it.folderId }, { it.uriString })
+                .mapValues { it.value.toSet() }
+            val allowedUris = FolderScopeResolver.filterByScope(
+                candidates = allWithTags.map { it.file },
+                mode = scopeMode,
+                targets = targets,
+                customFolderMemberUris = refs,
+                excludeEncrypted = true
+            ).map { it.uriString }.toSet()
+            allWithTags.filter { it.file.uriString in allowedUris }
+        }
+    }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val adsConsentState: StateFlow<AdsConsentUiState> = app.adMobCoordinator.uiState
     val dashboardNativeAd: StateFlow<NativeAd?> = app.adMobCoordinator.dashboardNativeAd
@@ -507,6 +564,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     init {
+        app.activeRealVaultDekProvider = {
+            if (_vaultSessionScope.value == VaultSessionScope.REAL) activeVaultDek else null
+        }
         lanManager.onFilesReceivedListener = {
             viewModelScope.launch {
                 repo.rescanAllSources()
@@ -569,7 +629,10 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             prefsRepo.preferences.collect { pref ->
                 _isPreferencesLoaded.value = true
-                lanManager.updateTrustedFingerprints(pref.trustedLanPeers.map { it.publicKeyFingerprint }.toSet())
+                lanManager.updateTrustedFingerprints(
+                    fingerprints = pref.trustedLanPeers.map { it.publicKeyFingerprint }.toSet(),
+                    autoAcceptTrusted = pref.lanAutoAcceptTrustedPeers
+                )
                 if (!pref.isVaultAuthRequired) {
                     _isVaultUnlocked.value = true
                     _vaultSessionScope.value = VaultSessionScope.REAL
@@ -1292,6 +1355,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     fun reorderCustomFolders(orderedIds: List<Long>) {
         viewModelScope.launch {
             prefsRepo.setPinnedFolderOrder(orderedIds)
+            scheduleWidgetRefresh()
         }
     }
 
@@ -1706,6 +1770,82 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         repo.clearDecryptedPreviews()
     }
 
+    /**
+     * Resolves a file deep-linked from the Glance home-screen widget and dispatches the
+     * requested action (`preview`, `rename`, `share`, `encrypt`, `decrypt`) while enforcing
+     * Vault authentication whenever encrypted items are protected.
+     */
+    fun handleWidgetFileIntent(
+        uriString: String,
+        action: String?,
+        onNavigateToTab: (String) -> Unit,
+        onRequestRename: (String, String) -> Unit,
+        onRequestVaultDecrypt: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val item = resolveWidgetFileItem(uriString)
+            if (item == null) {
+                _statusBanner.value = "Selected file is no longer available"
+                scheduleWidgetRefresh(delayMs = 0L)
+                return@launch
+            }
+            val currentPrefs = preferences.value
+            val normalizedAction = action?.lowercase()?.ifBlank { "preview" } ?: "preview"
+            if (item.file.isEncrypted) {
+                onNavigateToTab("vault")
+                val locked = currentPrefs.isVaultAuthRequired && !_isVaultUnlocked.value
+                if (normalizedAction == "decrypt") {
+                    if (currentPrefs.isVaultAuthRequired) {
+                        onRequestVaultDecrypt(item.file.uriString)
+                    } else {
+                        decryptVaultItemToWorkspace(item.file.uriString)
+                    }
+                    return@launch
+                }
+                if (locked) {
+                    _statusBanner.value = "Unlock Vault to access ${item.file.displayName}"
+                    return@launch
+                }
+                val siblings = vaultFiles.value.ifEmpty { listOf(item) }
+                when (normalizedAction) {
+                    "rename" -> {
+                        openPreview(item, siblings)
+                        onRequestRename(item.file.uriString, item.file.displayName)
+                    }
+                    "share" -> {
+                        openPreview(item, siblings)
+                        requestShareItem(item)
+                    }
+                    else -> openPreview(item, siblings)
+                }
+            } else {
+                onNavigateToTab("files")
+                val siblings = activeFolderFiles.value.ifEmpty { filteredFiles.value }.ifEmpty { listOf(item) }
+                when (normalizedAction) {
+                    "rename" -> {
+                        openPreview(item, siblings)
+                        onRequestRename(item.file.uriString, item.file.displayName)
+                    }
+                    "share" -> {
+                        openPreview(item, siblings)
+                        requestShareItem(item)
+                    }
+                    "encrypt" -> encryptSingleFile(item.file.uriString)
+                    else -> handleFileOrVaultTap(item, siblings)
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveWidgetFileItem(uriString: String): FileWithTags? {
+        val resolved = resolveSingleItemForShare(uriString) ?: return null
+        if (resolved.tags.isNotEmpty()) return resolved
+        val dbWithTags = withContext(Dispatchers.IO) {
+            dao.getFilesWithTagsByUris(listOf(resolved.file.uriString)).firstOrNull()
+        }
+        return dbWithTags ?: resolved
+    }
+
     // I/O Benchmark & Fragmentation
     fun runIoBenchmark() {
         if (_isBenchmarkRunning.value) return
@@ -1744,8 +1884,24 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun suppressNextBackgroundLock(durationMs: Long = 30_000L) {
+        suppressBackgroundLockUntilMs = System.currentTimeMillis() + durationMs
+    }
+
+    fun onScreenTurnedOff() {
+        suppressBackgroundLockUntilMs = 0L
+        backgroundedAtMs = 0L
+        if (preferences.value.isVaultAuthRequired) {
+            lockVault()
+        }
+    }
+
     fun onAppBackgrounded() {
-        backgroundedAtMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        if (now <= suppressBackgroundLockUntilMs) {
+            return
+        }
+        backgroundedAtMs = now
         val pref = preferences.value
         if (pref.isVaultAuthRequired && pref.vaultAutoLockSeconds == 0) {
             lockVault()
@@ -1754,11 +1910,18 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onAppResumed() {
         refreshPermissionState()
+        val now = System.currentTimeMillis()
+        val wasSuppressed = now <= suppressBackgroundLockUntilMs
+        suppressBackgroundLockUntilMs = 0L
         val pref = preferences.value
         val bgAt = backgroundedAtMs
         backgroundedAtMs = 0L
+        if (wasSuppressed && bgAt == 0L) {
+            notifyVaultInteraction()
+            return
+        }
         if (_isVaultUnlocked.value && pref.isVaultAuthRequired && bgAt > 0L) {
-            val elapsedMs = System.currentTimeMillis() - bgAt
+            val elapsedMs = now - bgAt
             if (elapsedMs >= pref.vaultAutoLockSeconds * 1000L) {
                 lockVault()
             } else {
@@ -1779,11 +1942,18 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         _isVaultUnlocked.value = true
         pendingDekJob?.cancel()
         pendingDekJob = viewModelScope.launch(Dispatchers.IO) {
-            activeVaultDek = if (pref.realDekKeystoreWrapped.isNotBlank()) {
+            val resolvedKey = if (pref.realDekKeystoreWrapped.isNotBlank()) {
                 CryptoManager.unwrapDekWithMasterKey(pref.realDekKeystoreWrapped)
                     ?.let { CryptoManager.dekToSecretKey(it) }
             } else {
                 null
+            }
+            activeVaultDek = resolvedKey
+            if (resolvedKey != null) {
+                val promoted = repo.promotePendingVaultEntries(resolvedKey)
+                if (promoted > 0) {
+                    _statusBanner.value = "Sealed $promoted staged LAN file(s) into PIN Vault"
+                }
             }
         }
         notifyVaultInteraction()
@@ -1801,14 +1971,19 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     null
                 }
-                if (unwrapped != null) {
-                    activeVaultDek = CryptoManager.dekToSecretKey(unwrapped)
+                val resolvedKey = if (unwrapped != null) {
+                    CryptoManager.dekToSecretKey(unwrapped)
                 } else {
                     // Seamless one-time upgrade of legacy PIN-only Vault to PIN-wrapped DEK
                     val newRaw = prefsRepo.setVaultPinAndWrapDek(pin, existingRawDek = null)
                     val newKey = CryptoManager.dekToSecretKey(newRaw)
                     repo.migrateVaultFilesToKey(VaultSessionScope.REAL.sourceId, oldDek = null, newDek = newKey)
-                    activeVaultDek = newKey
+                    newKey
+                }
+                activeVaultDek = resolvedKey
+                val promoted = repo.promotePendingVaultEntries(resolvedKey)
+                if (promoted > 0) {
+                    _statusBanner.value = "Sealed $promoted staged LAN file(s) into PIN Vault"
                 }
             }
             notifyVaultInteraction()
@@ -1834,6 +2009,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         if (preferences.value.isVaultAuthRequired) {
             _isVaultUnlocked.value = false
             _vaultSessionScope.value = VaultSessionScope.LOCKED
+            activeVaultDek?.let { key -> runCatching { key.destroy() } }
             activeVaultDek = null
         }
         if (_previewState.value?.file?.file?.isEncrypted == true) {
@@ -2047,11 +2223,12 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun browseCloudConnection(conn: CloudConnectionEntity) {
+    fun browseCloudConnection(conn: CloudConnectionEntity, subPath: String = "") {
         viewModelScope.launch {
             _activeRemoteConn.value = conn
+            _remoteSubPath.value = subPath.trim('/')
             _isRemoteLoading.value = true
-            val res = remoteService.testAndList(conn)
+            val res = remoteService.testAndList(conn, subPath)
             _isRemoteLoading.value = false
             res.onSuccess { entries ->
                 _remoteEntries.value = entries
@@ -2071,9 +2248,255 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun browseCloudSubfolder(entry: RemoteEntry) {
+        val conn = _activeRemoteConn.value ?: return
+        if (!entry.isDirectory) return
+        val current = _remoteSubPath.value.trim('/')
+        val next = if (current.isEmpty()) entry.name else "$current/${entry.name}"
+        browseCloudConnection(conn, next)
+    }
+
+    fun navigateUpRemote() {
+        val conn = _activeRemoteConn.value ?: return
+        val current = _remoteSubPath.value.trim('/')
+        if (current.isEmpty()) return
+        val parent = current.substringBeforeLast('/', "")
+        browseCloudConnection(conn, parent)
+    }
+
+    fun createRemoteSubfolder(folderName: String) {
+        val conn = _activeRemoteConn.value ?: return
+        viewModelScope.launch {
+            _isRemoteLoading.value = true
+            val res = remoteService.createRemoteDirectory(conn, _remoteSubPath.value, folderName)
+            res.onSuccess {
+                _statusBanner.value = "Created folder '$folderName' on ${conn.displayName}"
+                browseCloudConnection(conn, _remoteSubPath.value)
+            }.onFailure { err ->
+                _isRemoteLoading.value = false
+                _statusBanner.value = "Failed creating remote folder: ${err.message}"
+            }
+        }
+    }
+
+    fun inspectRemoteEntry(entry: RemoteEntry) {
+        val conn = _activeRemoteConn.value ?: return
+        viewModelScope.launch {
+            _isRemoteLoading.value = true
+            val res = remoteService.inspectRemoteEntry(conn, entry)
+            _isRemoteLoading.value = false
+            res.onSuccess { details ->
+                _inspectedRemoteDetails.value = details
+            }.onFailure { err ->
+                _statusBanner.value = "Inspect failed: ${err.message}"
+            }
+        }
+    }
+
+    fun dismissRemoteDetails() {
+        _inspectedRemoteDetails.value = null
+    }
+
+    fun generateSshKeyPair(type: SshKeyType, comment: String = "aetherfiles@android") {
+        viewModelScope.launch(Dispatchers.Default) {
+            val key = runCatching { SshKeyManager.generateSshKeyPair(type, comment) }
+                .onFailure { _statusBanner.value = "SSH key generation failed: ${it.message}" }
+                .getOrNull()
+            _generatedSshKey.value = key
+        }
+    }
+
+    fun clearGeneratedSshKey() {
+        _generatedSshKey.value = null
+    }
+
+    fun saveConnectionSshKey(
+        conn: CloudConnectionEntity,
+        authMode: SshAuthMode,
+        privateKeyPem: String,
+        passphrase: String?
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (authMode == SshAuthMode.PASSWORD) {
+                dao.updateCloudConnection(
+                    conn.copy(
+                        authMode = SshAuthMode.PASSWORD.name,
+                        encryptedSshPrivateKey = "",
+                        sshPublicKeyFingerprint = "",
+                        statusMessage = "Password auth configured"
+                    )
+                )
+                _statusBanner.value = "Switched ${conn.displayName} to password authentication"
+                return@launch
+            }
+            val cleanPem = privateKeyPem.trim()
+            if (cleanPem.isBlank() && conn.encryptedSshPrivateKey.isNotBlank()) {
+                val nextSecret = if (!passphrase.isNullOrBlank()) {
+                    CryptoManager.encryptString(passphrase)
+                } else {
+                    conn.encryptedSecret
+                }
+                dao.updateCloudConnection(
+                    conn.copy(
+                        authMode = SshAuthMode.SSH_KEY.name,
+                        encryptedSecret = nextSecret,
+                        statusMessage = "SSH Key auth active"
+                    )
+                )
+                _statusBanner.value = "Updated SSH key settings for ${conn.displayName}"
+                return@launch
+            }
+            val validation = SshKeyManager.validateAndInspectPrivateKey(cleanPem, passphrase)
+            validation.onSuccess { fp ->
+                val encKey = CryptoManager.encryptString(cleanPem)
+                val encPass = if (passphrase.isNullOrBlank()) "" else CryptoManager.encryptString(passphrase)
+                dao.updateCloudConnection(
+                    conn.copy(
+                        authMode = SshAuthMode.SSH_KEY.name,
+                        encryptedSshPrivateKey = encKey,
+                        sshPublicKeyFingerprint = fp,
+                        encryptedSecret = encPass,
+                        statusMessage = "SSH Key ready ($fp)"
+                    )
+                )
+                _generatedSshKey.value = null
+                _statusBanner.value = "SSH key sealed in Keystore for ${conn.displayName}"
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Invalid SSH private key"
+            }
+        }
+    }
+
+    fun updateConnectionSyncAndScope(
+        conn: CloudConnectionEntity,
+        direction: SyncDirection,
+        conflictPolicy: SyncConflictPolicy,
+        scopeMode: ProtocolScopeMode,
+        scopedFolders: List<ProtocolFolderTarget>,
+        backupVaultEnabled: Boolean,
+        e2eePassphraseOpt: String? = null
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val nextPass = when {
+                e2eePassphraseOpt == null -> conn.encryptedCloudPassphrase
+                e2eePassphraseOpt.isBlank() -> ""
+                else -> CryptoManager.encryptString(e2eePassphraseOpt)
+            }
+            if (backupVaultEnabled && nextPass.isBlank()) {
+                _statusBanner.value = "Set an E2EE passphrase before enabling Vault backup"
+                return@launch
+            }
+            dao.updateCloudConnection(
+                conn.copy(
+                    syncDirection = direction.name,
+                    conflictPolicy = conflictPolicy.name,
+                    scopeMode = scopeMode.name,
+                    scopedFoldersJson = FolderScopeResolver.encodeTargets(scopedFolders),
+                    backupVaultEnabled = backupVaultEnabled,
+                    encryptedCloudPassphrase = nextPass,
+                    statusMessage = "${direction.label} • ${scopeMode.label}"
+                )
+            )
+            _statusBanner.value = "Updated sync rules for ${conn.displayName}"
+        }
+    }
+
+    fun syncConnectionNow(conn: CloudConnectionEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val engine = TwoWaySyncEngine(
+                context = app,
+                database = app.database,
+                prefsRepo = prefsRepo,
+                remoteService = remoteService,
+                fileRepo = repo,
+                activeVaultDekProvider = app.activeRealVaultDekProvider
+            )
+            _statusBanner.value = "Syncing ${conn.displayName}..."
+            val res = engine.syncConnection(conn)
+            res.onSuccess { summary ->
+                dao.updateCloudConnection(
+                    conn.copy(
+                        lastSyncedAt = System.currentTimeMillis(),
+                        statusMessage = summary.formatStatus()
+                    )
+                )
+                refreshWidget()
+                _statusBanner.value = "${conn.displayName}: ${summary.formatStatus()}"
+            }.onFailure { err ->
+                dao.updateCloudConnection(
+                    conn.copy(statusMessage = "Sync failed: ${err.message?.take(60) ?: "Error"}")
+                )
+                _statusBanner.value = "Sync failed: ${err.message}"
+            }
+        }
+    }
+
+    fun updateDlnaConfig(
+        scopeMode: ProtocolScopeMode,
+        selectedFolders: List<ProtocolFolderTarget>,
+        allowVideo: Boolean,
+        allowAudio: Boolean,
+        allowImages: Boolean,
+        serverName: String
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateDlnaConfig(
+                scopeMode = scopeMode,
+                selectedFolders = selectedFolders,
+                allowVideo = allowVideo,
+                allowAudio = allowAudio,
+                allowImages = allowImages,
+                serverName = serverName
+            )
+            DlnaMediaService.refreshIfRunning(app)
+            _statusBanner.value = "DLNA sharing rules updated"
+        }
+    }
+
+    fun updateLanConfig(
+        shareScopeMode: ProtocolScopeMode,
+        sharedFolders: List<ProtocolFolderTarget>,
+        inboxFolder: ProtocolFolderTarget?,
+        autoSealToVault: Boolean,
+        autoAcceptTrustedPeers: Boolean
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateLanConfig(
+                shareScopeMode = shareScopeMode,
+                sharedFolders = sharedFolders,
+                inboxFolder = inboxFolder,
+                autoSealToVault = autoSealToVault,
+                autoAcceptTrustedPeers = autoAcceptTrustedPeers
+            )
+            _statusBanner.value = "LAN sharing & inbox preferences updated"
+        }
+    }
+
+    fun renameTrustedLanPeer(fingerprint: String, newName: String) {
+        viewModelScope.launch {
+            prefsRepo.renameTrustedLanPeer(fingerprint, newName)
+        }
+    }
+
+    suspend fun registerScopedSafTarget(treeUri: Uri): ProtocolFolderTarget? {
+        return withContext(Dispatchers.IO) {
+            repo.takePersistableSafReadWrite(treeUri)
+            val doc = androidx.documentfile.provider.DocumentFile.fromTreeUri(app, treeUri) ?: return@withContext null
+            val label = doc.name?.takeIf { it.isNotBlank() } ?: "External Folder"
+            repo.mountSafTree(treeUri)
+            ProtocolFolderTarget(
+                id = "saf:$treeUri",
+                kind = FolderTargetKind.SAF_TREE,
+                pathOrUri = treeUri.toString(),
+                label = "SAF: $label"
+            )
+        }
+    }
+
     fun closeRemoteBrowser() {
         _activeRemoteConn.value = null
         _remoteEntries.value = emptyList()
+        _remoteSubPath.value = ""
     }
 
     fun downloadRemoteEntry(entry: RemoteEntry) {
@@ -2217,9 +2640,10 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Enqueues an immediate one-shot [CloudSyncWorker] run across auto-sync SFTP/WebDAV mounts. */
     fun triggerBackgroundSyncNow() {
         CloudSyncWorker.triggerImmediateSync(app)
-        _statusBanner.value = "Background cloud sync queued"
+        _statusBanner.value = "Background SFTP / WebDAV sync queued"
     }
 
     // LAN E2EE & DLNA
@@ -2336,18 +2760,36 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // Preferences & Workspace Customization
-    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefsRepo.setThemeMode(mode) }
-    fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch { prefsRepo.setAccentPreset(preset) }
-    fun setGlassIntensity(intensity: GlassIntensity) = viewModelScope.launch { prefsRepo.setGlassIntensity(intensity) }
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch {
+        prefsRepo.setThemeMode(mode)
+        scheduleWidgetRefresh()
+    }
+
+    fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch {
+        prefsRepo.setAccentPreset(preset)
+        scheduleWidgetRefresh()
+    }
+
+    fun setGlassIntensity(intensity: GlassIntensity) = viewModelScope.launch {
+        prefsRepo.setGlassIntensity(intensity)
+        scheduleWidgetRefresh()
+    }
+
     fun setLayoutMode(mode: WorkspaceLayoutMode) = viewModelScope.launch { prefsRepo.setLayoutMode(mode) }
     fun setItemsPerPage(count: Int) = viewModelScope.launch {
         prefsRepo.setItemsPerPage(count)
         _pageMultiplier.value = 1
     }
+
     fun setCustomColor(slot: CustomColorSlot, argb: Long?) = viewModelScope.launch {
         prefsRepo.setCustomColor(slot, argb)
+        scheduleWidgetRefresh(delayMs = 240L)
     }
-    fun resetCustomColors() = viewModelScope.launch { prefsRepo.resetCustomColors() }
+
+    fun resetCustomColors() = viewModelScope.launch {
+        prefsRepo.resetCustomColors()
+        scheduleWidgetRefresh()
+    }
     fun setShowHiddenFiles(show: Boolean) = viewModelScope.launch {
         prefsRepo.setShowHiddenFiles(show)
         refreshActiveDirectoryIfOpen()
@@ -2389,11 +2831,22 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        app.activeRealVaultDekProvider = null
         app.adMobCoordinator.clearCachedAds()
     }
 
+    private fun scheduleWidgetRefresh(delayMs: Long = 160L) {
+        widgetRefreshJob?.cancel()
+        widgetRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+            if (delayMs > 0L) delay(delayMs)
+            refreshWidget()
+        }
+    }
+
     private suspend fun refreshWidget() {
-        runCatching { AetherWidget().updateAll(app) }
+        withContext(Dispatchers.IO) {
+            runCatching { AetherWidget().updateAll(app) }
+        }
     }
 }
 

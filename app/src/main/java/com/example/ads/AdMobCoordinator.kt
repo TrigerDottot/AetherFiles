@@ -63,15 +63,15 @@ class AdMobCoordinator(context: Context) {
     val nativeUnitId: String = BuildConfig.ADMOB_NATIVE_UNIT_ID.ifBlank { TEST_NATIVE_UNIT_ID }
     val isUsingTestIds: Boolean = appId == TEST_APP_ID
 
-    private val consentInformation: ConsentInformation =
+    private val consentInformation: ConsentInformation by lazy {
         UserMessagingPlatform.getConsentInformation(appContext)
+    }
 
     private val _uiState = MutableStateFlow(
         AdsConsentUiState(
-            canRequestAds = consentInformation.canRequestAds(),
+            canRequestAds = false,
             isMobileAdsInitialized = false,
-            isPrivacyOptionsRequired = consentInformation.privacyOptionsRequirementStatus ==
-                ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED,
+            isPrivacyOptionsRequired = false,
             isUsingTestIds = isUsingTestIds,
             consentStatusLabel = if (isUsingTestIds) "Test ads active" else "Checking privacy consent..."
         )
@@ -87,12 +87,6 @@ class AdMobCoordinator(context: Context) {
     private var dashboardLoading = false
     private var connectLoading = false
     private val webViewCacheLock = Any()
-
-    init {
-        bgScope.launch {
-            ensureWebViewCacheDirectories()
-        }
-    }
 
     private fun ensureWebViewCacheDirectories() {
         synchronized(webViewCacheLock) {
@@ -126,11 +120,24 @@ class AdMobCoordinator(context: Context) {
         if (!isConsentGatherInFlight.compareAndSet(false, true)) return
         bgScope.launch { ensureWebViewCacheDirectories() }
 
+        val info = consentInformation
+        val cachedAllowed = info.canRequestAds()
+        val cachedPrivacyReq = info.privacyOptionsRequirementStatus ==
+            ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+        if (cachedAllowed || cachedPrivacyReq) {
+            _uiState.update {
+                it.copy(
+                    canRequestAds = cachedAllowed || isUsingTestIds,
+                    isPrivacyOptionsRequired = cachedPrivacyReq
+                )
+            }
+        }
+
         val params = ConsentRequestParameters.Builder()
             .setTagForUnderAgeOfConsent(false)
             .build()
 
-        consentInformation.requestConsentInfoUpdate(
+        info.requestConsentInfoUpdate(
             activity,
             params,
             {

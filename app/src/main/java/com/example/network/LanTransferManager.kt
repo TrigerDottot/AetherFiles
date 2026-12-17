@@ -8,6 +8,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Base64
 import com.example.data.db.AetherDao
+import com.example.data.db.LanResumeCheckpointEntity
 import com.example.data.db.TransferRecordEntity
 import com.example.security.CryptoManager
 import kotlinx.coroutines.CompletableDeferred
@@ -25,6 +26,9 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -36,6 +40,7 @@ import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
+import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 data class LanPeer(
@@ -108,13 +113,11 @@ private fun defaultDeviceLabel(): String {
 /**
  * Plug-and-play End-to-End Encrypted (E2EE) LAN P2P file transfer engine.
  *
- * Security & Protocol (`AETHER_E2EE_V2`):
- * - Ephemeral ECDH (secp256r1) key exchange with HKDF-SHA256 session keys for Perfect Forward Secrecy.
- * - Mode 1 (One-Tap Peer + Accept Prompt): Displays matching 4-digit SAS code on both devices and waits
- *   for explicit receiver approval before streaming AES-256-GCM encrypted 64 KB chunks + SHA-256 EOF check.
- * - Mode 2 (QR Pairing): Receiver advertises a one-time QR session token + ephemeral EC public key inside
- *   `aetherlan://v2?...` so scanning the receiver QR code pairs and encrypts automatically with zero typing.
- * - Also preserves `AETHER_E2EE_V1` legacy PIN fallback for restricted environments.
+ * Protocols:
+ * - `AETHER_E2EE_V3`: Ephemeral ECDH P-256 + HKDF-SHA256 session keys, 4-digit SAS match code or
+ *   one-time `aetherlan://v2` QR token, Trusted Peer auto-accept option, and chunk-offset resume
+ *   backed by `.lan_partial_<id>.tmp` + Room checkpoints with sequential disk SHA-256 re-hashing.
+ * - Preserves `AETHER_E2EE_V2` and `AETHER_E2EE_V1` receivers for backward compatibility.
  */
 class LanTransferManager(
     private val context: Context,
@@ -125,9 +128,22 @@ class LanTransferManager(
     companion object {
         private const val PROTOCOL_V1 = "AETHER_E2EE_V1"
         private const val PROTOCOL_V2 = "AETHER_E2EE_V2"
+        private const val PROTOCOL_V3 = "AETHER_E2EE_V3"
         private const val MODE_INTERACTIVE = 1
         private const val MODE_QR = 2
         private const val CHUNK_SIZE = 64 * 1024
+        private const val CHECKPOINT_INTERVAL_BYTES = 256 * 1024L
+        private const val CHECKPOINT_MAX_AGE_MS = 7L * 86_400_000L
+
+        fun computeTransferId(
+            peerFingerprint: String,
+            safeName: String,
+            expectedTotalBytes: Long
+        ): String {
+            val seed = "${peerFingerprint.trim()}|$safeName|$expectedTotalBytes"
+            val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+            return digest.take(16).joinToString("") { "%02x".format(it) }
+        }
 
         fun parseQrPairingUri(raw: String): LanQrPayload? {
             val trimmed = raw.trim()
@@ -140,7 +156,6 @@ class LanTransferManager(
                 val tok = uri.getQueryParameter("tok")?.takeIf { it.isNotBlank() } ?: return null
                 val name = uri.getQueryParameter("name")?.takeIf { it.isNotBlank() } ?: "LAN Peer"
                 val fp = uri.getQueryParameter("fp").orEmpty()
-                // Validate EC key parses cleanly
                 CryptoManager.decodeEcPublicKeyBase64(pub)
                 LanQrPayload(
                     host = host,
@@ -164,8 +179,17 @@ class LanTransferManager(
     private var multicastLock: WifiManager.MulticastLock? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+
     @Volatile
     var onFilesReceivedListener: (() -> Unit)? = null
+
+    /**
+     * Optional custom destination router (e.g. Auto-Seal to Vault or SAF/custom inbox folder).
+     * Should copy/seal [tempFile] safely, delete [tempFile] when consumed, and return a display
+     * label if handled (or null to fall back to default [inboxDir] placement).
+     */
+    @Volatile
+    var onRouteReceivedFile: (suspend (tempFile: File, displayName: String) -> String?)? = null
 
     private var qrKeyPair: KeyPair = CryptoManager.generateEphemeralEcKeyPair()
     private var qrToken: String = randomTokenHex()
@@ -178,17 +202,27 @@ class LanTransferManager(
     @Volatile
     private var trustedFingerprints: Set<String> = emptySet()
 
+    @Volatile
+    private var autoAcceptTrustedPeers: Boolean = false
+
+    private val identityPrefs = context.applicationContext.getSharedPreferences("aether_lan_identity", Context.MODE_PRIVATE)
+    val stableDeviceFingerprint: String = identityPrefs.getString("device_fp", null)?.takeIf { it.isNotBlank() }
+        ?: CryptoManager.computePublicKeyFingerprint(CryptoManager.generateEphemeralEcKeyPair().public.encoded).also {
+            identityPrefs.edit().putString("device_fp", it).apply()
+        }
+
     private val _state = MutableStateFlow(
         LanTransferState(
             localIp = resolveLocalIp(),
-            deviceFingerprint = CryptoManager.computePublicKeyFingerprint(qrKeyPair.public.encoded),
+            deviceFingerprint = stableDeviceFingerprint,
             pairingPin = (100000 + random.nextInt(900000)).toString()
         )
     )
     val state: StateFlow<LanTransferState> = _state.asStateFlow()
 
-    fun updateTrustedFingerprints(fingerprints: Set<String>) {
+    fun updateTrustedFingerprints(fingerprints: Set<String>, autoAcceptTrusted: Boolean = autoAcceptTrustedPeers) {
         trustedFingerprints = fingerprints
+        autoAcceptTrustedPeers = autoAcceptTrusted
     }
 
     fun regeneratePin() {
@@ -207,22 +241,22 @@ class LanTransferManager(
         }
         _state.value = current.copy(
             qrPairingUri = uri,
-            deviceFingerprint = CryptoManager.computePublicKeyFingerprint(qrKeyPair.public.encoded)
+            deviceFingerprint = stableDeviceFingerprint
         )
     }
 
-    fun startLanNode() {
+    fun startLanNode(preferredPort: Int = 0) {
         if (_state.value.isServerRunning) return
         scope.launch {
             runCatching {
                 acquireMulticastLock()
-                val socket = ServerSocket(0)
+                val socket = ServerSocket(preferredPort)
                 serverSocket = socket
                 val port = socket.localPort
                 val ip = resolveLocalIp()
                 qrKeyPair = CryptoManager.generateEphemeralEcKeyPair()
                 qrToken = randomTokenHex()
-                val fp = CryptoManager.computePublicKeyFingerprint(qrKeyPair.public.encoded)
+                val fp = stableDeviceFingerprint
                 _state.value = _state.value.copy(
                     isServerRunning = true,
                     localIp = ip,
@@ -289,8 +323,7 @@ class LanTransferManager(
     }
 
     /**
-     * Plug-and-play Mode 1: Connects to peer via ECDH P-256, shows 4-digit SAS match code,
-     * awaits receiver's one-tap Accept prompt, and streams encrypted batch with SHA-256 verification.
+     * Resumable `AETHER_E2EE_V3` interactive peer send (ECDH P-256 + 4-digit SAS match code).
      */
     suspend fun sendEncryptedBatchInteractive(
         host: String,
@@ -303,7 +336,7 @@ class LanTransferManager(
             val myKeyPair = CryptoManager.generateEphemeralEcKeyPair()
             val myPubBytes = myKeyPair.public.encoded
             val myName = _state.value.deviceName
-            val myFingerprint = CryptoManager.computePublicKeyFingerprint(myPubBytes)
+            val myFingerprint = stableDeviceFingerprint
             val totalBytes = items.sumOf { it.file.length() }
 
             Socket().use { socket ->
@@ -313,8 +346,7 @@ class LanTransferManager(
                 val out = DataOutputStream(socket.getOutputStream().buffered())
                 val input = DataInputStream(socket.getInputStream().buffered())
 
-                // 1. ClientHello
-                out.writeUTF(PROTOCOL_V2)
+                out.writeUTF(PROTOCOL_V3)
                 out.writeByte(MODE_INTERACTIVE)
                 out.writeUTF(myName)
                 out.writeUTF(myFingerprint)
@@ -328,7 +360,6 @@ class LanTransferManager(
                 }
                 out.flush()
 
-                // 2. ServerHello
                 val serverName = input.readUTF()
                 val serverFingerprint = input.readUTF()
                 val serverPubLen = input.readInt()
@@ -364,7 +395,6 @@ class LanTransferManager(
                     statusMessage = "Waiting for $serverName to confirm code $sasCode"
                 )
 
-                // 3. Authenticated decision from receiver
                 val decLen = input.readInt()
                 require(decLen in 17..256) { "Invalid receiver confirmation" }
                 val decPayload = ByteArray(decLen)
@@ -373,17 +403,16 @@ class LanTransferManager(
                 val accepted = decisionBytes.isNotEmpty() && decisionBytes[0] == 1.toByte()
                 require(accepted) { "$serverName declined the transfer" }
 
-                // 4. Stream encrypted chunks for all files
-                streamBatchEncrypted(
+                streamBatchEncryptedV3(
                     items = items,
                     sessionKey = sessionKey,
+                    input = input,
                     out = out,
                     peerLabel = serverName,
                     matchCode = sasCode,
                     totalBytes = totalBytes
                 )
 
-                // 5. Wait for final authenticated integrity receipt
                 val receiptLen = input.readInt()
                 require(receiptLen in 17..512) { "Missing transfer receipt" }
                 val receiptEnc = ByteArray(receiptLen)
@@ -399,7 +428,7 @@ class LanTransferManager(
                             sizeBytes = item.file.length(),
                             peerOrProvider = "$serverName ($host)",
                             isEncrypted = true,
-                            status = "E2EE ECDH ($sasCode)"
+                            status = "E2EE V3 ($sasCode)"
                         )
                     )
                 }
@@ -421,8 +450,7 @@ class LanTransferManager(
     }
 
     /**
-     * Plug-and-play Mode 2: Connects using a scanned receiver QR (`LanQrPayload`), authenticates
-     * with the QR one-time token + ECDH P-256, and streams encrypted files immediately with zero prompts.
+     * Resumable `AETHER_E2EE_V3` QR-paired send using `LanQrPayload` + ECDH P-256.
      */
     suspend fun sendEncryptedBatchViaQr(
         qrPayload: LanQrPayload,
@@ -433,7 +461,7 @@ class LanTransferManager(
             val myKeyPair = CryptoManager.generateEphemeralEcKeyPair()
             val myPubBytes = myKeyPair.public.encoded
             val myName = _state.value.deviceName
-            val myFingerprint = CryptoManager.computePublicKeyFingerprint(myPubBytes)
+            val myFingerprint = stableDeviceFingerprint
             val receiverPub = CryptoManager.decodeEcPublicKeyBase64(qrPayload.pubKeyB64)
             val receiverPubBytes = receiverPub.encoded
             val totalBytes = items.sumOf { it.file.length() }
@@ -445,7 +473,7 @@ class LanTransferManager(
                 val out = DataOutputStream(socket.getOutputStream().buffered())
                 val input = DataInputStream(socket.getInputStream().buffered())
 
-                out.writeUTF(PROTOCOL_V2)
+                out.writeUTF(PROTOCOL_V3)
                 out.writeByte(MODE_QR)
                 out.writeUTF(qrPayload.qrToken)
                 out.writeUTF(myName)
@@ -477,9 +505,10 @@ class LanTransferManager(
                 val ack = String(CryptoManager.decryptBytes(ackEnc, sessionKey), Charsets.UTF_8)
                 require(ack == "ACCEPT_QR") { "QR token authentication failed" }
 
-                streamBatchEncrypted(
+                streamBatchEncryptedV3(
                     items = items,
                     sessionKey = sessionKey,
+                    input = input,
                     out = out,
                     peerLabel = qrPayload.deviceName,
                     matchCode = "QR",
@@ -501,7 +530,7 @@ class LanTransferManager(
                             sizeBytes = item.file.length(),
                             peerOrProvider = "${qrPayload.deviceName} (QR)",
                             isEncrypted = true,
-                            status = "E2EE QR Verified"
+                            status = "E2EE QR V3"
                         )
                     )
                 }
@@ -576,26 +605,49 @@ class LanTransferManager(
         }
     }
 
-    private fun streamBatchEncrypted(
+    private fun streamBatchEncryptedV3(
         items: List<LanSendItem>,
-        sessionKey: javax.crypto.SecretKey,
+        sessionKey: SecretKey,
+        input: DataInputStream,
         out: DataOutputStream,
         peerLabel: String,
         matchCode: String,
         totalBytes: Long
     ) {
         val startedAtMs = System.currentTimeMillis()
-        var totalSent = 0L
+        var totalSentAcrossBatch = 0L
         val buf = ByteArray(CHUNK_SIZE)
 
         items.forEachIndexed { index, item ->
             val sha = MessageDigest.getInstance("SHA-256")
             val encMeta = CryptoManager.encryptBytes(item.displayName.toByteArray(Charsets.UTF_8), sessionKey)
+            val fileLength = item.file.length()
             out.writeInt(encMeta.size)
             out.write(encMeta)
-            out.writeLong(item.file.length())
+            out.writeLong(fileLength)
+            out.flush()
+
+            // Receive authenticated resume offset from peer
+            val offsetLen = input.readInt()
+            require(offsetLen in 17..256) { "Invalid resume offset frame" }
+            val encOffset = ByteArray(offsetLen)
+            input.readFully(encOffset)
+            val offsetBytes = CryptoManager.decryptBytes(encOffset, sessionKey)
+            val resumeOffset = DataInputStream(offsetBytes.inputStream()).use { it.readLong() }
+                .coerceIn(0L, fileLength)
 
             item.file.inputStream().use { fileIn ->
+                // Hash skipped prefix sequentially so SHA-256 matches full-file integrity
+                var skipped = 0L
+                while (skipped < resumeOffset) {
+                    val toRead = minOf(buf.size.toLong(), resumeOffset - skipped).toInt()
+                    val n = fileIn.read(buf, 0, toRead)
+                    if (n <= 0) break
+                    sha.update(buf, 0, n)
+                    skipped += n
+                }
+                totalSentAcrossBatch += skipped
+
                 while (true) {
                     val read = fileIn.read(buf)
                     if (read <= 0) break
@@ -607,10 +659,10 @@ class LanTransferManager(
                     out.writeInt(enc.size + 12)
                     out.write(iv)
                     out.write(enc)
-                    totalSent += read
+                    totalSentAcrossBatch += read
 
                     val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
-                    val bps = (totalSent * 1000L) / elapsedMs
+                    val bps = (totalSentAcrossBatch * 1000L) / elapsedMs
                     _state.value = _state.value.copy(
                         activeTransfer = LanTransferProgress(
                             isSending = true,
@@ -618,21 +670,21 @@ class LanTransferManager(
                             currentFileName = item.displayName,
                             currentFileIndex = index + 1,
                             totalFiles = items.size,
-                            bytesTransferred = totalSent,
+                            bytesTransferred = totalSentAcrossBatch,
                             totalBytes = totalBytes,
                             bytesPerSecond = bps,
-                            phase = "Encrypting & sending...",
+                            phase = if (resumeOffset > 0L) "Resuming & encrypting..." else "Encrypting & sending...",
                             matchCode = matchCode
                         )
                     )
                 }
             }
-            out.writeInt(0) // End of this file's chunks
+            out.writeInt(0)
             val encDigest = CryptoManager.encryptBytes(sha.digest(), sessionKey)
             out.writeInt(encDigest.size)
             out.write(encDigest)
+            out.flush()
         }
-        out.flush()
     }
 
     private suspend fun handleIncomingClient(socket: Socket) {
@@ -641,10 +693,10 @@ class LanTransferManager(
                 s.soTimeout = 75_000
                 val input = DataInputStream(s.getInputStream().buffered())
                 val out = DataOutputStream(s.getOutputStream().buffered())
-                val magic = input.readUTF()
-                when (magic) {
+                when (val magic = input.readUTF()) {
                     PROTOCOL_V1 -> handleIncomingV1(s, input)
-                    PROTOCOL_V2 -> handleIncomingV2(s, input, out)
+                    PROTOCOL_V2 -> handleIncomingV2OrV3(s, input, out, supportsResume = false)
+                    PROTOCOL_V3 -> handleIncomingV2OrV3(s, input, out, supportsResume = true)
                     else -> throw IllegalArgumentException("Unsupported protocol: $magic")
                 }
             }
@@ -656,10 +708,11 @@ class LanTransferManager(
         }
     }
 
-    private suspend fun handleIncomingV2(
+    private suspend fun handleIncomingV2OrV3(
         socket: Socket,
         input: DataInputStream,
-        out: DataOutputStream
+        out: DataOutputStream,
+        supportsResume: Boolean
     ) {
         val mode = input.readByte().toInt()
         when (mode) {
@@ -684,7 +737,7 @@ class LanTransferManager(
                 val myKeyPair = CryptoManager.generateEphemeralEcKeyPair()
                 val myPubBytes = myKeyPair.public.encoded
                 val myName = _state.value.deviceName
-                val myFingerprint = CryptoManager.computePublicKeyFingerprint(myPubBytes)
+                val myFingerprint = stableDeviceFingerprint
 
                 out.writeUTF(myName)
                 out.writeUTF(myFingerprint)
@@ -704,28 +757,34 @@ class LanTransferManager(
                 val sasCode = CryptoManager.computeSasMatchCode4(sharedSecret, transcript)
                 val sessionKey = CryptoManager.deriveLanSessionKey(sharedSecret, transcript)
 
-                val reqId = UUID.randomUUID().toString()
-                val decisionDeferred = CompletableDeferred<Boolean>()
-                pendingDecisions[reqId] = decisionDeferred
+                val isTrusted = senderFingerprint.isNotBlank() && senderFingerprint in trustedFingerprints
+                val accepted = if (isTrusted && autoAcceptTrustedPeers) {
+                    true
+                } else {
+                    val reqId = UUID.randomUUID().toString()
+                    val decisionDeferred = CompletableDeferred<Boolean>()
+                    pendingDecisions[reqId] = decisionDeferred
 
-                _state.value = _state.value.copy(
-                    incomingRequest = IncomingLanTransferRequest(
-                        requestId = reqId,
-                        senderName = senderName,
-                        senderIp = socket.inetAddress.hostAddress ?: "Wi-Fi Peer",
-                        peerFingerprint = senderFingerprint,
-                        fileNames = fileNames,
-                        totalBytes = totalBytes,
-                        matchCode4Digits = sasCode,
-                        isTrustedPeer = senderFingerprint in trustedFingerprints
-                    ),
-                    statusMessage = "$senderName wants to send ${fileNames.size} file(s): Code $sasCode"
-                )
+                    _state.value = _state.value.copy(
+                        incomingRequest = IncomingLanTransferRequest(
+                            requestId = reqId,
+                            senderName = senderName,
+                            senderIp = socket.inetAddress.hostAddress ?: "Wi-Fi Peer",
+                            peerFingerprint = senderFingerprint,
+                            fileNames = fileNames,
+                            totalBytes = totalBytes,
+                            matchCode4Digits = sasCode,
+                            isTrustedPeer = isTrusted
+                        ),
+                        statusMessage = "$senderName wants to send ${fileNames.size} file(s): Code $sasCode"
+                    )
 
-                val accepted = withTimeoutOrNull(65_000L) { decisionDeferred.await() } ?: false
-                pendingDecisions.remove(reqId)
-                if (_state.value.incomingRequest?.requestId == reqId) {
-                    _state.value = _state.value.copy(incomingRequest = null)
+                    val decision = withTimeoutOrNull(65_000L) { decisionDeferred.await() } ?: false
+                    pendingDecisions.remove(reqId)
+                    if (_state.value.incomingRequest?.requestId == reqId) {
+                        _state.value = _state.value.copy(incomingRequest = null)
+                    }
+                    decision
                 }
 
                 val decisionEnc = CryptoManager.encryptBytes(
@@ -745,11 +804,13 @@ class LanTransferManager(
                     input = input,
                     out = out,
                     sessionKey = sessionKey,
+                    peerFingerprint = senderFingerprint,
                     fileCount = fileCount,
                     totalBytes = totalBytes,
                     peerLabel = senderName,
                     matchCode = sasCode,
-                    statusTag = "Verified E2EE ($sasCode)"
+                    statusTag = if (supportsResume) "Verified E2EE V3 ($sasCode)" else "Verified E2EE ($sasCode)",
+                    supportsResume = supportsResume
                 )
             }
 
@@ -798,15 +859,17 @@ class LanTransferManager(
                     input = input,
                     out = out,
                     sessionKey = sessionKey,
+                    peerFingerprint = senderFingerprint,
                     fileCount = fileCount,
                     totalBytes = totalBytes,
                     peerLabel = "$senderName ($senderFingerprint)",
                     matchCode = "QR",
-                    statusTag = "E2EE QR Verified"
+                    statusTag = if (supportsResume) "E2EE QR V3" else "E2EE QR Verified",
+                    supportsResume = supportsResume
                 )
             }
 
-            else -> throw IllegalArgumentException("Unknown V2 transfer mode: $mode")
+            else -> throw IllegalArgumentException("Unknown transfer mode: $mode")
         }
     }
 
@@ -814,16 +877,19 @@ class LanTransferManager(
         socket: Socket,
         input: DataInputStream,
         out: DataOutputStream,
-        sessionKey: javax.crypto.SecretKey,
+        sessionKey: SecretKey,
+        peerFingerprint: String,
         fileCount: Int,
         totalBytes: Long,
         peerLabel: String,
         matchCode: String,
-        statusTag: String
+        statusTag: String,
+        supportsResume: Boolean
     ) {
         inboxDir.mkdirs()
+        val partialDir = File(inboxDir, ".lan_partial").apply { mkdirs() }
         val startedAtMs = System.currentTimeMillis()
-        var totalReceived = 0L
+        var totalReceivedAcrossBatch = 0L
         val savedNames = mutableListOf<String>()
 
         for (index in 0 until fileCount) {
@@ -835,18 +901,50 @@ class LanTransferManager(
             val safeName = rawName.substringAfterLast('/').substringAfterLast('\\')
                 .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
                 .ifBlank { "received_${System.currentTimeMillis()}" }
-            input.readLong() // declared file length
+            val expectedLength = input.readLong()
 
-            var destFile = File(inboxDir, "LAN_$safeName")
-            if (destFile.exists()) {
-                val base = destFile.nameWithoutExtension
-                val ext = destFile.extension.let { if (it.isNotEmpty()) ".$it" else "" }
-                destFile = File(inboxDir, "${base}_${System.currentTimeMillis() % 10_000}$ext")
-            }
-
+            val transferId = computeTransferId(peerFingerprint, safeName, expectedLength)
+            val partialFile = File(partialDir, ".lan_partial_${transferId}.tmp")
             val sha = MessageDigest.getInstance("SHA-256")
             var fileBytes = 0L
-            destFile.outputStream().buffered().use { fileOut ->
+            var resumeOffset = 0L
+
+            if (supportsResume) {
+                val checkpoint = dao.getLanCheckpoint(transferId)
+                if (checkpoint != null &&
+                    checkpoint.expectedTotalBytes == expectedLength &&
+                    partialFile.exists()
+                ) {
+                    resumeOffset = minOf(checkpoint.verifiedOffsetBytes, partialFile.length(), expectedLength)
+                        .coerceAtLeast(0L)
+                }
+
+                // Send encrypted resumeOffset back to sender
+                val offsetBuf = ByteArrayOutputStream().apply {
+                    DataOutputStream(this).use { it.writeLong(resumeOffset) }
+                }.toByteArray()
+                val encOffset = CryptoManager.encryptBytes(offsetBuf, sessionKey)
+                out.writeInt(encOffset.size)
+                out.write(encOffset)
+                out.flush()
+
+                if (resumeOffset > 0L) {
+                    if (partialFile.length() > resumeOffset) {
+                        RandomAccessFile(partialFile, "rw").use { it.setLength(resumeOffset) }
+                    }
+                    // Sequential disk SHA-256 re-hash from 0..resumeOffset (no MessageDigest serialization)
+                    rehashFilePrefix(partialFile, resumeOffset, sha)
+                    fileBytes = resumeOffset
+                    totalReceivedAcrossBatch += resumeOffset
+                } else if (partialFile.exists()) {
+                    partialFile.delete()
+                }
+            } else if (partialFile.exists()) {
+                partialFile.delete()
+            }
+
+            var bytesSinceCheckpoint = 0L
+            FileOutputStream(partialFile, supportsResume && resumeOffset > 0L).buffered().use { fileOut ->
                 while (true) {
                     val chunkLen = input.readInt()
                     if (chunkLen <= 0) break
@@ -857,25 +955,43 @@ class LanTransferManager(
                     sha.update(plain)
                     fileOut.write(plain)
                     fileBytes += plain.size
-                    totalReceived += plain.size
+                    bytesSinceCheckpoint += plain.size
+                    totalReceivedAcrossBatch += plain.size
+
+                    if (supportsResume && bytesSinceCheckpoint >= CHECKPOINT_INTERVAL_BYTES) {
+                        fileOut.flush()
+                        bytesSinceCheckpoint = 0L
+                        dao.upsertLanCheckpoint(
+                            LanResumeCheckpointEntity(
+                                transferId = transferId,
+                                peerFingerprint = peerFingerprint,
+                                fileName = safeName,
+                                expectedTotalBytes = expectedLength,
+                                verifiedOffsetBytes = fileBytes,
+                                partialFilePath = partialFile.absolutePath,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
 
                     val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
-                    val bps = (totalReceived * 1000L) / elapsedMs
+                    val bps = (totalReceivedAcrossBatch * 1000L) / elapsedMs
                     _state.value = _state.value.copy(
                         activeTransfer = LanTransferProgress(
                             isSending = false,
                             peerName = peerLabel,
-                            currentFileName = destFile.name,
+                            currentFileName = safeName,
                             currentFileIndex = index + 1,
                             totalFiles = fileCount,
-                            bytesTransferred = totalReceived,
+                            bytesTransferred = totalReceivedAcrossBatch,
                             totalBytes = totalBytes,
                             bytesPerSecond = bps,
-                            phase = "Decrypting stream...",
+                            phase = if (resumeOffset > 0L) "Resuming & decrypting..." else "Decrypting stream...",
                             matchCode = matchCode
                         )
                     )
                 }
+                fileOut.flush()
             }
 
             val digestLen = input.readInt()
@@ -884,21 +1000,45 @@ class LanTransferManager(
             input.readFully(encDigest)
             val expectedDigest = CryptoManager.decryptBytes(encDigest, sessionKey)
             if (!MessageDigest.isEqual(sha.digest(), expectedDigest)) {
-                destFile.delete()
-                throw IllegalStateException("SHA-256 integrity mismatch for ${destFile.name}")
+                partialFile.delete()
+                if (supportsResume) dao.deleteLanCheckpoint(transferId)
+                throw IllegalStateException("SHA-256 integrity mismatch for $safeName")
             }
 
-            savedNames += destFile.name
+            if (supportsResume) {
+                dao.deleteLanCheckpoint(transferId)
+            }
+
+            val customLabel = onRouteReceivedFile?.invoke(partialFile, safeName)
+            val finalDisplay = if (customLabel != null) {
+                partialFile.delete()
+                customLabel
+            } else {
+                val destFile = resolveUniqueInboxFile(safeName)
+                if (!partialFile.renameTo(destFile)) {
+                    partialFile.inputStream().use { inputS ->
+                        destFile.outputStream().use { outS -> inputS.copyTo(outS) }
+                    }
+                    partialFile.delete()
+                }
+                destFile.name
+            }
+
+            savedNames += finalDisplay
             dao.insertTransferRecord(
                 TransferRecordEntity(
                     direction = "LAN_RECEIVE",
-                    fileName = destFile.name,
+                    fileName = finalDisplay,
                     sizeBytes = fileBytes,
                     peerOrProvider = socket.inetAddress.hostAddress ?: peerLabel,
                     isEncrypted = true,
                     status = statusTag
                 )
             )
+        }
+
+        if (supportsResume) {
+            dao.pruneOldLanCheckpoints(System.currentTimeMillis() - CHECKPOINT_MAX_AGE_MS)
         }
 
         val receiptEnc = CryptoManager.encryptBytes("OK_VERIFIED".toByteArray(Charsets.UTF_8), sessionKey)
@@ -912,6 +1052,30 @@ class LanTransferManager(
             activeTransfer = null,
             statusMessage = "Received & verified: ${savedNames.joinToString(", ")}"
         )
+    }
+
+    private fun rehashFilePrefix(file: File, byteCount: Long, digest: MessageDigest) {
+        val buf = ByteArray(32 * 1024)
+        var remaining = byteCount
+        file.inputStream().use { input ->
+            while (remaining > 0L) {
+                val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                val n = input.read(buf, 0, toRead)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+                remaining -= n
+            }
+        }
+    }
+
+    private fun resolveUniqueInboxFile(safeName: String): File {
+        var destFile = File(inboxDir, "LAN_$safeName")
+        if (destFile.exists()) {
+            val base = destFile.nameWithoutExtension
+            val ext = destFile.extension.let { if (it.isNotEmpty()) ".$it" else "" }
+            destFile = File(inboxDir, "${base}_${System.currentTimeMillis() % 10_000}$ext")
+        }
+        return destFile
     }
 
     private suspend fun handleIncomingV1(socket: Socket, input: DataInputStream) {
@@ -928,9 +1092,9 @@ class LanTransferManager(
         val expectedSize = input.readLong()
 
         inboxDir.mkdirs()
-        val destFile = File(inboxDir, "LAN_$safeName")
+        val tempV1 = File(inboxDir, ".lan_v1_${UUID.randomUUID()}.tmp")
         var receivedBytes = 0L
-        destFile.outputStream().buffered().use { out ->
+        tempV1.outputStream().buffered().use { out ->
             while (true) {
                 val chunkLen = input.readInt()
                 if (chunkLen <= 0) break
@@ -942,10 +1106,22 @@ class LanTransferManager(
                 receivedBytes += plain.size
             }
         }
+        val routedLabel = onRouteReceivedFile?.invoke(tempV1, safeName)
+        val finalName = if (routedLabel != null) {
+            tempV1.delete()
+            routedLabel
+        } else {
+            val destFile = resolveUniqueInboxFile(safeName)
+            if (!tempV1.renameTo(destFile)) {
+                tempV1.copyTo(destFile, overwrite = true)
+                tempV1.delete()
+            }
+            destFile.name
+        }
         dao.insertTransferRecord(
             TransferRecordEntity(
                 direction = "LAN_RECEIVE",
-                fileName = destFile.name,
+                fileName = finalName,
                 sizeBytes = if (receivedBytes > 0) receivedBytes else expectedSize,
                 peerOrProvider = socket.inetAddress.hostAddress ?: "LAN Peer",
                 isEncrypted = true,
@@ -955,13 +1131,13 @@ class LanTransferManager(
         onFilesReceived?.invoke()
         onFilesReceivedListener?.invoke()
         _state.value = _state.value.copy(
-            statusMessage = "Received encrypted file: ${destFile.name}"
+            statusMessage = "Received encrypted file: $finalName"
         )
     }
 
     private fun buildQrPairingUri(ip: String, port: Int): String {
         val pubB64 = CryptoManager.encodePublicKeyBase64(qrKeyPair.public)
-        val fp = CryptoManager.computePublicKeyFingerprint(qrKeyPair.public.encoded)
+        val fp = stableDeviceFingerprint
         return Uri.Builder()
             .scheme("aetherlan")
             .authority("v2")

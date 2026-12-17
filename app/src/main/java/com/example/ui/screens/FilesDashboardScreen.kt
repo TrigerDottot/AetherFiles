@@ -157,6 +157,7 @@ import com.example.ui.components.FileGridTile
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GridFastScrollSlider
+import com.example.ui.components.HeroGlassCard
 import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.ListFastScrollSlider
 import com.example.ui.components.PrimaryCtaButton
@@ -166,11 +167,13 @@ import com.example.ui.components.formatBytes
 import com.example.ui.components.staggeredEntrance
 import com.example.ui.theme.CrystalMotion
 import com.example.ui.theme.CrystalRadii
+import com.example.ui.theme.LocalCrystalBottomInset
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalHazeSource
 import com.example.ui.theme.crystalGroupedSurface
 import com.example.ui.theme.crystalPillSurface
 import com.example.ui.theme.pressScale
+import com.example.ui.theme.rememberMorphingCornerShape
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -179,6 +182,11 @@ import java.io.File
 import java.util.zip.Deflater
 import kotlin.math.abs
 
+/**
+ * Primary file explorer screen featuring a collapsible quick-access drawer, swipe-action rows,
+ * glass grid tiles, reorderable custom folder pins, multi-source browsing (Workspace, Internal,
+ * SAF drives, SFTP/WebDAV), and interactive multi-select batch operations.
+ */
 @Composable
 fun FilesDashboardScreen(
     files: List<FileWithTags>,
@@ -439,7 +447,9 @@ fun FilesDashboardScreen(
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Fixed-height compact top header bar (never resizes scrollable area)
-            val showHeaderSearchBtn = collapseFraction > 0.65f && searchQuery.isBlank()
+            val showHeaderSearchBtn by remember(searchQuery) {
+                derivedStateOf { collapseFraction > 0.65f && searchQuery.isBlank() }
+            }
             FilesCompactTopBar(
                 activeFolder = activeFolder,
                 browseTrail = browseTrail,
@@ -688,10 +698,12 @@ fun FilesDashboardScreen(
             }
         }
 
+        val bottomDockClearance = LocalCrystalBottomInset.current
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .padding(bottom = (bottomDockClearance - 8.dp).coerceAtLeast(0.dp))
         ) {
             BatchActionBar(
                 selectedCount = selectedUris.size,
@@ -722,7 +734,7 @@ fun FilesDashboardScreen(
                 onNewCustomFolder = { showNewFolderDialog = true },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp)
+                    .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = bottomDockClearance + 8.dp)
             )
         }
     }
@@ -825,7 +837,7 @@ private fun FilesCompactTopBar(
                     )
                     val subtitleText = when {
                         activeFolder != null -> "Custom folder"
-                        isCloudMode -> "Cloud source"
+                        isCloudMode -> "SFTP / WebDAV source"
                         isDirectoryMode -> "Folder browser"
                         else -> null
                     }
@@ -961,9 +973,10 @@ private fun FilesFloatingControlsDrawer(
 
     Box(modifier = modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp)) {
         GlassCard(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(CrystalRadii.drawer),
+            cornerRadiusHint = CrystalRadii.drawer,
             elevated = true,
-            shadowElevation = 10.dp,
+            shadowElevation = 12.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -987,7 +1000,7 @@ private fun FilesFloatingControlsDrawer(
                         onClick = { onSelectSource(StorageSource.AllIndexed) },
                         leadingIcon = { Icon(Icons.Filled.AllInbox, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("All Indexed") },
-                        shape = chipShape,
+                        shape = rememberMorphingCornerShape(allSelected),
                         colors = chipColors,
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
@@ -1002,7 +1015,7 @@ private fun FilesFloatingControlsDrawer(
                         onClick = { onSelectSource(StorageSource.Workspace) },
                         leadingIcon = { Icon(Icons.Filled.Workspaces, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("Workspace") },
-                        shape = chipShape,
+                        shape = rememberMorphingCornerShape(wsSelected),
                         colors = chipColors,
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
@@ -1017,7 +1030,7 @@ private fun FilesFloatingControlsDrawer(
                         onClick = { onSelectSource(StorageSource.InternalStorage) },
                         leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("Internal") },
-                        shape = chipShape,
+                        shape = rememberMorphingCornerShape(intSelected),
                         colors = chipColors,
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
@@ -1166,7 +1179,7 @@ private fun FilesFloatingControlsDrawer(
                         selected = allCatSelected,
                         onClick = { onSelectCategory(null) },
                         label = { Text("All") },
-                        shape = chipShape,
+                        shape = rememberMorphingCornerShape(allCatSelected),
                         colors = chipColors,
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
@@ -1189,7 +1202,7 @@ private fun FilesFloatingControlsDrawer(
                             selected = catSelected,
                             onClick = { onSelectCategory(cat) },
                             label = { Text(cat.label) },
-                            shape = chipShape,
+                            shape = rememberMorphingCornerShape(catSelected),
                             colors = chipColors,
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -1594,13 +1607,14 @@ private fun FilesCloudBrowserBody(
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier) {
+        val dockBottomPad = LocalCrystalBottomInset.current + 12.dp
         LazyColumn(
             state = cloudListState,
             contentPadding = PaddingValues(
                 top = topContentPadding,
                 start = 16.dp,
                 end = if (remoteEntries.size > 6) 30.dp else 16.dp,
-                bottom = 96.dp
+                bottom = dockBottomPad
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize()
@@ -1750,13 +1764,14 @@ private fun FilesDirectoryBrowserBody(
     }
 
     Box(modifier = modifier) {
+        val dockBottomPad = LocalCrystalBottomInset.current + 12.dp
         LazyColumn(
             state = dirListState,
             contentPadding = PaddingValues(
                 top = topContentPadding,
                 start = 16.dp,
                 end = if (pagedNodes.size > 6) 30.dp else 16.dp,
-                bottom = 96.dp
+                bottom = dockBottomPad
             ),
             modifier = Modifier
                 .fillMaxSize()
@@ -1916,6 +1931,7 @@ private fun FilesIndexedGridBody(
         return
     }
     Box(modifier = modifier) {
+        val dockBottomPad = LocalCrystalBottomInset.current + 12.dp
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Adaptive(minSize = 160.dp),
@@ -1923,7 +1939,7 @@ private fun FilesIndexedGridBody(
                 top = topContentPadding,
                 start = 16.dp,
                 end = if (files.size > 6) 30.dp else 16.dp,
-                bottom = 96.dp
+                bottom = dockBottomPad
             ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1992,24 +2008,25 @@ private fun FilesIndexedListBody(
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier) {
+        val dockBottomPad = LocalCrystalBottomInset.current + 12.dp
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(
                 top = topContentPadding,
                 start = 16.dp,
                 end = if (files.size > 6) 30.dp else 16.dp,
-                bottom = 96.dp
+                bottom = dockBottomPad
             ),
             modifier = Modifier.fillMaxSize()
         ) {
             if (!hasAllFilesPermission && !preferences.permissionRundownDismissed) {
-                item(key = "all_files_rundown") {
-                    GlassCard(
+                item(key = "all_files_rundown", contentType = { "rundown" }) {
+                    HeroGlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 14.dp),
-                        shape = RoundedCornerShape(40.dp),
-                        elevated = true
+                        shape = RoundedCornerShape(CrystalRadii.dialog),
+                        cornerRadiusHint = CrystalRadii.dialog
                     ) {
                         Column(
                             modifier = Modifier.padding(22.dp),
@@ -2047,13 +2064,14 @@ private fun FilesIndexedListBody(
 
             if (activeCustomFolderId == null && searchQuery.isBlank() && selectedCategory == null && selectedTagId == null) {
                 if (preferences.showStorageBanner && storageHealth != null) {
-                    item(key = "storage_ribbon") {
+                    item(key = "storage_ribbon", contentType = { "storage_ribbon" }) {
                         val usedRatio = if (storageHealth.totalDeviceBytes > 0) {
                             (storageHealth.usedDeviceBytes.toFloat() / storageHealth.totalDeviceBytes).coerceIn(0f, 1f)
                         } else 0f
-                        ContentSurfaceCard(
+                        HeroGlassCard(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                            shape = RoundedCornerShape(28.dp)
+                            shape = RoundedCornerShape(CrystalRadii.featureCard),
+                            cornerRadiusHint = CrystalRadii.featureCard
                         ) {
                             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -2103,7 +2121,7 @@ private fun FilesIndexedListBody(
                 }
 
                 if (preferences.showRecentModule && recentFiles.isNotEmpty()) {
-                    item(key = "recent_module") {
+                    item(key = "recent_module", contentType = { "recent_module" }) {
                         Column(modifier = Modifier.padding(bottom = 14.dp)) {
                             Text(
                                 text = "Recent Files",
@@ -2112,7 +2130,11 @@ private fun FilesIndexedListBody(
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(recentFiles, key = { "rec_${it.file.uriString}" }) { rec ->
+                                items(
+                                    items = recentFiles,
+                                    key = { "rec_${it.file.uriString}" },
+                                    contentType = { "recent_card" }
+                                ) { rec ->
                                     val (icon, tint) = categoryVisual(rec.file.category)
                                     ContentSurfaceCard(
                                         modifier = Modifier.width(154.dp),
@@ -2144,7 +2166,7 @@ private fun FilesIndexedListBody(
                 }
 
                 if (preferences.showFoldersModule) {
-                    item(key = "custom_folders_module") {
+                    item(key = "custom_folders_module", contentType = { "custom_folders_module" }) {
                         Column(modifier = Modifier.padding(bottom = 14.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2199,7 +2221,11 @@ private fun FilesIndexedListBody(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.testTag("custom_folders_reorder_row")
                                 ) {
-                                    items(orderedFolders, key = { "cf_${it.folder.id}" }) { cf ->
+                                    items(
+                                        items = orderedFolders,
+                                        key = { "cf_${it.folder.id}" },
+                                        contentType = { "custom_folder_pin" }
+                                    ) { cf ->
                                         ReorderableItem(reorderState, key = "cf_${cf.folder.id}") { isDragging ->
                                             val color = Color(cf.folder.colorHex)
                                             val subtitle = if (!cf.folder.linkedPathOrUri.isNullOrBlank()) {

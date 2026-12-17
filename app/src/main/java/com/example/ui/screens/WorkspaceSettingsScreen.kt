@@ -55,16 +55,24 @@ import com.example.data.prefs.WorkspacePreferences
 import com.example.ui.components.AetherBrandBadge
 import com.example.ui.components.AetherSwitch
 import com.example.ui.components.ContentSurfaceCard
+import com.example.ui.components.HeroGlassCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.GlassIntensity
+import com.example.ui.theme.LocalCrystalBottomInset
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.crystalHazeSource
+import com.example.ui.theme.rememberMorphingCornerShape
 import com.example.widget.AetherWidgetReceiver
 import kotlin.math.roundToInt
 
+/**
+ * Studio workspace customization screen controlling theme modes, recalibrated Liquid Glass presets,
+ * optical material intensity, 6-slot custom colors, layout/gestures, Glance widget configuration, and legal settings.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkspaceSettingsScreen(
@@ -127,7 +135,12 @@ fun WorkspaceSettingsScreen(
     )
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 16.dp,
+            end = 16.dp,
+            bottom = 16.dp + LocalCrystalBottomInset.current
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)
     ) {
@@ -243,7 +256,10 @@ fun WorkspaceSettingsScreen(
 
         // Theme & Liquid Glass Aesthetics
         item(key = "theme_section") {
-            ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+            HeroGlassCard(
+                shape = RoundedCornerShape(CrystalRadii.featureCard),
+                cornerRadiusHint = CrystalRadii.featureCard
+            ) {
                 Column(
                     modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -272,7 +288,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text(mode.label, maxLines = 1, softWrap = false) }
                             )
                         }
@@ -296,7 +312,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text(preset.label, maxLines = 1, softWrap = false) }
                             )
                         }
@@ -320,7 +336,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text(intensity.label, maxLines = 1, softWrap = false) }
                             )
                         }
@@ -373,7 +389,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text(mode.label, maxLines = 1, softWrap = false) }
                             )
                         }
@@ -397,7 +413,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text("$count", maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("page_size_$count")
                             )
@@ -450,7 +466,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text(action.label, maxLines = 1, softWrap = false) }
                             )
                         }
@@ -473,7 +489,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text(action.label, maxLines = 1, softWrap = false) }
                             )
                         }
@@ -513,7 +529,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text(src, maxLines = 1, softWrap = false) }
                             )
                         }
@@ -537,7 +553,7 @@ fun WorkspaceSettingsScreen(
                                     borderColor = glass.pillBorder,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 ),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = rememberMorphingCornerShape(isSelected),
                                 label = { Text(mime, maxLines = 1, softWrap = false) }
                             )
                         }

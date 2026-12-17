@@ -19,7 +19,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.R
 import com.example.data.db.AetherDatabase
-import com.example.data.db.TransferRecordEntity
+import com.example.data.prefs.WorkspacePreferencesRepository
+import com.example.data.repo.FileRepository
 import com.example.network.RemoteStorageService
 import com.example.widget.AetherWidget
 import kotlinx.coroutines.Dispatchers
@@ -29,8 +30,8 @@ import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.TimeUnit
 
 /**
- * WorkManager [CoroutineWorker] running periodic (15-minute) and on-demand parallel sync
- * across configured cloud/remote endpoints and refreshing the Glance home widget afterwards.
+ * WorkManager [CoroutineWorker] running periodic (15-minute) and on-demand parallel two-way sync
+ * + Vault zero-knowledge backups across configured SFTP and WebDAV endpoints.
  */
 class CloudSyncWorker(
     appContext: Context,
@@ -43,7 +44,7 @@ class CloudSyncWorker(
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    "Background Cloud Sync",
+                    "Background Remote Sync",
                     NotificationManager.IMPORTANCE_LOW
                 )
             )
@@ -51,7 +52,7 @@ class CloudSyncWorker(
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("AetherFiles Sync")
-            .setContentText("Synchronizing linked devices and cloud endpoints")
+            .setContentText("Synchronizing SFTP and WebDAV endpoints")
             .setOngoing(true)
             .build()
 
@@ -65,28 +66,27 @@ class CloudSyncWorker(
     override suspend fun doWork(): Result {
         val db = AetherDatabase.getInstance(applicationContext)
         val dao = db.aetherDao()
+        val prefsRepo = WorkspacePreferencesRepository(applicationContext)
         val remoteService = RemoteStorageService()
+        val fileRepo = FileRepository(applicationContext, dao)
+        val engine = TwoWaySyncEngine(
+            context = applicationContext,
+            database = db,
+            prefsRepo = prefsRepo,
+            remoteService = remoteService,
+            fileRepo = fileRepo
+        )
         val connections = dao.getAutoSyncConnections()
 
         coroutineScope {
             connections.map { conn ->
                 async(Dispatchers.IO) {
-                    val result = remoteService.testAndList(conn)
-                    result.onSuccess { entries ->
+                    val result = engine.syncConnection(conn)
+                    result.onSuccess { summary ->
                         dao.updateCloudConnection(
                             conn.copy(
                                 lastSyncedAt = System.currentTimeMillis(),
-                                statusMessage = "Synced (${entries.size} remote items)"
-                            )
-                        )
-                        dao.insertTransferRecord(
-                            TransferRecordEntity(
-                                direction = "SYNC",
-                                fileName = "${conn.displayName} (${entries.size} items)",
-                                sizeBytes = entries.sumOf { it.sizeBytes },
-                                peerOrProvider = conn.provider,
-                                isEncrypted = conn.hostOrEndpoint.startsWith("https") || conn.provider == "SFTP",
-                                status = "Completed"
+                                statusMessage = summary.formatStatus()
                             )
                         )
                     }.onFailure { err ->

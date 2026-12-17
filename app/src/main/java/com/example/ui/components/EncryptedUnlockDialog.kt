@@ -70,6 +70,10 @@ import com.example.data.repo.EncryptedContainerKind
 import com.example.ui.EncryptedUnlockTarget
 import com.example.ui.theme.LocalLiquidGlass
 
+/**
+ * Interactive password unlock dialog for incoming `.aethervault` (`AEF2`) and AES-256 `.zip`
+ * containers, supporting instant preview, workspace extraction, and Vault import.
+ */
 @Composable
 fun EncryptedUnlockDialog(
     target: EncryptedUnlockTarget,

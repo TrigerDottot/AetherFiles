@@ -8,6 +8,9 @@ import androidx.room.Junction
 import androidx.room.PrimaryKey
 import androidx.room.Relation
 
+/**
+ * Room entity indexing a file across Workspace, SAF External Drives, encrypted Vault scopes, or Remote downloads.
+ */
 @Entity(
     tableName = "indexed_files",
     indices = [
@@ -32,7 +35,9 @@ data class IndexedFileEntity(
     val sha256Hash: String,
     val isEncrypted: Boolean,
     val isStarred: Boolean,
-    val isHiddenOrTemp: Boolean
+    val isHiddenOrTemp: Boolean,
+    /** True when LAN auto-seal encrypted this entry with Keystore `AEF1` while `AEF3` PIN Vault was locked. */
+    val pendingVaultPromotion: Boolean = false
 )
 
 @Entity(tableName = "tags")
@@ -132,19 +137,70 @@ data class MountedRootEntity(
 @Entity(tableName = "cloud_connections")
 data class CloudConnectionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val provider: String, // GOOGLE_DRIVE, ONEDRIVE, ICLOUD, SFTP, WEBDAV
+    val provider: String, // SFTP, WEBDAV
     val displayName: String,
     val hostOrEndpoint: String,
     val port: Int,
     val username: String,
-    val encryptedSecret: String, // AES-256-GCM encrypted password or Bearer token
+    val encryptedSecret: String, // AES-256-GCM encrypted password, token, or SSH key passphrase
     val remoteRootPath: String,
     val autoSyncEnabled: Boolean,
     val syncIntervalMinutes: Int,
     val lastSyncedAt: Long,
     val statusMessage: String,
     val encryptBeforeUpload: Boolean = false,
-    val encryptedCloudPassphrase: String = ""
+    val encryptedCloudPassphrase: String = "",
+    val authMode: String = "PASSWORD", // PASSWORD, SSH_KEY
+    val encryptedSshPrivateKey: String = "",
+    val sshPublicKeyFingerprint: String = "",
+    val syncDirection: String = "TWO_WAY", // TWO_WAY, UPLOAD_ONLY, DOWNLOAD_ONLY
+    val conflictPolicy: String = "KEEP_NEWER", // KEEP_NEWER, PREFER_LOCAL, PREFER_REMOTE, SKIP
+    val scopeMode: String = "ALL", // ALL, SELECTED_FOLDERS, SINGLE_FOLDER
+    val scopedFoldersJson: String = "[]",
+    val backupVaultEnabled: Boolean = false
+)
+
+/**
+ * Per-file synchronization ledger enabling hash-first two-way conflict detection (`±2,000 ms` clock
+ * tolerance) and zero-knowledge UUID filename mapping (`remoteAliasName`) for Vault backups.
+ */
+@Entity(
+    tableName = "remote_sync_ledger",
+    primaryKeys = ["connectionId", "relativePath"],
+    foreignKeys = [
+        ForeignKey(
+            entity = CloudConnectionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["connectionId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("connectionId")]
+)
+data class RemoteSyncLedgerEntity(
+    val connectionId: Long,
+    val relativePath: String,
+    val remoteAliasName: String,
+    val localModifiedAt: Long,
+    val remoteModifiedAt: Long,
+    val lastSyncedHash: String,
+    val lastSyncDirection: String,
+    val lastSyncedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * Persistent checkpoint for resumable `AETHER_E2EE_V3` LAN transfers without storing
+ * non-serializable `MessageDigest` internal state.
+ */
+@Entity(tableName = "lan_resume_checkpoints")
+data class LanResumeCheckpointEntity(
+    @PrimaryKey val transferId: String,
+    val peerFingerprint: String,
+    val fileName: String,
+    val expectedTotalBytes: Long,
+    val verifiedOffsetBytes: Long,
+    val partialFilePath: String,
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "transfer_records")

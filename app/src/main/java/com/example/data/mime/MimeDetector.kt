@@ -7,6 +7,7 @@ import java.io.File
 import java.io.InputStream
 import java.util.Locale
 
+/** High-level content categories used for workspace filters, analytics charts, and visual badges. */
 enum class FileCategory(val label: String) {
     DOCUMENTS("Documents"),
     IMAGES("Images"),
@@ -18,6 +19,10 @@ enum class FileCategory(val label: String) {
     OTHER("Other")
 }
 
+/**
+ * Resolves accurate MIME types via Android ContentResolver, OOXML-safe magic byte sniffing,
+ * and file extension heuristics, plus temp/hidden file detection.
+ */
 object MimeDetector {
 
     private val hiddenNames = setOf(".DS_Store", "Thumbs.db", "desktop.ini", ".nomedia", "lost+found")

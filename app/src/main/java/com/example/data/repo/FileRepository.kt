@@ -33,6 +33,7 @@ import com.example.data.db.TagEntity
 import com.example.data.db.TransferRecordEntity
 import com.example.data.mime.FileCategory
 import com.example.data.mime.MimeDetector
+import com.example.data.prefs.ProtocolFolderTarget
 import com.example.security.AetherFileFormat
 import com.example.security.CryptoManager
 import kotlinx.coroutines.Dispatchers
@@ -278,7 +279,7 @@ class FileRepository(
                 
                 - **Vault**: Hardware-backed Android Keystore AES-256-GCM encryption.
                 - **External Storage**: Mount SD cards, USB OTG drives, or local folders via Storage Access Framework.
-                - **Connect**: Sync over SFTP, WebDAV, Google Drive, OneDrive, iCloud, LAN E2EE, or DLNA Media Server.
+                - **Connect**: Sync over SFTP, WebDAV, LAN E2EE, or DLNA Media Server.
                 - **Gestures**: Swipe right/left on any file row for customizable quick actions.
                 """.trimIndent()
             )
@@ -3031,5 +3032,204 @@ class FileRepository(
             idx++
         }
         return candidate
+    }
+
+    /**
+     * Takes persistent read+write OS URI permissions on a newly scoped SAF folder tree so DLNA,
+     * SFTP/WebDAV sync, and LAN sharing survive device reboots.
+     */
+    fun takePersistableSafReadWrite(treeUri: Uri) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { context.contentResolver.takePersistableUriPermission(treeUri, flags) }
+            .onFailure {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+    }
+
+    /**
+     * Returns all candidate folders (Workspace subdirectories, custom folders, and SAF mounted roots)
+     * formatted as [ProtocolFolderTarget] options for independent per-protocol sharing rules.
+     */
+    suspend fun listCandidateScopeFolders(
+        customFolders: List<CustomFolderWithCount>,
+        mountedRoots: List<MountedRootEntity>
+    ): List<ProtocolFolderTarget> = withContext(Dispatchers.IO) {
+        val targets = mutableListOf<ProtocolFolderTarget>()
+        workspaceDir.listFiles()
+            ?.filter { it.isDirectory && !it.name.startsWith(".") }
+            ?.sortedBy { it.name.lowercase() }
+            ?.forEach { dir ->
+                targets += ProtocolFolderTarget(
+                    id = "ws:${dir.name}",
+                    kind = com.example.data.prefs.FolderTargetKind.WORKSPACE_DIR,
+                    pathOrUri = dir.absolutePath,
+                    label = "Workspace / ${dir.name}"
+                )
+            }
+        customFolders.forEach { entry ->
+            val f = entry.folder
+            targets += ProtocolFolderTarget(
+                id = "custom:${f.id}",
+                kind = com.example.data.prefs.FolderTargetKind.CUSTOM_FOLDER,
+                pathOrUri = f.linkedPathOrUri.orEmpty(),
+                label = f.name,
+                customFolderId = f.id
+            )
+        }
+        mountedRoots.forEach { root ->
+            targets += ProtocolFolderTarget(
+                id = "saf:${root.treeUri}",
+                kind = com.example.data.prefs.FolderTargetKind.SAF_TREE,
+                pathOrUri = root.treeUri,
+                label = "SAF: ${root.label}"
+            )
+        }
+        targets.distinctBy { it.id }
+    }
+
+    /**
+     * Encrypts a freshly received LAN transfer [plainFile] directly into the primary encrypted Vault.
+     * When the PIN-wrapped `AEF3` Vault is locked ([activeRealDek] == null and [isPinProtected] == true),
+     * seals immediately using hardware Keystore `AEF1` and flags `pendingVaultPromotion = true` so
+     * [promotePendingVaultEntries] re-wraps the entry into `AEF3` on the next real Vault unlock.
+     */
+    suspend fun sealIncomingLanFileToVault(
+        plainFile: File,
+        displayName: String,
+        activeRealDek: SecretKey?,
+        isPinProtected: Boolean
+    ): IndexedFileEntity? = withContext(Dispatchers.IO) {
+        if (!plainFile.exists() || !plainFile.isFile) return@withContext null
+        val targetVaultDir = vaultDir.apply { mkdirs() }
+        val destFile = File(targetVaultDir, "${UUID.randomUUID()}.aethervault")
+        val mime = MimeDetector.detectMime(plainFile).takeIf { it != "application/octet-stream" }
+            ?: MimeDetector.detectByExtension(displayName)
+        val origHash = runCatching { plainFile.inputStream().use { CryptoManager.sha256Hex(it) } }.getOrDefault("")
+        val needsPromotion = activeRealDek == null && isPinProtected
+        val useDek = if (needsPromotion) null else activeRealDek
+
+        val plainSize = runCatching {
+            plainFile.inputStream().use { input ->
+                CryptoManager.encryptStreamToFile(input, destFile, useDek)
+            }
+        }.getOrNull() ?: return@withContext null
+
+        if (!destFile.exists() || destFile.length() == 0L) {
+            destFile.delete()
+            return@withContext null
+        }
+
+        writeVaultMeta(
+            vaultFile = destFile,
+            meta = VaultMeta(
+                displayName = displayName,
+                mimeType = mime,
+                origDirPath = null,
+                sha256Hash = origHash
+            )
+        )
+        plainFile.delete()
+
+        val entity = IndexedFileEntity(
+            uriString = Uri.fromFile(destFile).toString(),
+            displayName = displayName,
+            parentPath = "Encrypted Vault",
+            sourceType = "VAULT",
+            sourceId = "vault",
+            mimeType = mime,
+            category = FileCategory.VAULT.name,
+            sizeBytes = plainSize,
+            lastModified = System.currentTimeMillis(),
+            lastAccessedAt = System.currentTimeMillis(),
+            sha256Hash = origHash,
+            isEncrypted = true,
+            isStarred = false,
+            isHiddenOrTemp = false,
+            pendingVaultPromotion = needsPromotion
+        )
+        dao.upsertFile(entity)
+        entity
+    }
+
+    /**
+     * Atomically promotes any Keystore-staged (`AEF1`, `pendingVaultPromotion = true`) LAN auto-seal
+     * items into the active real Vault `AEF3` DEK scope. Never exposed to `vault_decoy`.
+     */
+    suspend fun promotePendingVaultEntries(realDek: SecretKey): Int = withContext(Dispatchers.IO) {
+        val pending = dao.getPendingVaultPromotionFiles()
+        if (pending.isEmpty()) return@withContext 0
+        var promoted = 0
+        pending.forEach { entity ->
+            val src = Uri.parse(entity.uriString).path?.let { File(it) } ?: return@forEach
+            if (!src.exists()) {
+                dao.deleteFileByUri(entity.uriString)
+                return@forEach
+            }
+            val tmpPlain = File(previewDir.apply { mkdirs() }, "promote_${UUID.randomUUID()}.tmp")
+            val tmpEnc = File(src.parentFile, "${src.name}.promote")
+            try {
+                tmpPlain.outputStream().use { out ->
+                    CryptoManager.decryptFileToStream(src, out, vaultDek = null)
+                }
+                tmpPlain.inputStream().use { input ->
+                    CryptoManager.encryptStreamToFile(input, tmpEnc, vaultDek = realDek)
+                }
+                if (tmpEnc.exists() && tmpEnc.length() > 0L && src.delete() && tmpEnc.renameTo(src)) {
+                    dao.upsertFile(entity.copy(pendingVaultPromotion = false, lastModified = System.currentTimeMillis()))
+                    promoted++
+                }
+            } catch (_: Throwable) {
+                tmpEnc.delete()
+            } finally {
+                tmpPlain.delete()
+                if (tmpEnc.exists()) tmpEnc.delete()
+            }
+        }
+        promoted
+    }
+
+    /**
+     * Decrypts a Vault entry in-memory/ephemeral staging and re-seals it into an `AEF2` portable
+     * `.aethervault` container at [destFile] for zero-knowledge remote SFTP/WebDAV Vault backup.
+     */
+    suspend fun stageVaultEntryForPortableBackup(
+        entity: IndexedFileEntity,
+        vaultDek: SecretKey?,
+        passphrase: String,
+        destFile: File
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (passphrase.isEmpty()) return@withContext false
+        val src = Uri.parse(entity.uriString).path?.let { File(it) } ?: return@withContext false
+        if (!src.exists()) return@withContext false
+        val tmpPlain = File(previewDir.apply { mkdirs() }, "vbackup_${UUID.randomUUID()}.tmp")
+        val chars = passphrase.toCharArray()
+        try {
+            val effectiveDek = if (entity.pendingVaultPromotion) null else vaultDek
+            tmpPlain.outputStream().use { out ->
+                CryptoManager.decryptFileToStream(src, out, effectiveDek)
+            }
+            tmpPlain.inputStream().use { input ->
+                CryptoManager.encryptPortableToFile(
+                    input = input,
+                    destFile = destFile,
+                    passphrase = chars,
+                    originalName = entity.displayName,
+                    mimeType = entity.mimeType,
+                    originalSizeBytes = tmpPlain.length()
+                )
+            }
+            destFile.exists() && destFile.length() > 0L
+        } catch (_: Throwable) {
+            destFile.delete()
+            false
+        } finally {
+            chars.fill('\u0000')
+            tmpPlain.delete()
+        }
     }
 }

@@ -140,6 +140,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Maps a [FileCategory] name to its representative Material icon and WCAG-safe accent tint. */
 fun categoryVisual(category: String): Pair<ImageVector, Color> {
     return when (runCatching { FileCategory.valueOf(category) }.getOrDefault(FileCategory.OTHER)) {
         FileCategory.DOCUMENTS -> Icons.Filled.Description to CatDocuments
@@ -172,19 +173,20 @@ fun FileThumbnailBox(
     sizeBytes: Long = 0L,
     lastModified: Long = 0L,
     boxSize: Dp = 46.dp,
-    cornerRadius: Dp = 16.dp
+    cornerRadius: Dp = 16.dp,
+    preloadedApkMeta: com.example.data.mime.ApkMetadata? = null
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { ThumbnailEngine.getImageLoader(context) }
     val customIconTint = LocalLiquidGlass.current.customIconTint
     val resolvedTint = customIconTint ?: tint
     val isApk = !isEncrypted && ApkMetadataHelper.isApkFile(mimeType, displayName)
-    var apkMeta by remember(uriString, sizeBytes, lastModified, isApk) {
+    var apkMeta by remember(uriString, sizeBytes, lastModified, isApk, preloadedApkMeta) {
         mutableStateOf(
-            if (isApk) ApkMetadataHelper.getCached(uriString, sizeBytes, lastModified) else null
+            preloadedApkMeta ?: if (isApk) ApkMetadataHelper.getCached(uriString, sizeBytes, lastModified) else null
         )
     }
-    LaunchedEffect(uriString, sizeBytes, lastModified, isApk) {
+    LaunchedEffect(uriString, sizeBytes, lastModified, isApk, preloadedApkMeta) {
         if (isApk && apkMeta == null) {
             apkMeta = ApkMetadataHelper.loadApkMetadata(context, uriString, sizeBytes, lastModified)
         }
@@ -449,7 +451,8 @@ fun FileRowCard(
                     displayName = item.file.displayName,
                     sizeBytes = item.file.sizeBytes,
                     lastModified = item.file.lastModified,
-                    cornerRadius = 12.dp
+                    cornerRadius = 12.dp,
+                    preloadedApkMeta = apkMeta
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -463,11 +466,19 @@ fun FileRowCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    val rowSubtitle = if (isApk && apkMeta != null) {
-                        val ver = apkMeta?.versionName?.let { "v$it" } ?: "v${apkMeta?.versionCode}"
-                        "${apkMeta?.appLabel} (${apkMeta?.packageName}) • $ver • ${formatBytes(item.file.sizeBytes)}"
-                    } else {
-                        "${formatBytes(item.file.sizeBytes)} / ${item.file.parentPath} / ${formatTimestamp(item.file.lastModified)}"
+                    val rowSubtitle = remember(
+                        item.file.sizeBytes,
+                        item.file.parentPath,
+                        item.file.lastModified,
+                        isApk,
+                        apkMeta
+                    ) {
+                        if (isApk && apkMeta != null) {
+                            val ver = apkMeta?.versionName?.let { "v$it" } ?: "v${apkMeta?.versionCode}"
+                            "${apkMeta?.appLabel} (${apkMeta?.packageName}) • $ver • ${formatBytes(item.file.sizeBytes)}"
+                        } else {
+                            "${formatBytes(item.file.sizeBytes)} / ${item.file.parentPath} / ${formatTimestamp(item.file.lastModified)}"
+                        }
                     }
                     Text(
                         text = rowSubtitle,
@@ -480,10 +491,9 @@ fun FileRowCard(
                         val rowGlass = LocalLiquidGlass.current
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            item.tags.forEach { tag ->
+                            item.tags.take(3).forEach { tag ->
                                 val tagColor = Color(tag.colorHex)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -591,7 +601,8 @@ fun FileGridTile(
                     sizeBytes = item.file.sizeBytes,
                     lastModified = item.file.lastModified,
                     boxSize = 44.dp,
-                    cornerRadius = 10.dp
+                    cornerRadius = 10.dp,
+                    preloadedApkMeta = apkTileMeta
                 )
                 if (item.file.isStarred) {
                     Icon(
@@ -609,12 +620,15 @@ fun FileGridTile(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = if (isApkTile && apkTileMeta != null) {
+            val tileSubtitle = remember(item.file.sizeBytes, item.file.category, isApkTile, apkTileMeta) {
+                if (isApkTile && apkTileMeta != null) {
                     "${apkTileMeta?.appLabel} • v${apkTileMeta?.versionName ?: apkTileMeta?.versionCode}"
                 } else {
                     "${formatBytes(item.file.sizeBytes)} / ${item.file.category}"
-                },
+                }
+            }
+            Text(
+                text = tileSubtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

@@ -74,7 +74,7 @@ enum class HelpCategory(val label: String) {
     ALL("All"),
     ENCRYPTION("Encryption & Vault"),
     SHARING("Safe Sharing"),
-    CONNECT("LAN, Cloud & DLNA"),
+    CONNECT("LAN, SFTP/WebDAV & DLNA"),
     LEGAL("Legal & Ads")
 }
 
@@ -89,7 +89,7 @@ enum class HelpTopicId {
 }
 
 enum class HelpQuickAction(val label: String) {
-    OPEN_CLOUD_TUTORIAL("Open Cloud OAuth Guide"),
+    OPEN_CLOUD_TUTORIAL("Open SFTP & WebDAV Guide"),
     REPLAY_WELCOME("Replay Welcome Tour"),
     OPEN_LEGAL_TERMS("View EULA & Ad Terms")
 }
@@ -163,13 +163,13 @@ val AetherHelpCatalog: List<HelpTopic> = listOf(
     HelpTopic(
         id = HelpTopicId.CLOUD_E2EE_OAUTH,
         category = HelpCategory.CONNECT,
-        title = "Cloud Sync & Zero-Knowledge Cloud E2EE",
-        tooltipSummary = "Link Google Drive, OneDrive, iCloud WebDAV, WebDAV, or SFTP mounts. Turning on 'Encrypt before upload' seals files into .aethervault locally before sending them to the cloud.",
-        visualFlow = "Local File -> Local .aethervault (Keystore Passphrase) -> Cloud Provider",
+        title = "SFTP, WebDAV & Zero-Knowledge E2EE",
+        tooltipSummary = "Link SFTP (SSH) or WebDAV (Nextcloud, ownCloud, NAS) mounts. Turning on 'Encrypt before upload' seals files into .aethervault locally before transferring them.",
+        visualFlow = "Local File -> Local .aethervault (Keystore Passphrase) -> SFTP / WebDAV",
         steps = listOf(
-            "Zero-Knowledge Upload: When Cloud E2EE is toggled on for a connection, files leave your phone already encrypted with your cloud passphrase.",
-            "Auto-Decrypt on Download: Downloading an encrypted cloud file back into AetherFiles automatically unlocks it using your Keystore-saved passphrase.",
-            "Need OAuth Token Steps? Open the interactive Cloud OAuth Guide below for Google Drive, OneDrive, iCloud App-Specific Passwords, WebDAV, and SFTP."
+            "Zero-Knowledge Upload: When E2EE Before Upload is toggled on for a server mount, files leave your phone already encrypted with your passphrase.",
+            "Auto-Decrypt on Download: Downloading an encrypted file back into AetherFiles automatically unlocks it using your Keystore-saved passphrase.",
+            "Need Setup Steps? Open the interactive SFTP & WebDAV Guide below for Nextcloud/NAS WebDAV and SSH/SFTP endpoints."
         ),
         icon = Icons.Filled.CloudSync,
         quickAction = HelpQuickAction.OPEN_CLOUD_TUTORIAL
@@ -201,6 +201,10 @@ val AetherHelpCatalog: List<HelpTopic> = listOf(
     )
 )
 
+/**
+ * Contextual `?` info button using a Lumo [TooltipBox] that opens a plain-language modal summary
+ * and deep-links into the full [HelpCenterDialog].
+ */
 @Composable
 fun AetherInfoTooltipButton(
     topicId: HelpTopicId,
@@ -384,7 +388,7 @@ fun HelpCenterDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Help Center & Tutorials", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = "How encryption, sharing, LAN E2EE, Cloud & DLNA work",
+                            text = "How encryption, sharing, LAN E2EE, SFTP/WebDAV & DLNA work",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -397,7 +401,7 @@ fun HelpCenterDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search PIN, Decoy, QR, DLNA, Cloud...") },
+                    placeholder = { Text("Search PIN, Decoy, QR, DLNA, SFTP...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {

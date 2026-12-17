@@ -89,6 +89,10 @@ import me.saket.telephoto.zoomable.rememberZoomableState
 import java.io.File
 import java.util.Locale
 
+/**
+ * Reactive media thumbnail that opens a Telephoto sub-sampled pinch/double-tap fullscreen image
+ * viewer on tap.
+ */
 @Composable
 fun ReactiveFullImage(
     uri: Uri,

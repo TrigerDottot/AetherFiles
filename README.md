@@ -6,7 +6,7 @@
 
 ### *Expressive Crystal, Zero-Knowledge Android File Manager*
 
-A modern Jetpack Compose file manager styled with **Expressive Crystal** frosted-glass surfaces (**Haze** real-time backdrop blur, AGSL `RuntimeShader` specular rims, and bridged **Lumo UI** primitives), hardware-backed **AES-256-GCM Vault** security (with PIN-wrapped keys, Decoy mode, and portable sharing), plug-and-play **ECDH LAN E2EE** (one-tap SAS Match Code + QR pairing), cloud E2EE mounts, DLNA streaming, and APK metadata inspection — engineered for fast cold starts across phones, foldables, and tablets.
+A modern Jetpack Compose file manager styled with **High-Refraction Liquid Glass**, **Frosted Glass**, and **Material 3 Expressive (M3E)** physics (**Haze** real-time backdrop blur, AGSL `RuntimeShader` specular caustics, buoyant spatial springs, a floating detached pill dock, and bridged **Lumo UI** primitives), hardware-backed **AES-256-GCM Vault** security (PIN-wrapped keys, Decoy mode, and portable `.aethervault` / AES-256 `.zip` sharing), plug-and-play **ECDH LAN E2EE** (one-tap SAS Match Code + QR pairing), **SFTP & WebDAV** remote mounts with optional client-side E2EE, DLNA streaming, and APK metadata inspection — engineered for fast cold starts across phones, foldables, and tablets.
 
 <p>
   <img src="https://img.shields.io/badge/Platform-Android%207.0%2B%20(API%2024--36)-235b67?style=for-the-badge&logo=android&logoColor=white" alt="Android API 24-36" />
@@ -29,7 +29,7 @@ A modern Jetpack Compose file manager styled with **Expressive Crystal** frosted
     <td width="50%" valign="top">
       <h3>🗂️ Multi-Source Explorer &amp; Instant Indexing</h3>
       <ul>
-        <li><b>Unified Source Picker:</b> Browse All Indexed, App Workspace, Internal Shared Memory, SAF External Drives (SD/USB OTG), and mounted Cloud endpoints.</li>
+        <li><b>Unified Source Picker:</b> Browse All Indexed, App Workspace, Internal Shared Memory, SAF External Drives (SD/USB OTG), and mounted SFTP / WebDAV endpoints.</li>
         <li><b>Instant Cold Start &amp; Two-Phase Scan:</b> Renders cached homescreen snapshots immediately via <code>HomeScreenSnapshotCache</code>, diffs visible items first (<code>rescanHomescreenDiff</code>), then lazily walks remaining storage in the background (<code>passiveScanRemainingStorage</code>).</li>
         <li><b>Drag-to-Reorder Custom Folder Pins:</b> Long-press and drag custom folder shortcuts in the Files hub (<code>Reorderable</code>) with order persisted across launches via DataStore (<code>pinnedFolderOrder</code>).</li>
         <li><b>Batch Selection &amp; Multi-File Share:</b> Multi-select files in list or grid mode to share single items (via the Secure Share sheet) or multi-file batches (<code>ACTION_SEND_MULTIPLE</code>), tag, organize, compress to ZIP, or delete.</li>
@@ -48,21 +48,21 @@ A modern Jetpack Compose file manager styled with **Expressive Crystal** frosted
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>📡 Plug-n-Play LAN E2EE, Cloud E2EE &amp; DLNA</h3>
+      <h3>📡 Plug-n-Play LAN E2EE, SFTP/WebDAV &amp; DLNA</h3>
       <ul>
         <li><b>Ephemeral ECDH P-256 + HKDF-SHA256 LAN Transfers:</b> Pair in one tap via a <b>4-digit SAS Match Code</b> Accept prompt (with Trusted Devices memory) or by scanning a receiver <b>QR code</b> (<code>aetherlan://v2</code>), with a segmented Lumo <b>OTP PIN</b> input for legacy fallback.</li>
         <li><b>Multi-File Streaming &amp; Integrity:</b> Transfers batches in encrypted 64 KB chunks with live progress/speed telemetry, cancellation, and SHA-256 verification.</li>
-        <li><b>Cloud Mounts &amp; Client-Side E2EE:</b> SFTP (JSch), WebDAV, Google Drive, OneDrive, and iCloud WebDAV with Keystore-sealed credentials, optional pre-upload <code>.aethervault</code> sealing, WorkManager background sync, and built-in OAuth setup tutorials.</li>
+        <li><b>SFTP &amp; WebDAV Mounts with Client-Side E2EE:</b> Direct SFTP (JSch) and WebDAV (Nextcloud / ownCloud / NAS) mounts with Keystore-sealed credentials, optional pre-upload <code>.aethervault</code> sealing, WorkManager background sync, and built-in setup tutorials.</li>
         <li><b>DLNA Media Server:</b> Foreground UPnP/SSDP server (<code>DlnaMediaService</code>) with initializing status feedback to stream local audio, video, and photos to Smart TVs.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🧭 Previews, Analytics, Help Center &amp; Studio</h3>
+      <h3>🧭 Previews, Analytics, Help Center &amp; Glance Widget</h3>
       <ul>
         <li><b>Zoomable Previews &amp; Media:</b> Reactive preview sheet with <b>Telephoto</b> sub-sampled pinch/double-tap fullscreen image viewer, Audio/Video playback, PDF/DOCX/Markdown reader, APK metadata preview, and ZIP/RAR engine.</li>
         <li><b>Dashboard Telemetry &amp; Shimmer Skeletons:</b> Interactive <b>Vico (<code>compose-m3</code>)</b> dual-series Read/Write MB/s charts with touch-to-scrub tooltips, fragmentation gauge, duplicate cleaner, and window-coordinated <b>Compose Shimmer</b> loading skeletons.</li>
-        <li><b>Onboarding, Legal Gate &amp; Tooltips:</b> Swipeable 4-slide walkthrough culminating in a versioned <b>EULA, Privacy Policy &amp; Ad Consent (UMP)</b> gate, plus contextual Lumo hover/tap <code>?</code> tooltips and searchable Help Center.</li>
-        <li><b>Glance Widgets &amp; Live Studio:</b> Configurable Glance home widgets, 6-slot live custom colorizer with Lumo sliders, and custom swipe/module controls.</li>
+        <li><b>Interactive Theme-Synced Glance Widget:</b> Configurable home-screen widget adapting dynamically to the selected theme preset, dark/light mode, and custom colors, opening an inline responsive mini file-details view with thumbnail preview and Open / Rename / Share / Delete / Encrypt actions.</li>
+        <li><b>Onboarding, Legal Gate &amp; Tooltips:</b> Swipeable 4-slide walkthrough culminating in a versioned <b>EULA, Privacy Policy &amp; Ad Consent (UMP)</b> gate, plus contextual Lumo <code>?</code> tooltips and searchable Help Center.</li>
       </ul>
     </td>
   </tr>
@@ -76,7 +76,7 @@ A modern Jetpack Compose file manager styled with **Expressive Crystal** frosted
 | :--- | :--- | :--- |
 | **Vault Device Key (`AEF1`)** | Stored Vault files without PIN lock | Android Keystore AES-256-GCM hardware key, 64 KB chunked stream + encrypted metadata sidecar |
 | **PIN-Wrapped Vault (`AEF3`)** | PIN / Biometric &amp; Decoy Vault scopes | Random 256-bit DEK wrapped via `PBKDF2WithHmacSHA256` (120,000 rounds); Decoy PIN routes to isolated `vault_decoy` scope |
-| **Portable Export (`AEF2` / ZIP)** | Password-locked Shares &amp; Cloud E2EE uploads | Custom `.aethervault` (`PBKDF2` + AES-256-GCM 64 KB chunks) or standard `Zip4j` AES-256 encrypted `.zip` |
+| **Portable Export (`AEF2` / ZIP)** | Password-locked Shares &amp; Remote E2EE uploads | Custom `.aethervault` (`PBKDF2` + AES-256-GCM 64 KB chunks) or standard `Zip4j` AES-256 encrypted `.zip` |
 | **Plug-n-Play LAN (`AETHER_E2EE_V2`)** | Wi-Fi P2P transfers (One-Tap SAS &amp; QR Mode) | Ephemeral **ECDH `secp256r1`**, **HKDF-SHA256** (RFC 5869) transcript-bound session key, AES-256-GCM chunks, SHA-256 EOF check (plus legacy 6-digit OTP PIN `V1` fallback) |
 
 > **Ad-Free Privacy Zones:** AdMob banners and native cards (consent-managed via Google UMP) appear only in general browsing screens (Files, Connect, Dashboard) and are **strictly suppressed** inside the Encrypted Vault, File Previews, Share Sheet, Theme Studio, and Welcome Tour.
@@ -85,20 +85,20 @@ A modern Jetpack Compose file manager styled with **Expressive Crystal** frosted
 
 ## 🎨 Design Philosophy
 
-AetherFiles uses the **Expressive Crystal** frosted-glass design language built on **Plus Jakarta Sans** headings (weight `600`) and **Inter** body typography (`400`/`500`), separating translucent floating control chrome from high-contrast data cards (`>= 4.5:1` WCAG contrast) while honoring system `reducedMotion` and `reducedTransparency` accessibility settings:
+AetherFiles pairs **High-Refraction Liquid Glass**, **Frosted Glass**, and **Material 3 Expressive (M3E)** typography (**Plus Jakarta Sans** headings at weight `600`, **Inter** body text at `400`/`500`) across 6 recalibrated light/dark presets (`Expressive Crystal`, `Sage & Charcoal`, `Slate Cobalt`, `Editorial Red`, `Terracotta Peach`, and `System Dynamic`) and 6-slot live custom color overrides, while respecting system `reducedMotion` and `reducedTransparency` preferences:
 
 | Token | Value | Role |
 | :--- | :---: | :--- |
-| **Sky Mist** | `#E8F3F8` | Primary daylight canvas &amp; ambient gradient background |
-| **Crystal Mint** | `#CBEAE2` | Primary pastel highlight &amp; selected container tint |
-| **Soft Lavender** | `#E2DCFA` | Secondary chromatic accent &amp; category highlight |
+| **Sky Mist** | `#E8F3F8` | Primary daylight canvas &amp; ambient caustic gradient |
+| **Crystal Mint** | `#CBEAE2` | Primary pastel highlight &amp; caustic glow |
+| **Soft Lavender** | `#E2DCFA` | Secondary chromatic accent &amp; caustic highlight |
 | **Pastel Coral** | `#F7A894` | Warm highlight accent for telemetry &amp; badges |
-| **Crystal Teal / Ink** | `#235B67` / `#162429` | High-contrast interactive CTAs &amp; legible typography |
+| **Crystal Teal / Ink** | `#1F5460` / `#132025` | High-contrast interactive CTAs &amp; WCAG `>= 4.5:1` typography |
 
-- **Design Tokens (`ui/theme/DesignTokens.kt`):** Centralizes `CrystalRadii`, `CrystalSpacing`, `CrystalAccessibility`, `CrystalSurfaceRole`, damped physics specs in `CrystalMotion`, and `wcagContrastRatio`.
-- **Real-Time Haze Glass &amp; Shaders (`ui/theme/Modifiers.kt`):** `crystalGlassSurface` and `crystalFloatingChrome` apply hardware-accelerated **Haze** (`LocalHazeState`, `crystalHazeSource`, `crystalHazeBackdrop`) backdrop blur alongside AGSL `RuntimeShader` specular highlights (Android 13+), paired with `crystalCardSurface`, `crystalGroupedSurface`, `crystalPillSurface`, `crystalInputSurface`, `pressScale`, and `staggeredEntrance`.
-- **Bridged Lumo UI (`ui/lumo/`):** Lumo primitives (`Accordion`, `AlertDialog`, `Button`, `ModalBottomSheet`, `OTPTextField`, `Slider`, `Surface`, `Switch`, `Text`, `Tooltip`) generated via `lumo-ui` (`lumo.properties`) are bridged directly into `AetherFilesTheme` through `ProvideCrystalLumoTokens` (`LumoCrystalBridge.kt`), keeping a single theme source of truth across all 6 accent presets, dark/light modes, and 6-slot live custom colors.
-- **Adaptive Form Factors:** Dynamically switches between bottom `NavigationBar` on compact phones and side `NavigationRail` on foldables &amp; tablets (`WindowWidthSizeClass`), with edge-to-edge system bars and wrapping `FlowRow` chips in Studio.
+- **Two-Tier M3E Spring Physics (`ui/theme/DesignTokens.kt`):** Separates buoyant underdamped **Spatial Springs** (for detached dock pill sliding, morphing corner radii, drawer collapse, and press scale) from strictly critically damped **Effects Springs** (for opacity, tint, and specular shimmer stability), paired with `CrystalRadii`, `CrystalSpacing`, and `wcagContrastRatio`.
+- **Liquid Glass Chrome &amp; AGSL Shaders (`ui/theme/Modifiers.kt` &amp; `ui/components/LiquidGlass.kt`):** `HeroGlassCard` and `crystalFloatingChrome` combine real-time **Haze** backdrop blur (`LocalHazeState`, `crystalHazeSource`, `crystalHazeBackdrop`) with Android 13+ AGSL `RuntimeShader` specular highlights and Fresnel glass rims, framing the floating detached pill dock above scrolling content while keeping data rows on high-contrast `ContentSurfaceCard` surfaces.
+- **Bridged Lumo UI (`ui/lumo/`):** Active Lumo primitives (`Accordion`, `OTPTextField`, `Slider`, `Surface`, `Switch`, `Tooltip`) are bridged directly into `AetherFilesTheme` through `ProvideCrystalLumoTokens` (`LumoCrystalBridge.kt`).
+- **Adaptive Form Factors:** Dynamically switches between the floating detached pill dock on compact phones and a docked Liquid Glass `NavigationRail` on foldables &amp; tablets (`WindowWidthSizeClass`).
 
 ---
 
@@ -109,9 +109,9 @@ Built in **100% Kotlin** using **MVVM**, **Kotlin Coroutines &amp; StateFlow**, 
 ```mermaid
 flowchart LR
     UI["Jetpack Compose UI<br/>(Files / Vault / Connect / Dashboard / Studio / Onboarding)"] --> VM["AetherViewModel<br/>(StateFlow &amp; Coroutines)"]
-    UI --> Lumo["Expressive Crystal + Bridged Lumo UI<br/>(Haze / Shimmer / Telephoto / Vico / Reorderable)"]
+    UI --> Lumo["Expressive Crystal + Bridged Lumo UI<br/>(Haze / AGSL Shaders / Shimmer / Telephoto / Vico / Reorderable)"]
     VM --> Repo["FileRepository<br/>(Homescreen Diff / Passive Scan / SAF / Archives)"]
-    VM --> Net["Connectivity Layer<br/>(SFTP / WebDAV / Cloud / LAN ECDH &amp; QR / DLNA)"]
+    VM --> Net["Connectivity Layer<br/>(SFTP / WebDAV / LAN ECDH &amp; QR / DLNA)"]
     Repo --> Room["Room + KSP<br/>(Indexed Files / Vault / Tags / Folders / Sync Logs)"]
     Repo --> Crypto["CryptoManager<br/>(Keystore AES-256-GCM / PBKDF2 / ECDH + HKDF)"]
     Net --> Crypto
@@ -123,7 +123,7 @@ flowchart LR
 
 ```text
 app/src/main/java/com/example/
-├── MainActivity.kt                  # Edge-to-edge shell, LocalHazeState, NavRail/Bar, Overlays & APK Installer
+├── MainActivity.kt                  # Edge-to-edge shell, LocalHazeState, floating pill dock / NavRail & APK Installer
 ├── AetherFilesApp.kt                # Application singleton, dependencies & WorkManager wiring
 ├── ads/
 │   ├── AdMobCoordinator.kt          # Google UMP consent flow, AdMob initialization & native ad cache
@@ -136,23 +136,23 @@ app/src/main/java/com/example/
 │   ├── prefs/                       # DataStore prefs (incl. pinnedFolderOrder), HomeScreenSnapshotCache & widget config
 │   └── repo/                        # Two-phase indexer, I/O benchmark, Vault, Decoy & SAF bridge
 ├── network/
-│   ├── RemoteStorageService.kt      # SFTP (JSch), WebDAV, Drive, OneDrive & iCloud client abstractions
+│   ├── RemoteStorageService.kt      # SFTP (JSch) & WebDAV (OkHttp PROPFIND/PUT/GET) remote client
 │   ├── LanTransferManager.kt        # NSD + MulticastLock, ECDH V2 (SAS & QR) & V1 LAN socket engine
 │   └── DlnaMediaService.kt          # Foreground DLNA/SSDP home media server with startup state
 ├── security/                        # Keystore AES-256-GCM, PBKDF2 DEK wrap, ECDH P-256 & HKDF-SHA256
-├── sync/                            # WorkManager periodic & on-demand background sync worker
+├── sync/                            # WorkManager periodic & on-demand SFTP/WebDAV background sync worker
 ├── ui/
 │   ├── AetherViewModel.kt           # Reactive workspace state, pin reordering, batch share, Vault/Decoy & network ops
-│   ├── components/                  # LiquidGlass, LoadingSkeletons (compose-shimmer), FastScrollSlider,
+│   ├── components/                  # LiquidGlass (HeroGlassCard), LoadingSkeletons (compose-shimmer), FastScrollSlider,
 │   │                                # HelpCenterAndTooltips, LanE2eeSection, LanQrAndPairingComponents,
 │   │                                # SecureShareSheet, EncryptedUnlockDialog, VaultAuthComponents,
 │   │                                # MediaAndDocPreview (Telephoto zoomable viewer)
-│   ├── lumo/                        # Lumo UI plugin components & LumoCrystalBridge (ProvideCrystalLumoTokens)
+│   ├── lumo/                        # Active Lumo UI primitives (Accordion, OTPTextField, Slider, Surface, Switch, Tooltip) & LumoCrystalBridge
 │   ├── screens/                     # FilesDashboard (Reorderable pins), Vault, ConnectSync, Dashboard (Vico M3 charts),
 │   │                                # WorkspaceSettings, OnboardingAndLegalScreen, CloudSyncTutorial, ThemeCustomizerOverlay
 │   └── theme/                       # Expressive Crystal Color.kt, Type.kt (Plus Jakarta Sans & Inter),
-│                                    # DesignTokens.kt, Theme.kt & Modifiers.kt (Haze + AGSL shaders)
-└── widget/                          # Jetpack Glance configurable home-screen file widget
+│                                    # DesignTokens.kt (M3E springs), Theme.kt (6 calibrated palettes) & Modifiers.kt
+└── widget/                          # Theme-synced Jetpack Glance widget with inline mini file-details view
 ```
 
 ---
@@ -166,7 +166,7 @@ app/src/main/java/com/example/
 | **Background &amp; Widgets** | WorkManager `2.10.0`, Jetpack Glance `1.1.1` (Material 3 AppWidget) |
 | **Security &amp; Crypto** | Android Keystore (`AES/GCM/NoPadding`), ECDH (`secp256r1`), HKDF-SHA256, `PBKDF2WithHmacSHA256`, Jetpack Biometric `1.1.0` |
 | **QR &amp; Camera** | CameraX `1.5.0` (`camera2`, `core`, `lifecycle`, `view`), ZXing Core `3.5.3` |
-| **Networking &amp; Archives** | OkHttp `4.10.0`, Retrofit `2.12.0`, Moshi `1.15.2`, JSch `0.2.21` (SFTP), Zip4j `2.11.6`, Junrar `7.5.5` |
+| **Networking &amp; Archives** | OkHttp `4.10.0`, JSch `0.2.21` (SFTP), Zip4j `2.11.6`, Junrar `7.5.5` |
 | **Monetization &amp; Consent** | Google Play Services Ads `25.5.0`, Google User Messaging Platform (`UMP`) `4.0.0` |
 | **Build &amp; Testing** | AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Kotlinx Serialization `1.8.0`, JUnit 4, Robolectric `4.16.1` |
 
@@ -189,7 +189,7 @@ cd aetherfiles
 ./gradlew :app:assembleDebug
 
 # Run local JVM & Robolectric test suites
-# (Snapshot & Two-Phase Scan, Navigation/Tokens/Lumo Bridge/Vico/Skeletons/Pins, Vault AEF2/AEF3 & Zip4j, ECDH LAN & QR protocol)
+# (Snapshot & Two-Phase Scan, Navigation/Tokens/Lumo Bridge/Vico/Skeletons/Pins, Vault AEF2/AEF3 & Zip4j, ECDH LAN & QR, Glance Widget)
 ./gradlew :app:testDebugUnitTest
 ```
 
@@ -205,8 +205,8 @@ AetherFiles requests permissions transparently via an in-app rundown and just-in
 - `REQUEST_INSTALL_PACKAGES` — Enables launching Android's native Package Installer when the user explicitly selects **Install APK** from an `.apk` preview.
 - `CAMERA` *(runtime only, hardware optional `required="false"`)* — Requested only when opening the LAN QR Code Scanner to scan another device's `aetherlan://v2` invite code.
 - `USE_BIOMETRIC` — Optional fingerprint/face unlock for the AES-256 Vault and Decoy Vault.
-- `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` — Cloud mounts, SFTP/WebDAV, mDNS peer discovery (`MulticastLock`), LAN E2EE transfers, and DLNA SSDP discovery.
-- `FOREGROUND_SERVICE_DATA_SYNC` &amp; `FOREGROUND_SERVICE_MEDIA_PLAYBACK` — Reliable background cloud sync (`WorkManager`) and DLNA streaming (`DlnaMediaService`).
+- `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` — SFTP &amp; WebDAV remote mounts, mDNS peer discovery (`MulticastLock`), LAN E2EE transfers, and DLNA SSDP discovery.
+- `FOREGROUND_SERVICE_DATA_SYNC` &amp; `FOREGROUND_SERVICE_MEDIA_PLAYBACK` — Reliable background SFTP/WebDAV sync (`WorkManager`) and DLNA streaming (`DlnaMediaService`).
 - `POST_NOTIFICATIONS` *(API 33+)* — Sync progress and DLNA server foreground notifications.
 - `AD_ID` — Used strictly alongside Google UMP consent management (Privacy Sandbox AdServices permissions are explicitly removed from manifest merge).
 

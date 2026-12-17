@@ -60,15 +60,21 @@ import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.components.CrystalAccordionSection
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.HelpTopicId
+import com.example.ui.components.HeroGlassCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.formatBytes
 import com.example.ui.components.launchVaultBiometricPrompt
 import com.example.ui.components.queryBiometricCapability
 import com.example.ui.theme.CrystalRadii
+import com.example.ui.theme.LocalCrystalBottomInset
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalHazeSource
 
+/**
+ * Hardware-backed AES-256-GCM Zero-Knowledge Vault screen supporting PIN/Biometric unlock,
+ * isolated Decoy Vault sessions, `FLAG_SECURE` hardening, auto-lock timers, and portable container decoding.
+ */
 @Composable
 fun VaultScreen(
     vaultFiles: List<FileWithTags>,
@@ -92,6 +98,7 @@ fun VaultScreen(
     onFileTap: (FileWithTags) -> Unit,
     onDecryptToWorkspace: (String) -> Unit,
     onUserInteraction: () -> Unit = {},
+    onSuppressNextBackgroundLock: () -> Unit = {},
     onOpenHelpCenter: (HelpTopicId) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -117,6 +124,7 @@ fun VaultScreen(
 
     fun launchBiometric() {
         val act = activity ?: return
+        onSuppressNextBackgroundLock()
         launchVaultBiometricPrompt(
             activity = act,
             title = "Unlock AetherFiles Vault",
@@ -135,8 +143,9 @@ fun VaultScreen(
         }
     }
 
+    val dockBottomClearance = LocalCrystalBottomInset.current
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + dockBottomClearance),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)
     ) {
@@ -190,7 +199,10 @@ fun VaultScreen(
 
         if (authRequired && !isUnlocked) {
             item(key = "vault_gate") {
-                ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
+                HeroGlassCard(
+                    shape = RoundedCornerShape(CrystalRadii.featureCard),
+                    cornerRadiusHint = CrystalRadii.featureCard
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -291,6 +303,7 @@ fun VaultScreen(
                             PrimaryCtaButton(
                                 onClick = {
                                     onUserInteraction()
+                                    onSuppressNextBackgroundLock()
                                     docPicker.launch(arrayOf("*/*"))
                                 },
                                 modifier = Modifier
@@ -315,6 +328,7 @@ fun VaultScreen(
                         SecondaryOutlineButton(
                             onClick = {
                                 onUserInteraction()
+                                onSuppressNextBackgroundLock()
                                 encryptedContainerPicker.launch(arrayOf("*/*"))
                             },
                             modifier = Modifier

@@ -74,11 +74,15 @@ import com.example.data.prefs.CustomColorSlot
 import com.example.data.prefs.WorkspacePreferences
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.GlassCard
+import com.example.ui.components.HeroGlassCard
 import com.example.ui.components.LiquidGlassBackground
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.components.pressScale
+import com.example.ui.theme.CrystalMotion
+import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.LocalLiquidGlass
+import com.example.ui.theme.rememberMorphingCornerShape
 import java.util.Locale
 
 private val PaletteSwatches: List<Long> = listOf(
@@ -101,6 +105,10 @@ private val PaletteSwatches: List<Long> = listOf(
     0xFFE11D48L  // Crimson Rose
 )
 
+/**
+ * Ad-free live theme customizer overlay with 6-slot ARGB color selection, HSL/hex sliders,
+ * curated swatches, and an interactive Expressive Crystal UI preview card.
+ */
 @Composable
 fun ThemeCustomizerOverlay(
     preferences: WorkspacePreferences,
@@ -141,9 +149,12 @@ fun ThemeCustomizerOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)) +
-            scaleIn(initialScale = 0.95f, animationSpec = tween(AetherMotion.EnterDurationMs, easing = AetherMotion.EaseOut)),
-        exit = fadeOut(tween(AetherMotion.ExitDurationMs, easing = AetherMotion.EaseOut))
+        enter = fadeIn(CrystalMotion.effectsFloatSpec(glass.reducedMotion)) +
+            scaleIn(
+                initialScale = 0.94f,
+                animationSpec = CrystalMotion.windowScaleSpring(glass.reducedMotion)
+            ),
+        exit = fadeOut(CrystalMotion.effectsFloatSpec(glass.reducedMotion))
     ) {
         LiquidGlassBackground(
             modifier = Modifier
@@ -236,12 +247,12 @@ fun ThemeCustomizerOverlay(
                     }
 
                     // Starting Page Storage Glass Card Replica
-                    GlassCard(
-                        shape = RoundedCornerShape(32.dp),
-                        elevated = true,
+                    HeroGlassCard(
+                        shape = RoundedCornerShape(CrystalRadii.featureCard),
+                        cornerRadiusHint = CrystalRadii.featureCard,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .targetRing(CustomColorSlot.CARD_SURFACE, radius = 32),
+                            .targetRing(CustomColorSlot.CARD_SURFACE, radius = 28),
                         onClick = { selectedSlot = CustomColorSlot.CARD_SURFACE }
                     ) {
                         Column(
@@ -513,7 +524,7 @@ fun ThemeCustomizerOverlay(
                                         borderColor = glass.pillBorder,
                                         selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                     ),
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = rememberMorphingCornerShape(isSelected),
                                     label = { Text(slot.label, maxLines = 1, softWrap = false) },
                                     modifier = Modifier.testTag("color_slot_${slot.name}")
                                 )

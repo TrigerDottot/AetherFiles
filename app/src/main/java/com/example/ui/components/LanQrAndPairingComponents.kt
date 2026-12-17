@@ -91,6 +91,7 @@ import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
 import java.util.concurrent.Executors
 
+/** Renders a ZXing QR matrix for [payload] (`aetherlan://v2`) into an [ImageBitmap]. */
 fun generateQrImageBitmap(payload: String, sizePx: Int = 512): ImageBitmap? {
     if (payload.isBlank()) return null
     return runCatching {

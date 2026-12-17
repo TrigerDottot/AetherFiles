@@ -52,6 +52,10 @@ import com.google.android.gms.ads.nativead.MediaView
 import com.google.android.gms.ads.nativead.NativeAd
 import com.google.android.gms.ads.nativead.NativeAdView
 
+/**
+ * Renders a consent-aware Google AdMob anchored adaptive banner inside general browsing screens,
+ * keeping ad-free privacy zones untouched.
+ */
 @Composable
 fun AnchoredAdaptiveBannerSlot(
     adUnitId: String,

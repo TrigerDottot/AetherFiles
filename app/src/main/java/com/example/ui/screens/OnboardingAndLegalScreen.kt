@@ -109,11 +109,11 @@ private val WelcomeSlides = listOf(
     ),
     WelcomeSlide(
         badgeLabel = "Connect",
-        title = "Plug-n-Play LAN E2EE, Cloud & DLNA",
-        summary = "Send files across Wi-Fi with zero manual PIN typing, mount encrypted cloud storage, or stream media to Smart TVs.",
+        title = "Plug-n-Play LAN E2EE, SFTP/WebDAV & DLNA",
+        summary = "Send files across Wi-Fi with zero manual PIN typing, mount encrypted SFTP or WebDAV storage, or stream media to Smart TVs.",
         highlights = listOf(
             "LAN E2EE uses ephemeral ECDH P-256 keys: pair with a 4-digit Match Code or scan a QR code.",
-            "Cloud E2EE optionally seals files locally into .aethervault before Google Drive, OneDrive, WebDAV, or SFTP upload.",
+            "Pre-upload E2EE optionally seals files locally into .aethervault before WebDAV or SFTP transfer.",
             "DLNA UPnP server streams local video, music, and photos to Smart TVs on the same Wi-Fi."
         ),
         icon = Icons.Filled.WifiTethering
@@ -126,6 +126,10 @@ enum class LegalTab(val label: String) {
     ADS("Ads & Consent")
 }
 
+/**
+ * Interactive 4-page onboarding pager introducing Workspace, Encrypted Vault, and LAN/SFTP/DLNA,
+ * paired with a versioned EULA, Privacy Policy, and Google UMP advertising consent gate.
+ */
 @Composable
 fun OnboardingAndLegalScreen(
     isReplayOnly: Boolean,
@@ -488,7 +492,7 @@ private fun LegalDocumentContent(
     when (tab) {
         LegalTab.EULA -> {
             LegalClause("1. End-User License & Ownership", "AetherFiles grants you a personal, non-exclusive, revocable license to use the application. You retain full ownership of every file, folder, Vault archive, and media asset you manage.")
-            LegalClause("2. Zero-Knowledge Vault Key Notice", "Vault PINs, Decoy PINs, Cloud E2EE passphrases, and portable .aethervault / AES-256 .zip passwords never leave your device. AetherFiles cannot recover forgotten PINs or decrypt locked containers without your secret.")
+            LegalClause("2. Zero-Knowledge Vault Key Notice", "Vault PINs, Decoy PINs, Remote E2EE passphrases, and portable .aethervault / AES-256 .zip passwords never leave your device. AetherFiles cannot recover forgotten PINs or decrypt locked containers without your secret.")
             LegalClause("3. User Responsibility for Transfers & DLNA", "You are solely responsible for verifying recipients during LAN E2EE transfers and understanding that DLNA/UPnP streams media unencrypted over your local Wi-Fi network for Smart TV compatibility.")
             LegalClause("4. Warranty & Liability Limitation", "AetherFiles is provided on an 'AS IS' basis without implied warranties. Always keep backups of irreplaceable files before deleting, moving, deduplicating, or defragmenting storage.")
         }
@@ -496,7 +500,7 @@ private fun LegalDocumentContent(
         LegalTab.PRIVACY -> {
             LegalClause("1. Local-First Processing", "All file indexing, metadata extraction, thumbnails, tag databases, and encryption operations run locally on your Android device. AetherFiles maintains no private cloud analytics database.")
             LegalClause("2. Least-Privilege Permissions", "Camera access is requested only if you open the LAN QR Scanner. Notification access is requested only for foreground DLNA/transfer alerts. All Files Access is optional and user-controlled.")
-            LegalClause("3. Direct Cloud Connections", "When you configure Google Drive, OneDrive, iCloud WebDAV, WebDAV, or SFTP mounts, credentials are sealed in Android Keystore and transmitted directly to the endpoints you specify.")
+            LegalClause("3. Direct SFTP & WebDAV Connections", "When you configure SFTP or WebDAV mounts, credentials are sealed in Android Keystore and transmitted directly to the server endpoints you specify.")
         }
 
         LegalTab.ADS -> {

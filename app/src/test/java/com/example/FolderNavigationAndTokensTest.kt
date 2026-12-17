@@ -29,6 +29,7 @@ import com.example.data.prefs.WorkspacePreferences
 import com.example.data.repo.BrowserNode
 import com.example.data.repo.IoBenchmarkResult
 import com.example.data.repo.StorageHealthSummary
+import com.example.network.CloudProvider
 import com.example.ui.BrowseCrumb
 import com.example.ui.StorageSource
 import com.example.ui.components.CrystalAccordionSection
@@ -37,6 +38,7 @@ import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.lumo.CrystalLumoTheme
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FilesDashboardScreen
+import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.AetherFilesTheme
 import com.example.ui.theme.CatArchives
 import com.example.ui.theme.CatAudio
@@ -51,6 +53,7 @@ import com.example.ui.theme.CrystalInk
 import com.example.ui.theme.CrystalInkMuted
 import com.example.ui.theme.CrystalTeal
 import com.example.ui.theme.CustomThemeOverrides
+import com.example.ui.theme.GlassIntensity
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SkyMist
@@ -58,6 +61,7 @@ import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.resolvePresetVisualPalette
 import com.example.ui.theme.wcagContrastRatio
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -107,6 +111,38 @@ class FolderNavigationAndTokensTest {
         }
         composeRule.waitForIdle()
         assertTrue(checkedSurfaceSeparation)
+    }
+
+    @Test
+    fun allAccentPresetsHaveDistinctCausticsContrastAndCalibratedGlassOptics() {
+        assertTrue(GlassIntensity.CRYSTAL.fillAlpha < GlassIntensity.SUBTLE.fillAlpha)
+        assertTrue(GlassIntensity.SUBTLE.fillAlpha < GlassIntensity.FROSTED.fillAlpha)
+        assertTrue(GlassIntensity.FROSTED.blurRadius > GlassIntensity.CRYSTAL.blurRadius)
+        assertTrue(GlassIntensity.CRYSTAL.blurRadius > GlassIntensity.SUBTLE.blurRadius)
+        assertTrue(GlassIntensity.CRYSTAL.refractionStrength > GlassIntensity.FROSTED.refractionStrength)
+        assertTrue(GlassIntensity.FROSTED.noiseFactor > GlassIntensity.CRYSTAL.noiseFactor)
+
+        val minContrast = CrystalAccessibility.MinTextContrastRatio
+        listOf(false, true).forEach { isDark ->
+            val signatures = AccentPreset.entries.map { preset ->
+                val palette = resolvePresetVisualPalette(preset, darkTheme = isDark)
+                assertEquals(isDark, palette.isDark)
+                assertTrue(
+                    "Low onBackground contrast for $preset (dark=$isDark)",
+                    wcagContrastRatio(palette.onBackground, palette.canvasTop) >= minContrast
+                )
+                assertTrue(
+                    "Low onSurface contrast for $preset (dark=$isDark)",
+                    wcagContrastRatio(palette.onSurface, palette.surfaceBase) >= minContrast
+                )
+                assertTrue(
+                    "Low onSurfaceVariant contrast for $preset (dark=$isDark)",
+                    wcagContrastRatio(palette.onSurfaceVariant, palette.surfaceBase) >= minContrast
+                )
+                Triple(palette.canvasTop, palette.primary, palette.causticPrimary)
+            }
+            assertEquals(AccentPreset.entries.size, signatures.toSet().size)
+        }
     }
 
     @Test
@@ -298,6 +334,13 @@ class FolderNavigationAndTokensTest {
         composeRule.onNodeWithTag("test_accordion_header").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Expanded diagnostics").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Studio").performClick()
+        composeRule.mainClock.advanceTimeBy(180)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Files").performClick()
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.waitForIdle()
     }
 
     @Test
@@ -444,5 +487,13 @@ class FolderNavigationAndTokensTest {
         composeRule.onNodeWithTag("dashboard_lazy_list").performScrollToNode(hasTestTag("vico_io_telemetry_chart"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vico_io_telemetry_chart").assertIsDisplayed()
+    }
+
+    @Test
+    fun remoteProvidersAreRestrictedToSftpAndWebdavOnly() {
+        assertEquals(
+            setOf(CloudProvider.SFTP, CloudProvider.WEBDAV),
+            CloudProvider.entries.toSet()
+        )
     }
 }

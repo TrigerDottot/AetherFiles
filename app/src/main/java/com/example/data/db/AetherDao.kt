@@ -119,8 +119,11 @@ interface AetherDao {
     fun observeRecentFiles(limit: Int): Flow<List<FileWithTags>>
 
     @Transaction
-    @Query("SELECT * FROM indexed_files WHERE isEncrypted = 1 AND sourceId = :sourceId ORDER BY lastModified DESC")
+    @Query("SELECT * FROM indexed_files WHERE isEncrypted = 1 AND sourceId = :sourceId AND (:sourceId != 'vault_decoy' OR pendingVaultPromotion = 0) ORDER BY lastModified DESC")
     fun observeVaultFiles(sourceId: String = "vault"): Flow<List<FileWithTags>>
+
+    @Query("SELECT * FROM indexed_files WHERE isEncrypted = 1 AND sourceId = 'vault' AND pendingVaultPromotion = 1")
+    suspend fun getPendingVaultPromotionFiles(): List<IndexedFileEntity>
 
     @Transaction
     @Query(
@@ -132,6 +135,9 @@ interface AetherDao {
         """
     )
     fun observeFilesInCustomFolder(folderId: Long): Flow<List<FileWithTags>>
+
+    @Query("SELECT * FROM custom_folder_items")
+    suspend fun getAllCustomFolderItemRefsSnapshot(): List<CustomFolderItemCrossRef>
 
     @Query("SELECT * FROM indexed_files WHERE uriString = :uriString LIMIT 1")
     suspend fun getFileByUri(uriString: String): IndexedFileEntity?
@@ -271,6 +277,9 @@ interface AetherDao {
     @Query("SELECT * FROM cloud_connections ORDER BY id DESC")
     fun observeCloudConnections(): Flow<List<CloudConnectionEntity>>
 
+    @Query("SELECT * FROM cloud_connections WHERE id = :id LIMIT 1")
+    suspend fun getCloudConnectionById(id: Long): CloudConnectionEntity?
+
     @Query("SELECT * FROM cloud_connections WHERE autoSyncEnabled = 1")
     suspend fun getAutoSyncConnections(): List<CloudConnectionEntity>
 
@@ -282,6 +291,29 @@ interface AetherDao {
 
     @Query("DELETE FROM cloud_connections WHERE id = :id")
     suspend fun deleteCloudConnection(id: Long)
+
+    // Remote Sync Ledger (Two-Way Diffing + UUID Vault Backup Mapping)
+    @Query("SELECT * FROM remote_sync_ledger WHERE connectionId = :connectionId")
+    suspend fun getSyncLedgerForConnection(connectionId: Long): List<RemoteSyncLedgerEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncLedger(entry: RemoteSyncLedgerEntity)
+
+    @Query("DELETE FROM remote_sync_ledger WHERE connectionId = :connectionId AND relativePath = :relativePath")
+    suspend fun deleteSyncLedgerEntry(connectionId: Long, relativePath: String)
+
+    // LAN E2EE Resumable Checkpoints
+    @Query("SELECT * FROM lan_resume_checkpoints WHERE transferId = :transferId LIMIT 1")
+    suspend fun getLanCheckpoint(transferId: String): LanResumeCheckpointEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLanCheckpoint(checkpoint: LanResumeCheckpointEntity)
+
+    @Query("DELETE FROM lan_resume_checkpoints WHERE transferId = :transferId")
+    suspend fun deleteLanCheckpoint(transferId: String)
+
+    @Query("DELETE FROM lan_resume_checkpoints WHERE updatedAt < :olderThanMs")
+    suspend fun pruneOldLanCheckpoints(olderThanMs: Long)
 
     // Transfer Records
     @Query("SELECT * FROM transfer_records ORDER BY timestamp DESC LIMIT 50")

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,22 +36,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EnhancedEncryption
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,6 +72,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,18 +89,31 @@ import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
 import com.example.data.db.TransferRecordEntity
+import com.example.data.prefs.FolderScopeResolver
+import com.example.data.prefs.ProtocolFolderTarget
+import com.example.data.prefs.ProtocolScopeMode
+import com.example.data.prefs.SshAuthMode
+import com.example.data.prefs.SyncConflictPolicy
+import com.example.data.prefs.SyncDirection
 import com.example.data.prefs.TrustedLanPeer
+import com.example.data.prefs.WorkspacePreferences
 import com.example.network.CloudProvider
 import com.example.network.DlnaServerStatus
+import com.example.network.GeneratedSshKey
 import com.example.network.LanQrPayload
 import com.example.network.LanTransferState
 import com.example.network.RemoteEntry
+import com.example.network.RemoteEntryDetails
+import com.example.network.SshKeyType
 import com.example.ui.components.AetherInfoTooltipButton
 import com.example.ui.components.AetherMotion
 import com.example.ui.components.AetherSwitch
 import com.example.ui.components.ContentSurfaceCard
+import com.example.ui.components.CreateRemoteFolderDialog
 import com.example.ui.components.CrystalAccordionSection
+import com.example.ui.components.DlnaSettingsAccordion
 import com.example.ui.components.HelpTopicId
+import com.example.ui.components.InboxFolderPickerDialog
 import com.example.ui.components.LanBatchFilePickerDialog
 import com.example.ui.components.LanBatchTarget
 import com.example.ui.components.LanE2eeSectionCard
@@ -103,14 +121,39 @@ import com.example.ui.components.LanPairingQrDialog
 import com.example.ui.components.LanQrScannerDialog
 import com.example.ui.components.LegacyLanManualPinDialog
 import com.example.ui.components.PrimaryCtaButton
+import com.example.ui.components.ProtocolFolderScopeDialog
+import com.example.ui.components.RemoteEntryDetailsDialog
+import com.example.ui.components.RemoteSyncRulesDialog
+import com.example.ui.components.SafReconnectBanner
 import com.example.ui.components.SecondaryOutlineButton
+import com.example.ui.components.SshKeySetupDialog
+import com.example.ui.components.TrustedPeersManageDialog
 import com.example.ui.components.formatBytes
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.CrystalRadii
+import com.example.ui.theme.LocalCrystalBottomInset
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalHazeSource
 import com.example.ui.theme.crystalGroupedSurface
 import com.google.android.gms.ads.nativead.NativeAd
+import kotlinx.coroutines.launch
+
+/**
+ * Connectivity hub combining SFTP & WebDAV remote mounts (with Keystore credentials and optional
+ * pre-upload `.aethervault` E2EE), plug-and-play ECDH LAN E2EE transfers, and DLNA/UPnP streaming.
+ */
+private sealed interface ScopePickerTarget {
+    data object Dlna : ScopePickerTarget
+    data object LanShare : ScopePickerTarget
+    data class Connection(val conn: CloudConnectionEntity) : ScopePickerTarget
+}
+
+private sealed interface SafTreePurpose {
+    data object DlnaScope : SafTreePurpose
+    data object LanShareScope : SafTreePurpose
+    data object LanInbox : SafTreePurpose
+    data class ConnectionScope(val conn: CloudConnectionEntity) : SafTreePurpose
+}
 
 @Composable
 fun ConnectSyncScreen(
@@ -123,16 +166,40 @@ fun ConnectSyncScreen(
     trustedLanPeers: List<TrustedLanPeer> = emptyList(),
     dlnaStatus: DlnaServerStatus,
     transferRecords: List<TransferRecordEntity>,
+    preferences: WorkspacePreferences = WorkspacePreferences(),
+    candidateScopeFolders: List<ProtocolFolderTarget> = emptyList(),
+    lanScopedFiles: List<FileWithTags> = localFiles,
+    remoteSubPath: String = "",
+    inspectedRemoteDetails: RemoteEntryDetails? = null,
+    generatedSshKey: GeneratedSshKey? = null,
     nativeAd: NativeAd? = null,
     onRequestNativeAd: () -> Unit = {},
     onSaveConnection: (CloudProvider, String, String, Int, String, String, String, Boolean, Boolean, String) -> Unit,
     onToggleConnectionE2ee: (CloudConnectionEntity, Boolean, String?) -> Unit = { _, _, _ -> },
     onDeleteConnection: (Long) -> Unit,
     onBrowseConnection: (CloudConnectionEntity) -> Unit,
+    onBrowseRemoteSubfolder: (RemoteEntry) -> Unit = {},
+    onNavigateUpRemote: () -> Unit = {},
+    onCreateRemoteSubfolder: (String) -> Unit = {},
+    onInspectRemoteEntry: (RemoteEntry) -> Unit = {},
+    onDismissRemoteDetails: () -> Unit = {},
     onCloseRemoteBrowser: () -> Unit,
     onDownloadRemoteEntry: (RemoteEntry) -> Unit,
     onUploadLocalFile: (CloudConnectionEntity, IndexedFileEntity) -> Unit,
     onTriggerBackgroundSync: () -> Unit,
+    onSyncConnectionNow: (CloudConnectionEntity) -> Unit = {},
+    onUpdateConnectionSyncAndScope: (
+        CloudConnectionEntity,
+        SyncDirection,
+        SyncConflictPolicy,
+        ProtocolScopeMode,
+        List<ProtocolFolderTarget>,
+        Boolean,
+        String?
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onSaveConnectionSshKey: (CloudConnectionEntity, SshAuthMode, String, String?) -> Unit = { _, _, _, _ -> },
+    onGenerateSshKey: (SshKeyType, String) -> Unit = { _, _ -> },
+    onClearGeneratedSshKey: () -> Unit = {},
     onToggleLanServer: () -> Unit,
     onRegenerateLanPin: () -> Unit,
     onRegenerateLanQr: () -> Unit = {},
@@ -141,21 +208,118 @@ fun ConnectSyncScreen(
     onSendLanBatchQr: (LanQrPayload, List<IndexedFileEntity>) -> Unit = { _, _ -> },
     onCancelLanTransfer: () -> Unit = {},
     onRemoveTrustedLanPeer: (String) -> Unit = {},
+    onRenameTrustedLanPeer: (String, String) -> Unit = { _, _ -> },
+    onUpdateDlnaConfig: (ProtocolScopeMode, List<ProtocolFolderTarget>, Boolean, Boolean, Boolean, String) -> Unit = { _, _, _, _, _, _ -> },
+    onUpdateLanConfig: (ProtocolScopeMode, List<ProtocolFolderTarget>, ProtocolFolderTarget?, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onRegisterSafScopeTarget: suspend (Uri) -> ProtocolFolderTarget? = { null },
+    onSuppressNextBackgroundLock: () -> Unit = {},
     onOpenHelpCenter: (HelpTopicId) -> Unit = {},
     onToggleDlna: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(Unit) { onRequestNativeAd() }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showAddCloudDialog by remember { mutableStateOf(false) }
     var showCloudTutorialDialog by remember { mutableStateOf(false) }
     var tutorialInitialProvider by remember { mutableStateOf<CloudProvider?>(null) }
     var e2eeEditConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
+    var sshEditConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
+    var syncRulesEditConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
+    var scopePickerTarget by remember { mutableStateOf<ScopePickerTarget?>(null) }
     var uploadTargetConn by remember { mutableStateOf<CloudConnectionEntity?>(null) }
     var showLanReceiveQr by remember { mutableStateOf(false) }
     var showLanQrScanner by remember { mutableStateOf(false) }
+    var showLanInboxPicker by remember { mutableStateOf(false) }
+    var showTrustedPeersManage by remember { mutableStateOf(false) }
+    var showCreateRemoteFolder by remember { mutableStateOf(false) }
     var lanBatchTarget by remember { mutableStateOf<LanBatchTarget?>(null) }
     var lanManualLegacyTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var pendingSafPurpose by remember { mutableStateOf<SafTreePurpose?>(null) }
+    var reconnectOldTargetId by remember { mutableStateOf<String?>(null) }
+
+    val safTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        val purpose = pendingSafPurpose
+        val replaceId = reconnectOldTargetId
+        pendingSafPurpose = null
+        reconnectOldTargetId = null
+        if (uri != null && purpose != null) {
+            scope.launch {
+                val target = onRegisterSafScopeTarget(uri) ?: return@launch
+                when (purpose) {
+                    SafTreePurpose.DlnaScope -> {
+                        val updated = (preferences.dlnaSelectedFolders.filterNot { it.id == replaceId } + target).distinctBy { it.id }
+                        val nextMode = if (preferences.dlnaScopeMode == ProtocolScopeMode.ALL) ProtocolScopeMode.SELECTED_FOLDERS else preferences.dlnaScopeMode
+                        onUpdateDlnaConfig(
+                            nextMode,
+                            if (nextMode == ProtocolScopeMode.SINGLE_FOLDER) listOf(target) else updated,
+                            preferences.dlnaAllowVideo,
+                            preferences.dlnaAllowAudio,
+                            preferences.dlnaAllowImages,
+                            preferences.dlnaServerName
+                        )
+                    }
+                    SafTreePurpose.LanShareScope -> {
+                        val updated = (preferences.lanSharedFolders.filterNot { it.id == replaceId } + target).distinctBy { it.id }
+                        val nextMode = if (preferences.lanShareScopeMode == ProtocolScopeMode.ALL) ProtocolScopeMode.SELECTED_FOLDERS else preferences.lanShareScopeMode
+                        onUpdateLanConfig(
+                            nextMode,
+                            if (nextMode == ProtocolScopeMode.SINGLE_FOLDER) listOf(target) else updated,
+                            preferences.lanInboxFolder,
+                            preferences.lanAutoSealToVault,
+                            preferences.lanAutoAcceptTrustedPeers
+                        )
+                    }
+                    SafTreePurpose.LanInbox -> {
+                        onUpdateLanConfig(
+                            preferences.lanShareScopeMode,
+                            preferences.lanSharedFolders,
+                            target,
+                            preferences.lanAutoSealToVault,
+                            preferences.lanAutoAcceptTrustedPeers
+                        )
+                    }
+                    is SafTreePurpose.ConnectionScope -> {
+                        val liveConn = cloudConnections.firstOrNull { it.id == purpose.conn.id } ?: purpose.conn
+                        val existing = FolderScopeResolver.decodeTargets(liveConn.scopedFoldersJson)
+                        val updated = (existing.filterNot { it.id == replaceId } + target).distinctBy { it.id }
+                        val curMode = runCatching { ProtocolScopeMode.valueOf(liveConn.scopeMode) }.getOrDefault(ProtocolScopeMode.ALL)
+                        val nextMode = if (curMode == ProtocolScopeMode.ALL) ProtocolScopeMode.SELECTED_FOLDERS else curMode
+                        val dir = runCatching { SyncDirection.valueOf(liveConn.syncDirection) }.getOrDefault(SyncDirection.TWO_WAY)
+                        val pol = runCatching { SyncConflictPolicy.valueOf(liveConn.conflictPolicy) }.getOrDefault(SyncConflictPolicy.KEEP_NEWER)
+                        onUpdateConnectionSyncAndScope(
+                            liveConn,
+                            dir,
+                            pol,
+                            nextMode,
+                            if (nextMode == ProtocolScopeMode.SINGLE_FOLDER) listOf(target) else updated,
+                            liveConn.backupVaultEnabled,
+                            null
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun launchSafTreePicker(purpose: SafTreePurpose, replaceId: String? = null) {
+        onSuppressNextBackgroundLock()
+        pendingSafPurpose = purpose
+        reconnectOldTargetId = replaceId
+        safTreeLauncher.launch(null)
+    }
+
+    val dlnaBrokenSaf = remember(preferences.dlnaSelectedFolders) {
+        FolderScopeResolver.findBrokenSafTargets(context, preferences.dlnaSelectedFolders)
+    }
+    val lanBrokenSaf = remember(preferences.lanSharedFolders, preferences.lanInboxFolder) {
+        FolderScopeResolver.findBrokenSafTargets(
+            context,
+            preferences.lanSharedFolders + listOfNotNull(preferences.lanInboxFolder)
+        )
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -178,7 +342,12 @@ fun ConnectSyncScreen(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 16.dp,
+            end = 16.dp,
+            bottom = 16.dp + LocalCrystalBottomInset.current
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)
     ) {
@@ -190,12 +359,12 @@ fun ConnectSyncScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Cloud, LAN & DLNA",
+                    text = "Remote Sync, LAN & DLNA",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Drive, OneDrive, iCloud, SFTP, WebDAV, LAN transfers, and UPnP streaming",
+                    text = "SFTP, WebDAV, LAN transfers, and UPnP streaming",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -209,7 +378,7 @@ fun ConnectSyncScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Cloud & Servers",
+                    text = "SFTP & WebDAV Mounts",
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -223,7 +392,7 @@ fun ConnectSyncScreen(
                     AetherInfoTooltipButton(
                         topicId = HelpTopicId.CLOUD_E2EE_OAUTH,
                         onOpenHelpCenter = onOpenHelpCenter,
-                        contentDescription = "How Cloud Sync & E2EE works"
+                        contentDescription = "How SFTP, WebDAV & E2EE sync work"
                     )
                     IconButton(
                         onClick = onTriggerBackgroundSync,
@@ -274,7 +443,7 @@ fun ConnectSyncScreen(
                             }
                         }
                         Text(
-                            text = "Connect Google Drive, OneDrive, iCloud, SFTP, or WebDAV servers. Credentials are sealed in Android Keystore for background sync.",
+                            text = "Connect SFTP or WebDAV servers. Credentials are sealed in Android Keystore for background sync.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -294,7 +463,7 @@ fun ConnectSyncScreen(
                             ) {
                                 Icon(Icons.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("OAuth & Sync Guide", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("SFTP & WebDAV Guide", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -302,6 +471,19 @@ fun ConnectSyncScreen(
             }
         } else {
             items(cloudConnections, key = { "conn_${it.id}" }) { conn ->
+                val connTargets = remember(conn.scopedFoldersJson) {
+                    FolderScopeResolver.decodeTargets(conn.scopedFoldersJson)
+                }
+                val connBrokenSaf = remember(connTargets) {
+                    FolderScopeResolver.findBrokenSafTargets(context, connTargets)
+                }
+                val connScopeMode = runCatching { ProtocolScopeMode.valueOf(conn.scopeMode) }.getOrDefault(ProtocolScopeMode.ALL)
+                val scopeSummary = when (connScopeMode) {
+                    ProtocolScopeMode.ALL -> "All Folders"
+                    ProtocolScopeMode.SINGLE_FOLDER -> "1 Folder"
+                    ProtocolScopeMode.SELECTED_FOLDERS -> "${connTargets.size} Folders"
+                }
+
                 ContentSurfaceCard(shape = RoundedCornerShape(24.dp)) {
                     Column(
                         modifier = Modifier
@@ -329,36 +511,120 @@ fun ConnectSyncScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
-                                if (conn.encryptBeforeUpload) {
+                                Row(
+                                    modifier = Modifier
+                                        .padding(top = 4.dp)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .padding(top = 4.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f))
                                             .padding(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = "E2EE Before Upload Active",
+                                            text = scopeSummary,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
+                                    }
+                                    if (conn.authMode == SshAuthMode.SSH_KEY.name) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "SSH Key",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                        }
+                                    }
+                                    if (conn.encryptBeforeUpload || conn.backupVaultEnabled) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = if (conn.backupVaultEnabled) "E2EE + Vault Backup" else "E2EE Active",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                     }
                                 }
                             }
                             IconButton(
-                                onClick = { e2eeEditConn = conn },
-                                modifier = Modifier.testTag("conn_e2ee_btn_${conn.id}")
+                                onClick = { onDeleteConnection(conn.id) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.EnhancedEncryption,
-                                    contentDescription = "Configure E2EE cloud encryption",
-                                    tint = if (conn.encryptBeforeUpload) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = { onDeleteConnection(conn.id) }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Remove connection")
                             }
                         }
+
+                        if (connBrokenSaf.isNotEmpty()) {
+                            SafReconnectBanner(
+                                brokenTargets = connBrokenSaf,
+                                onReconnect = { target ->
+                                    launchSafTreePicker(SafTreePurpose.ConnectionScope(conn), target.id)
+                                }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { onSyncConnectionNow(conn) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("conn_sync_now_btn_${conn.id}")
+                            ) {
+                                Icon(Icons.Filled.Sync, contentDescription = "Sync ${conn.displayName} now")
+                            }
+                            if (conn.provider == CloudProvider.SFTP.name) {
+                                IconButton(
+                                    onClick = { sshEditConn = conn },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("conn_ssh_btn_${conn.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Key,
+                                        contentDescription = "Configure SSH key",
+                                        tint = if (conn.authMode == SshAuthMode.SSH_KEY.name) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { syncRulesEditConn = conn },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("conn_sync_rules_btn_${conn.id}")
+                            ) {
+                                Icon(Icons.Filled.Tune, contentDescription = "Configure sync rules and folders")
+                            }
+                            IconButton(
+                                onClick = { e2eeEditConn = conn },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("conn_e2ee_btn_${conn.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.EnhancedEncryption,
+                                    contentDescription = "Configure E2EE remote upload encryption",
+                                    tint = if (conn.encryptBeforeUpload) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SecondaryOutlineButton(
                                 onClick = { onBrowseConnection(conn) },
@@ -396,17 +662,45 @@ fun ConnectSyncScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Remote: ${activeRemoteConn.displayName}",
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = onCloseRemoteBrowser,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) { Text("Close") }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Remote: ${activeRemoteConn.displayName}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (remoteSubPath.isBlank()) "/" else "/${remoteSubPath.trim('/')}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (remoteSubPath.isNotBlank()) {
+                                    IconButton(
+                                        onClick = onNavigateUpRemote,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("remote_up_btn")
+                                    ) {
+                                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Parent remote folder")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { showCreateRemoteFolder = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("remote_mkdir_btn")
+                                ) {
+                                    Icon(Icons.Filled.CreateNewFolder, contentDescription = "Create remote folder")
+                                }
+                                TextButton(
+                                    onClick = onCloseRemoteBrowser,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) { Text("Close") }
+                            }
                         }
                         if (isRemoteLoading) {
                             Row(
@@ -446,28 +740,53 @@ fun ConnectSyncScreen(
                                 }
                             }
                         } else {
-                            remoteEntries.take(15).forEach { entry ->
+                            remoteEntries.take(25).forEach { entry ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 48.dp),
+                                        .heightIn(min = 48.dp)
+                                        .let { base ->
+                                            if (entry.isDirectory) base.clickable { onBrowseRemoteSubfolder(entry) } else base
+                                        },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            text = if (entry.isDirectory) "Directory" else formatBytes(entry.sizeBytes),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        if (entry.isDirectory) {
+                                            Icon(
+                                                Icons.Filled.Folder,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                        }
+                                        Column {
+                                            Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = if (entry.isDirectory) "Folder — tap to open" else formatBytes(entry.sizeBytes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                     if (!entry.isDirectory) {
-                                        TextButton(
-                                            onClick = { onDownloadRemoteEntry(entry) },
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        ) {
-                                            Text("Download")
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { onInspectRemoteEntry(entry) },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(Icons.Filled.Info, contentDescription = "Inspect SHA-256 details")
+                                            }
+                                            TextButton(
+                                                onClick = { onDownloadRemoteEntry(entry) },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Text("Download")
+                                            }
                                         }
                                     }
                                 }
@@ -482,6 +801,8 @@ fun ConnectSyncScreen(
             LanE2eeSectionCard(
                 lanState = lanState,
                 trustedPeers = trustedLanPeers,
+                preferences = preferences,
+                brokenSafTargets = lanBrokenSaf,
                 onToggleLanServer = onToggleLanServer,
                 onShowReceiveQr = { showLanReceiveQr = true },
                 onOpenQrScanner = { showLanQrScanner = true },
@@ -493,6 +814,35 @@ fun ConnectSyncScreen(
                 },
                 onRegeneratePin = onRegenerateLanPin,
                 onRemoveTrustedPeer = onRemoveTrustedLanPeer,
+                onManageTrustedPeers = { showTrustedPeersManage = true },
+                onOpenLanShareScope = { scopePickerTarget = ScopePickerTarget.LanShare },
+                onOpenLanInboxPicker = { showLanInboxPicker = true },
+                onToggleLanAutoSeal = { enabled ->
+                    onUpdateLanConfig(
+                        preferences.lanShareScopeMode,
+                        preferences.lanSharedFolders,
+                        preferences.lanInboxFolder,
+                        enabled,
+                        preferences.lanAutoAcceptTrustedPeers
+                    )
+                },
+                onToggleLanAutoAccept = { enabled ->
+                    onUpdateLanConfig(
+                        preferences.lanShareScopeMode,
+                        preferences.lanSharedFolders,
+                        preferences.lanInboxFolder,
+                        preferences.lanAutoSealToVault,
+                        enabled
+                    )
+                },
+                onReconnectSafTarget = { target ->
+                    val purpose = if (preferences.lanInboxFolder?.id == target.id) {
+                        SafTreePurpose.LanInbox
+                    } else {
+                        SafTreePurpose.LanShareScope
+                    }
+                    launchSafTreePicker(purpose, target.id)
+                },
                 onCancelTransfer = onCancelLanTransfer,
                 onOpenHelpCenter = onOpenHelpCenter
             )
@@ -517,7 +867,7 @@ fun ConnectSyncScreen(
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "DLNA Media Server",
+                                    text = preferences.dlnaServerName.ifBlank { "DLNA Media Server" },
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -591,6 +941,15 @@ fun ConnectSyncScreen(
                             )
                         }
                     }
+                    DlnaSettingsAccordion(
+                        preferences = preferences,
+                        brokenSafTargets = dlnaBrokenSaf,
+                        onUpdateDlnaConfig = onUpdateDlnaConfig,
+                        onOpenFolderScopePicker = { scopePickerTarget = ScopePickerTarget.Dlna },
+                        onReconnectSafTarget = { target ->
+                            launchSafTreePicker(SafTreePurpose.DlnaScope, target.id)
+                        }
+                    )
                 }
             }
         }
@@ -720,7 +1079,7 @@ fun ConnectSyncScreen(
     lanBatchTarget?.let { target ->
         LanBatchFilePickerDialog(
             target = target,
-            files = localFiles.map { it.file },
+            files = lanScopedFiles.map { it.file },
             onDismiss = { lanBatchTarget = null },
             onSendBatch = { selected ->
                 when (target) {
@@ -741,12 +1100,175 @@ fun ConnectSyncScreen(
             initialHost = initialHost,
             initialPort = initialPort,
             initialPin = lanState.pairingPin,
-            files = localFiles.map { it.file },
+            files = lanScopedFiles.map { it.file },
             onDismiss = { lanManualLegacyTarget = null },
             onSend = { host, port, pin, file ->
                 onSendLanFile(host, port, pin, file)
                 lanManualLegacyTarget = null
             }
+        )
+    }
+
+    sshEditConn?.let { targetConn ->
+        val liveConn = cloudConnections.firstOrNull { it.id == targetConn.id } ?: targetConn
+        SshKeySetupDialog(
+            connection = liveConn,
+            generatedKey = generatedSshKey,
+            onGenerateKey = onGenerateSshKey,
+            onClearGenerated = onClearGeneratedSshKey,
+            onSave = { mode, pem, pass ->
+                onSaveConnectionSshKey(liveConn, mode, pem, pass)
+            },
+            onDismiss = { sshEditConn = null }
+        )
+    }
+
+    syncRulesEditConn?.let { targetConn ->
+        val liveConn = cloudConnections.firstOrNull { it.id == targetConn.id } ?: targetConn
+        val connTargets = FolderScopeResolver.decodeTargets(liveConn.scopedFoldersJson)
+        val broken = FolderScopeResolver.findBrokenSafTargets(context, connTargets)
+        RemoteSyncRulesDialog(
+            connection = liveConn,
+            brokenSafTargets = broken,
+            onOpenScopePicker = { scopePickerTarget = ScopePickerTarget.Connection(liveConn) },
+            onReconnectSaf = { target ->
+                launchSafTreePicker(SafTreePurpose.ConnectionScope(liveConn), target.id)
+            },
+            onSave = { dir, pol, scopeMode, targets, vaultBackup, pass ->
+                onUpdateConnectionSyncAndScope(liveConn, dir, pol, scopeMode, targets, vaultBackup, pass)
+            },
+            onDismiss = { syncRulesEditConn = null }
+        )
+    }
+
+    scopePickerTarget?.let { target ->
+        when (target) {
+            ScopePickerTarget.Dlna -> {
+                ProtocolFolderScopeDialog(
+                    title = "DLNA Shared Folders",
+                    currentMode = preferences.dlnaScopeMode,
+                    selectedTargets = preferences.dlnaSelectedFolders,
+                    candidateFolders = candidateScopeFolders,
+                    brokenSafTargets = dlnaBrokenSaf,
+                    onAddSafFolder = { launchSafTreePicker(SafTreePurpose.DlnaScope) },
+                    onReconnectSafTarget = { broken -> launchSafTreePicker(SafTreePurpose.DlnaScope, broken.id) },
+                    onDismiss = { scopePickerTarget = null },
+                    onSave = { mode, chosen ->
+                        onUpdateDlnaConfig(
+                            mode,
+                            chosen,
+                            preferences.dlnaAllowVideo,
+                            preferences.dlnaAllowAudio,
+                            preferences.dlnaAllowImages,
+                            preferences.dlnaServerName
+                        )
+                        scopePickerTarget = null
+                    }
+                )
+            }
+            ScopePickerTarget.LanShare -> {
+                ProtocolFolderScopeDialog(
+                    title = "LAN Shared Folders",
+                    currentMode = preferences.lanShareScopeMode,
+                    selectedTargets = preferences.lanSharedFolders,
+                    candidateFolders = candidateScopeFolders,
+                    brokenSafTargets = lanBrokenSaf,
+                    onAddSafFolder = { launchSafTreePicker(SafTreePurpose.LanShareScope) },
+                    onReconnectSafTarget = { broken -> launchSafTreePicker(SafTreePurpose.LanShareScope, broken.id) },
+                    onDismiss = { scopePickerTarget = null },
+                    onSave = { mode, chosen ->
+                        onUpdateLanConfig(
+                            mode,
+                            chosen,
+                            preferences.lanInboxFolder,
+                            preferences.lanAutoSealToVault,
+                            preferences.lanAutoAcceptTrustedPeers
+                        )
+                        scopePickerTarget = null
+                    }
+                )
+            }
+            is ScopePickerTarget.Connection -> {
+                val liveConn = cloudConnections.firstOrNull { it.id == target.conn.id } ?: target.conn
+                val existingTargets = FolderScopeResolver.decodeTargets(liveConn.scopedFoldersJson)
+                val broken = FolderScopeResolver.findBrokenSafTargets(context, existingTargets)
+                val currentMode = runCatching { ProtocolScopeMode.valueOf(liveConn.scopeMode) }.getOrDefault(ProtocolScopeMode.ALL)
+                val dir = runCatching { SyncDirection.valueOf(liveConn.syncDirection) }.getOrDefault(SyncDirection.TWO_WAY)
+                val pol = runCatching { SyncConflictPolicy.valueOf(liveConn.conflictPolicy) }.getOrDefault(SyncConflictPolicy.KEEP_NEWER)
+                ProtocolFolderScopeDialog(
+                    title = "Sync Scope: ${liveConn.displayName}",
+                    currentMode = currentMode,
+                    selectedTargets = existingTargets,
+                    candidateFolders = candidateScopeFolders,
+                    brokenSafTargets = broken,
+                    onAddSafFolder = { launchSafTreePicker(SafTreePurpose.ConnectionScope(liveConn)) },
+                    onReconnectSafTarget = { brokenTarget -> launchSafTreePicker(SafTreePurpose.ConnectionScope(liveConn), brokenTarget.id) },
+                    onDismiss = { scopePickerTarget = null },
+                    onSave = { mode, chosen ->
+                        onUpdateConnectionSyncAndScope(
+                            liveConn,
+                            dir,
+                            pol,
+                            mode,
+                            chosen,
+                            liveConn.backupVaultEnabled,
+                            null
+                        )
+                        scopePickerTarget = null
+                    }
+                )
+            }
+        }
+    }
+
+    if (showLanInboxPicker) {
+        InboxFolderPickerDialog(
+            candidateFolders = candidateScopeFolders,
+            currentInbox = preferences.lanInboxFolder,
+            onAddSafFolder = { launchSafTreePicker(SafTreePurpose.LanInbox) },
+            onResetDefault = {
+                onUpdateLanConfig(
+                    preferences.lanShareScopeMode,
+                    preferences.lanSharedFolders,
+                    null,
+                    preferences.lanAutoSealToVault,
+                    preferences.lanAutoAcceptTrustedPeers
+                )
+            },
+            onSelectInbox = { folder ->
+                onUpdateLanConfig(
+                    preferences.lanShareScopeMode,
+                    preferences.lanSharedFolders,
+                    folder,
+                    preferences.lanAutoSealToVault,
+                    preferences.lanAutoAcceptTrustedPeers
+                )
+            },
+            onDismiss = { showLanInboxPicker = false }
+        )
+    }
+
+    if (showTrustedPeersManage) {
+        TrustedPeersManageDialog(
+            trustedPeers = trustedLanPeers,
+            onRenamePeer = onRenameTrustedLanPeer,
+            onRemovePeer = onRemoveTrustedLanPeer,
+            onDismiss = { showTrustedPeersManage = false }
+        )
+    }
+
+    inspectedRemoteDetails?.let { details ->
+        RemoteEntryDetailsDialog(
+            details = details,
+            onDismiss = onDismissRemoteDetails
+        )
+    }
+
+    if (showCreateRemoteFolder) {
+        CreateRemoteFolderDialog(
+            currentSubPath = remoteSubPath,
+            onCreate = onCreateRemoteSubfolder,
+            onDismiss = { showCreateRemoteFolder = false }
         )
     }
 }
@@ -772,7 +1294,7 @@ private fun AddCloudConnectionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(40.dp),
-        title = { Text("Add Cloud / Server Mount") },
+        title = { Text("Add SFTP / WebDAV Mount") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -815,33 +1337,26 @@ private fun AddCloudConnectionDialog(
                 )
                 OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Label") }, singleLine = true)
                 OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Host / Endpoint URL") }, singleLine = true)
-                if (provider == CloudProvider.SFTP || provider == CloudProvider.WEBDAV || provider == CloudProvider.ICLOUD) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it },
-                            label = { Text("Username") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = portText,
-                            onValueChange = { portText = it },
-                            label = { Text("Port") },
-                            singleLine = true,
-                            modifier = Modifier.width(84.dp)
-                        )
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("Username") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = portText,
+                        onValueChange = { portText = it },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        modifier = Modifier.width(84.dp)
+                    )
                 }
                 OutlinedTextField(
                     value = secret,
                     onValueChange = { secret = it },
-                    label = {
-                        Text(
-                            if (provider == CloudProvider.GOOGLE_DRIVE || provider == CloudProvider.ONEDRIVE)
-                                "OAuth Bearer Token" else "Password / Token"
-                        )
-                    },
+                    label = { Text("Password / App Password") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
@@ -881,7 +1396,7 @@ private fun AddCloudConnectionDialog(
                         value = cloudPassphrase,
                         onValueChange = { cloudPassphrase = it },
                         label = { Text("Zero-Knowledge Sync Passphrase") },
-                        supportingText = { Text("At least 4 characters. Stored locally in Keystore; never sent to cloud.") },
+                        supportingText = { Text("At least 4 characters. Stored locally in Keystore; never leaves device.") },
                         visualTransformation = if (showCloudPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showCloudPassphrase = !showCloudPassphrase }) {
@@ -938,7 +1453,7 @@ private fun ConfigureCloudE2eeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(40.dp),
-        title = { Text("Cloud Upload Encryption") },
+        title = { Text("Remote Upload Encryption") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(

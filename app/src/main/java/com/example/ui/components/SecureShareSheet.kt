@@ -65,12 +65,17 @@ import com.example.data.repo.PortableExportFormat
 import com.example.ui.theme.LocalLiquidGlass
 import kotlinx.coroutines.launch
 
+/**
+ * Secure sharing sheet supporting temporary decrypted copies, password-locked `.aethervault` (`AEF2`),
+ * and universal WinZip AES-256 `.zip` containers.
+ */
 @Composable
 fun SecureShareDialog(
     item: FileWithTags,
     onPrepareDecryptedShare: suspend (IndexedFileEntity) -> Uri?,
     onPrepareEncryptedShare: suspend (String, PortableExportFormat, String) -> Result<Uri>,
     onOpenHelpCenter: (HelpTopicId) -> Unit = {},
+    onSuppressNextBackgroundLock: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -173,6 +178,7 @@ fun SecureShareDialog(
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
                                     runCatching {
+                                        onSuppressNextBackgroundLock()
                                         context.startActivity(Intent.createChooser(share, "Share ${item.file.displayName}"))
                                     }
                                     onDismiss()
@@ -354,6 +360,7 @@ fun SecureShareDialog(
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
                                             runCatching {
+                                                onSuppressNextBackgroundLock()
                                                 context.startActivity(Intent.createChooser(share, "Share encrypted file"))
                                             }
                                             passphrase = ""

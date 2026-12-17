@@ -101,6 +101,7 @@ import com.example.ui.components.ContentSurfaceCard
 import com.example.ui.components.CrystalAccordionSection
 import com.example.ui.components.DashboardLoadingSkeleton
 import com.example.ui.components.FileThumbnailBox
+import com.example.ui.components.HeroGlassCard
 import com.example.ui.components.PrimaryCtaButton
 import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.SecondaryOutlineButton
@@ -110,9 +111,11 @@ import com.example.ui.components.formatTimestamp
 import com.example.ui.components.pressScale
 import com.example.ui.theme.CatDocuments
 import com.example.ui.theme.CatImages
+import com.example.ui.theme.CrystalMotion
 import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.CrystalSpacing
 import com.example.ui.theme.GrayGreen
+import com.example.ui.theme.LocalCrystalBottomInset
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.crystalGroupedSurface
@@ -162,8 +165,14 @@ fun DashboardScreen(
     var showFragDiagnostics by remember { mutableStateOf(false) }
     var showCategoryBreakdown by remember { mutableStateOf(false) }
 
+    val dockBottomClearance = LocalCrystalBottomInset.current
     LazyColumn(
-        contentPadding = PaddingValues(CrystalSpacing.lg),
+        contentPadding = PaddingValues(
+            start = CrystalSpacing.lg,
+            end = CrystalSpacing.lg,
+            top = CrystalSpacing.lg,
+            bottom = CrystalSpacing.lg + dockBottomClearance
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize().crystalHazeSource(zIndex = 1f)
     ) {
@@ -195,17 +204,17 @@ fun DashboardScreen(
             item(key = "dash_capacity_donut", contentType = { "dash_health" }) {
                 val donutSweepProgress by animateFloatAsState(
                     targetValue = 1f,
-                    animationSpec = if (glass.reducedMotion) tween(0) else spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessLow
-                    ),
+                    animationSpec = if (glass.reducedMotion) tween(0) else CrystalMotion.spatialFloatSpec(false),
                     label = "donut_sweep"
                 )
                 val catPalette = remember(health.categoryStats) {
                     health.categoryStats.map { it to categoryVisual(it.category).second }
                 }
 
-                ContentSurfaceCard(shape = RoundedCornerShape(CrystalRadii.featureCard)) {
+                HeroGlassCard(
+                    shape = RoundedCornerShape(CrystalRadii.featureCard),
+                    cornerRadiusHint = CrystalRadii.featureCard
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

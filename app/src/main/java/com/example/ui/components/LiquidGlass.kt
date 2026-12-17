@@ -2,23 +2,17 @@ package com.example.ui.components
 
 import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -46,9 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import com.example.ui.lumo.components.Accordion
-import com.example.ui.lumo.components.Switch as LumoSwitch
-import com.example.ui.lumo.components.rememberAccordionState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +58,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -76,35 +66,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.theme.CrystalMint
+import com.example.ui.lumo.components.Accordion
+import com.example.ui.lumo.components.rememberAccordionState
 import com.example.ui.theme.CrystalMotion
 import com.example.ui.theme.CrystalRadii
 import com.example.ui.theme.CrystalSpacing
-import com.example.ui.theme.DarkCrystalBg
 import com.example.ui.theme.LocalLiquidGlass
-import com.example.ui.theme.PastelCoral
 import com.example.ui.theme.PureWhite
-import com.example.ui.theme.SkyMistSoft
-import com.example.ui.theme.SoftLavender
 import com.example.ui.theme.crystalCardSurface
 import com.example.ui.theme.crystalGlassSurface
 import com.example.ui.theme.crystalGroupedSurface
 import com.example.ui.theme.crystalHazeSource
-import com.example.ui.theme.pressScale as themePressScale
-import com.example.ui.theme.staggeredEntrance as themeStaggeredEntrance
+import com.example.ui.theme.crystalHeroGlassSurface
+import com.example.ui.theme.rememberMorphingCornerShape
 import org.intellij.lang.annotations.Language
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.log10
 import kotlin.math.pow
+import com.example.ui.lumo.components.Switch as LumoSwitch
+import com.example.ui.theme.pressScale as themePressScale
+import com.example.ui.theme.staggeredEntrance as themeStaggeredEntrance
 
 @Language("AGSL")
 private const val LIQUID_CAUSTICS_AGSL = """
     uniform float2 uResolution;
-    uniform float4 uMint;
-    uniform float4 uLavender;
-    uniform float4 uCoral;
+    uniform float4 uPrimaryCaustic;
+    uniform float4 uSecondaryCaustic;
+    uniform float4 uTertiaryCaustic;
     uniform float uAlphaScale;
 
     half4 main(float2 fragCoord) {
@@ -112,23 +102,23 @@ private const val LIQUID_CAUSTICS_AGSL = """
         float aspect = uResolution.x / max(uResolution.y, 1.0);
         float2 p = float2(uv.x * aspect, uv.y);
 
-        // Smooth refractive crystal waves and radial pastel blooms
+        // Smooth refractive crystal waves and radial chromatic blooms
         float wave1 = sin(p.x * 3.1 + p.y * 2.4) * 0.5 + 0.5;
         float wave2 = cos(p.x * 2.2 - p.y * 3.4) * 0.5 + 0.5;
 
-        float dMint = length(p - float2(0.84 * aspect, 0.14));
-        float dLav = length(p - float2(0.18 * aspect, 0.42));
-        float dCoral = length(p - float2(0.76 * aspect, 0.79));
+        float dPri = length(p - float2(0.84 * aspect, 0.14));
+        float dSec = length(p - float2(0.18 * aspect, 0.42));
+        float dTer = length(p - float2(0.76 * aspect, 0.79));
         float dMist = length(p - float2(0.32 * aspect, 0.87));
 
-        float wMint = smoothstep(0.95, 0.0, dMint) * (0.72 + 0.28 * wave1);
-        float wLav = smoothstep(0.82, 0.0, dLav) * (0.76 + 0.24 * wave2);
-        float wCoral = smoothstep(0.76, 0.0, dCoral) * (0.78 + 0.22 * wave1);
+        float wPri = smoothstep(0.95, 0.0, dPri) * (0.72 + 0.28 * wave1);
+        float wSec = smoothstep(0.82, 0.0, dSec) * (0.76 + 0.24 * wave2);
+        float wTer = smoothstep(0.76, 0.0, dTer) * (0.78 + 0.22 * wave1);
         float wMist = smoothstep(0.72, 0.0, dMist);
 
-        float4 col = uMint * (wMint * 0.46 + wMist * 0.28)
-                   + uLavender * (wLav * 0.40)
-                   + uCoral * (wCoral * 0.24);
+        float4 col = uPrimaryCaustic * (wPri * 0.48 + wMist * 0.26)
+                   + uSecondaryCaustic * (wSec * 0.42)
+                   + uTertiaryCaustic * (wTer * 0.28);
         return half4(col * uAlphaScale);
     }
 """
@@ -172,10 +162,10 @@ fun AetherSwitch(
             return@LaunchedEffect
         }
         if (reducedMotion) return@LaunchedEffect
-        stretchX.snapTo(1.10f)
+        stretchX.snapTo(1.14f)
         stretchX.animateTo(
-            1f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+            targetValue = 1f,
+            animationSpec = CrystalMotion.spatialFloatSpec(reducedMotion = false)
         )
     }
     LumoSwitch(
@@ -188,8 +178,8 @@ fun AetherSwitch(
 
 /**
  * Ambient Expressive Crystal backdrop rendered on the GPU via [Modifier.drawWithCache]
- * using AGSL [RuntimeShader] caustics on Android 13+ with a cached Canvas radial-gradient
- * fallback on older API levels and a clean solid tone when reduced-transparency is active.
+ * using preset-reactive AGSL [RuntimeShader] caustics on Android 13+ with a cached Canvas
+ * radial-gradient fallback on older API levels and critically damped color crossfades.
  */
 @Composable
 fun LiquidGlassBackground(
@@ -197,19 +187,16 @@ fun LiquidGlassBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val glass = LocalLiquidGlass.current
-    val bgColor = MaterialTheme.colorScheme.background
-    val midTone = when {
-        glass.hasCustomBackground && glass.isDark -> lerp(bgColor, Color.White, 0.06f)
-        glass.hasCustomBackground -> lerp(bgColor, Color.Black, 0.04f)
-        glass.isDark -> Color(0xFF132229)
-        else -> SkyMistSoft
+    val effectsColorSpec = remember(glass.reducedMotion) {
+        CrystalMotion.effectsColorSpec(glass.reducedMotion)
     }
-    val lowerTone = when {
-        glass.hasCustomBackground && glass.isDark -> lerp(bgColor, Color.Black, 0.14f)
-        glass.hasCustomBackground -> lerp(bgColor, MaterialTheme.colorScheme.primary, 0.06f)
-        glass.isDark -> DarkCrystalBg
-        else -> Color(0xFFEDF6FA)
-    }
+
+    val canvasTop by animateColorAsState(glass.canvasTop, effectsColorSpec, label = "canvas_top")
+    val canvasMid by animateColorAsState(glass.canvasMid, effectsColorSpec, label = "canvas_mid")
+    val canvasBottom by animateColorAsState(glass.canvasBottom, effectsColorSpec, label = "canvas_bottom")
+    val causticPrimary by animateColorAsState(glass.causticPrimary, effectsColorSpec, label = "caustic_pri")
+    val causticSecondary by animateColorAsState(glass.causticSecondary, effectsColorSpec, label = "caustic_sec")
+    val causticTertiary by animateColorAsState(glass.causticTertiary, effectsColorSpec, label = "caustic_ter")
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
@@ -217,7 +204,7 @@ fun LiquidGlassBackground(
                 .fillMaxSize()
                 .crystalHazeSource(zIndex = 0f)
                 .drawWithCache {
-                    val baseBrush = Brush.linearGradient(colors = listOf(bgColor, midTone, lowerTone))
+                    val baseBrush = Brush.linearGradient(colors = listOf(canvasTop, canvasMid, canvasBottom))
                     if (glass.reducedTransparency) {
                         onDrawBehind {
                             drawRect(brush = baseBrush)
@@ -228,17 +215,42 @@ fun LiquidGlassBackground(
                             val w = size.width.coerceAtLeast(1f)
                             val h = size.height.coerceAtLeast(1f)
                             shader.setFloatUniform("uResolution", w, h)
-                            shader.setFloatUniform("uMint", CrystalMint.red, CrystalMint.green, CrystalMint.blue, 1f)
-                            shader.setFloatUniform("uLavender", SoftLavender.red, SoftLavender.green, SoftLavender.blue, 1f)
-                            shader.setFloatUniform("uCoral", PastelCoral.red, PastelCoral.green, PastelCoral.blue, 1f)
-                            shader.setFloatUniform("uAlphaScale", if (glass.isDark) 0.34f else 0.92f)
+                            shader.setFloatUniform(
+                                "uPrimaryCaustic",
+                                causticPrimary.red,
+                                causticPrimary.green,
+                                causticPrimary.blue,
+                                1f
+                            )
+                            shader.setFloatUniform(
+                                "uSecondaryCaustic",
+                                causticSecondary.red,
+                                causticSecondary.green,
+                                causticSecondary.blue,
+                                1f
+                            )
+                            shader.setFloatUniform(
+                                "uTertiaryCaustic",
+                                causticTertiary.red,
+                                causticTertiary.green,
+                                causticTertiary.blue,
+                                1f
+                            )
+                            shader.setFloatUniform("uAlphaScale", if (glass.isDark) 0.38f else 0.90f)
                             val shaderBrush = ShaderBrush(shader)
                             onDrawBehind {
                                 drawRect(brush = baseBrush)
                                 drawRect(brush = shaderBrush)
                             }
                         } else {
-                            val orbs = createBackdropOrbBrushes(size.width, size.height, glass.isDark)
+                            val orbs = createBackdropOrbBrushes(
+                                w = size.width,
+                                h = size.height,
+                                isDark = glass.isDark,
+                                primaryCaustic = causticPrimary,
+                                secondaryCaustic = causticSecondary,
+                                tertiaryCaustic = causticTertiary
+                            )
                             onDrawBehind {
                                 drawRect(brush = baseBrush)
                                 orbs.forEach { (brush, center, radius) ->
@@ -247,7 +259,14 @@ fun LiquidGlassBackground(
                             }
                         }
                     } else {
-                        val orbs = createBackdropOrbBrushes(size.width, size.height, glass.isDark)
+                        val orbs = createBackdropOrbBrushes(
+                            w = size.width,
+                            h = size.height,
+                            isDark = glass.isDark,
+                            primaryCaustic = causticPrimary,
+                            secondaryCaustic = causticSecondary,
+                            tertiaryCaustic = causticTertiary
+                        )
                         onDrawBehind {
                             drawRect(brush = baseBrush)
                             orbs.forEach { (brush, center, radius) ->
@@ -269,7 +288,14 @@ private data class BackdropOrb(
     val radius: Float
 )
 
-private fun createBackdropOrbBrushes(w: Float, h: Float, isDark: Boolean): List<BackdropOrb> {
+private fun createBackdropOrbBrushes(
+    w: Float,
+    h: Float,
+    isDark: Boolean,
+    primaryCaustic: Color,
+    secondaryCaustic: Color,
+    tertiaryCaustic: Color
+): List<BackdropOrb> {
     val safeW = w.coerceAtLeast(1f)
     val topCenter = Offset(safeW * 0.85f, h * 0.12f)
     val midCenter = Offset(safeW * 0.18f, h * 0.40f)
@@ -278,7 +304,7 @@ private fun createBackdropOrbBrushes(w: Float, h: Float, isDark: Boolean): List<
     return listOf(
         BackdropOrb(
             brush = Brush.radialGradient(
-                colors = listOf(CrystalMint.copy(alpha = if (isDark) 0.16f else 0.42f), Color.Transparent),
+                colors = listOf(primaryCaustic.copy(alpha = if (isDark) 0.18f else 0.44f), Color.Transparent),
                 center = topCenter,
                 radius = safeW * 0.78f
             ),
@@ -287,7 +313,7 @@ private fun createBackdropOrbBrushes(w: Float, h: Float, isDark: Boolean): List<
         ),
         BackdropOrb(
             brush = Brush.radialGradient(
-                colors = listOf(SoftLavender.copy(alpha = if (isDark) 0.12f else 0.36f), Color.Transparent),
+                colors = listOf(secondaryCaustic.copy(alpha = if (isDark) 0.14f else 0.38f), Color.Transparent),
                 center = midCenter,
                 radius = safeW * 0.68f
             ),
@@ -296,7 +322,7 @@ private fun createBackdropOrbBrushes(w: Float, h: Float, isDark: Boolean): List<
         ),
         BackdropOrb(
             brush = Brush.radialGradient(
-                colors = listOf(PastelCoral.copy(alpha = if (isDark) 0.10f else 0.22f), Color.Transparent),
+                colors = listOf(tertiaryCaustic.copy(alpha = if (isDark) 0.12f else 0.26f), Color.Transparent),
                 center = bottomCenter,
                 radius = safeW * 0.66f
             ),
@@ -305,7 +331,7 @@ private fun createBackdropOrbBrushes(w: Float, h: Float, isDark: Boolean): List<
         ),
         BackdropOrb(
             brush = Brush.radialGradient(
-                colors = listOf(CrystalMint.copy(alpha = if (isDark) 0.08f else 0.26f), Color.Transparent),
+                colors = listOf(primaryCaustic.copy(alpha = if (isDark) 0.10f else 0.28f), Color.Transparent),
                 center = ribbonCenter,
                 radius = safeW * 0.60f
             ),
@@ -347,11 +373,46 @@ fun ContentSurfaceCard(
     }
 }
 
+/**
+ * High-refraction Liquid Glass Hero Card for flagship surfaces (storage summary,
+ * capacity donut, vault gate, transfer hero, permission banner).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HeroGlassCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(CrystalRadii.featureCard),
+    cornerRadiusHint: Dp = CrystalRadii.featureCard,
+    borderWidth: Dp = 1.1.dp,
+    shadowElevation: Dp = 10.dp,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier.crystalHeroGlassSurface(
+            shape = shape,
+            borderWidth = borderWidth,
+            shadowElevation = shadowElevation,
+            cornerRadiusHint = cornerRadiusHint,
+            enabled = enabled,
+            onClick = onClick,
+            onLongClick = onLongClick
+        )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            content()
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(CrystalRadii.sheet),
+    cornerRadiusHint: Dp = CrystalRadii.sheet,
     elevated: Boolean = false,
     tintOverride: Color? = null,
     borderWidth: Dp = 1.dp,
@@ -368,6 +429,7 @@ fun GlassCard(
             tintOverride = tintOverride,
             borderWidth = borderWidth,
             shadowElevation = shadowElevation,
+            cornerRadiusHint = cornerRadiusHint,
             enabled = enabled,
             onClick = onClick,
             onLongClick = onLongClick
@@ -381,7 +443,7 @@ fun GlassCard(
 
 /**
  * Progressive-disclosure accordion section with a 48dp+ touch header, summary badge, and
- * critically damped expansion animation respecting reduced-motion accessibility.
+ * M3E buoyant expansion & chevron physics respecting reduced-motion accessibility.
  */
 @Composable
 fun CrystalAccordionSection(
@@ -398,10 +460,7 @@ fun CrystalAccordionSection(
     val glass = LocalLiquidGlass.current
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = if (glass.reducedMotion) tween(0) else spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = if (glass.reducedMotion) tween(0) else CrystalMotion.spatialFloatSpec(false),
         label = "accordion_chevron"
     )
 
@@ -512,7 +571,12 @@ fun PrimaryCtaButton(
 ) {
     val glass = LocalLiquidGlass.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pillShape = RoundedCornerShape(CrystalRadii.card)
+    val pressed by interactionSource.collectIsPressedAsState()
+    val morphShape = rememberMorphingCornerShape(
+        morphed = pressed,
+        idleRadius = CrystalRadii.card,
+        morphedRadius = CrystalRadii.control
+    )
     val gradientColors = if (enabled) {
         listOf(glass.ctaGradientStart, glass.ctaGradientEnd)
     } else {
@@ -530,7 +594,7 @@ fun PrimaryCtaButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = pillShape,
+        shape = morphShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             disabledContainerColor = Color.Transparent,
@@ -543,16 +607,16 @@ fun PrimaryCtaButton(
             .pressScale(enabled = enabled, interactionSource = interactionSource)
             .shadow(
                 elevation = if (enabled) 5.dp else 0.dp,
-                shape = pillShape,
+                shape = morphShape,
                 ambientColor = glass.shadowColor,
                 spotColor = glass.shadowColor
             )
-            .clip(pillShape)
+            .clip(morphShape)
             .background(Brush.verticalGradient(gradientColors))
             .border(
                 width = 0.85.dp,
-                color = if (enabled) glass.glassHighlight.copy(alpha = if (glass.isDark) 0.25f else 0.55f) else Color.Transparent,
-                shape = pillShape
+                color = if (enabled) glass.glassHighlight.copy(alpha = if (glass.isDark) 0.28f else 0.62f) else Color.Transparent,
+                shape = morphShape
             )
     ) {
         Row(
@@ -574,11 +638,17 @@ fun SecondaryOutlineButton(
 ) {
     val glass = LocalLiquidGlass.current
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val morphShape = rememberMorphingCornerShape(
+        morphed = pressed,
+        idleRadius = CrystalRadii.card,
+        morphedRadius = CrystalRadii.control
+    )
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(CrystalRadii.card),
+        shape = morphShape,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = glass.pillContainer,
             contentColor = MaterialTheme.colorScheme.onSurface
@@ -614,7 +684,7 @@ fun AetherBrandBadge(
         Brush.linearGradient(
             colors = listOf(
                 PureWhite.copy(alpha = 0.94f),
-                CrystalMint.copy(alpha = 0.75f)
+                glass.causticPrimary.copy(alpha = 0.72f)
             )
         )
     }
@@ -656,12 +726,16 @@ fun AetherBrandBadge(
     }
 }
 
+private val BYTE_UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
+private val DATE_FORMATTER: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+    SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+}
+
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 B"
-    val units = arrayOf("B", "KB", "MB", "GB", "TB")
-    val digitGroups = (log10(bytes.toDouble()) / log10(1000.0)).toInt().coerceIn(0, units.lastIndex)
+    val digitGroups = (log10(bytes.toDouble()) / log10(1000.0)).toInt().coerceIn(0, BYTE_UNITS.lastIndex)
     val value = bytes / 1000.0.pow(digitGroups.toDouble())
-    return if (digitGroups == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", value, units[digitGroups])
+    return if (digitGroups == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", value, BYTE_UNITS[digitGroups])
 }
 
 fun formatTimestamp(epochMs: Long): String {
@@ -671,6 +745,6 @@ fun formatTimestamp(epochMs: Long): String {
         diff < 60_000L -> "Just now"
         diff < 3_600_000L -> "${diff / 60_000L}m ago"
         diff < 86_400_000L -> "${diff / 3_600_000L}h ago"
-        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(epochMs))
+        else -> DATE_FORMATTER.get()?.format(Date(epochMs)) ?: ""
     }
 }

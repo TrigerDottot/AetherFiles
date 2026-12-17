@@ -40,6 +40,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.example.data.prefs.WorkspacePreferences
 
+/** Available strong/weak biometric and device-credential unlock capabilities. */
 data class BiometricCapability(
     val strongOrWeakBiometric: Boolean,
     val biometricOrDeviceCredential: Boolean
@@ -47,6 +48,7 @@ data class BiometricCapability(
     val anyAvailable: Boolean get() = strongOrWeakBiometric || biometricOrDeviceCredential
 }
 
+/** Queries Android [BiometricManager] for enrolled biometrics or device credential unlock support. */
 fun queryBiometricCapability(context: Context): BiometricCapability {
     val bm = BiometricManager.from(context)
     val weakBio = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
@@ -129,7 +131,8 @@ fun VaultAuthDialog(
     onVerifyPin: (String) -> Boolean,
     onSetNewPin: (String) -> Unit,
     onSuccess: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSuppressNextBackgroundLock: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
@@ -139,6 +142,7 @@ fun VaultAuthDialog(
 
     fun triggerBiometrics() {
         val act = activity ?: return
+        onSuppressNextBackgroundLock()
         launchVaultBiometricPrompt(
             activity = act,
             title = title,
