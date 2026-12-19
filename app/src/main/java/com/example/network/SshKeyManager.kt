@@ -85,8 +85,10 @@ object SshKeyManager {
         }
     }
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     fun computeAuthorizedKeySha256Fingerprint(authorizedKeyLine: String): String? {
-        val parts = authorizedKeyLine.trim().split(Regex("\\s+"))
+        val parts = authorizedKeyLine.trim().split(WHITESPACE_REGEX)
         val b64 = parts.getOrNull(1) ?: return null
         return runCatching {
             val raw = Base64.decode(b64, Base64.DEFAULT)

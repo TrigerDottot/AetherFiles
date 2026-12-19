@@ -1236,14 +1236,16 @@ internal fun CrystalLiquidBottomNav(
     val glass = LocalLiquidGlass.current
     val density = LocalDensity.current
     val safeIndex = selectedIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
-    val animatedIndex by animateFloatAsState(
+    val animatedIndexState = animateFloatAsState(
         targetValue = safeIndex.toFloat(),
         animationSpec = CrystalMotion.liquidTabSpring(glass.reducedMotion),
         label = "crystal_liquid_tab_index"
     )
-    val travelFraction = abs(safeIndex - animatedIndex).coerceIn(0f, 1f)
-    val pillStretchX = if (glass.reducedMotion) 1f else 1f + (sin(travelFraction * PI).toFloat() * 0.18f)
-    val pillSquashY = if (glass.reducedMotion) 1f else 1f - (sin(travelFraction * PI).toFloat() * 0.06f)
+    val isTraveling by remember(safeIndex) {
+        androidx.compose.runtime.derivedStateOf {
+            abs(safeIndex - animatedIndexState.value) > 0.12f
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1271,22 +1273,25 @@ internal fun CrystalLiquidBottomNav(
             )
             val indicatorBorder = glass.glassHighlight.copy(alpha = if (glass.isDark) 0.34f else 0.88f)
             val indicatorShape = rememberMorphingCornerShape(
-                morphed = travelFraction > 0.12f,
+                morphed = isTraveling,
                 idleRadius = CrystalRadii.chipIdle,
                 morphedRadius = CrystalRadii.badge
             )
 
-            // Sliding translucent capsule indicator with volume-preserving stretch & corner morph
+            // Sliding translucent capsule indicator read solely in GPU graphicsLayer draw phase
             Box(
                 modifier = Modifier
                     .width(pillWidthDp)
                     .height(34.dp)
                     .graphicsLayer {
-                        val slotStart = animatedIndex * slotWidthPx
+                        val animIdx = animatedIndexState.value
+                        val travelFraction = abs(safeIndex - animIdx).coerceIn(0f, 1f)
+                        val wave = if (glass.reducedMotion) 0f else sin(travelFraction * PI).toFloat()
+                        val slotStart = animIdx * slotWidthPx
                         translationX = slotStart + (slotWidthPx - pillWidthPx) * 0.5f
                         translationY = indicatorTopPx
-                        scaleX = pillStretchX
-                        scaleY = pillSquashY
+                        scaleX = 1f + (wave * 0.18f)
+                        scaleY = 1f - (wave * 0.06f)
                     }
                     .clip(indicatorShape)
                     .background(indicatorColor)
@@ -1302,7 +1307,7 @@ internal fun CrystalLiquidBottomNav(
                 tabs.forEachIndexed { idx, tab ->
                     val selected = idx == safeIndex
                     val interactionSource = remember { MutableInteractionSource() }
-                    val iconPopScale by animateFloatAsState(
+                    val iconPopScaleState = animateFloatAsState(
                         targetValue = if (selected) 1.08f else 1f,
                         animationSpec = CrystalMotion.spatialFloatSpec(glass.reducedMotion),
                         label = "nav_icon_scale_${tab.tag}"
@@ -1322,7 +1327,7 @@ internal fun CrystalLiquidBottomNav(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 56.dp)
-                            .clip(RoundedCornerShape(CrystalRadii.pill))
+                            .clip(com.example.ui.theme.CrystalShapes.Pill)
                             .pressScale(interactionSource = interactionSource)
                             .clickable(
                                 interactionSource = interactionSource,
@@ -1338,8 +1343,9 @@ internal fun CrystalLiquidBottomNav(
                             modifier = Modifier
                                 .height(32.dp)
                                 .graphicsLayer {
-                                    scaleX = iconPopScale
-                                    scaleY = iconPopScale
+                                    val s = iconPopScaleState.value
+                                    scaleX = s
+                                    scaleY = s
                                 },
                             contentAlignment = Alignment.Center
                         ) {

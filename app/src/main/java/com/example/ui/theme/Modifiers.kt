@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -40,8 +41,46 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import org.intellij.lang.annotations.Language
+
+/**
+ * Pre-allocated shape singletons matching [CrystalRadii] so hot list rows, chips, and cards
+ * avoid allocating a new [RoundedCornerShape] on every recomposition.
+ */
+@Immutable
+object CrystalShapes {
+    val Badge = RoundedCornerShape(CrystalRadii.badge)
+    val ChipSelected = RoundedCornerShape(CrystalRadii.chipSelected)
+    val Control = RoundedCornerShape(CrystalRadii.control)
+    val Input = RoundedCornerShape(CrystalRadii.input)
+    val ChipIdle = RoundedCornerShape(CrystalRadii.chipIdle)
+    val Card = RoundedCornerShape(CrystalRadii.card)
+    val FeatureCard = RoundedCornerShape(CrystalRadii.featureCard)
+    val Drawer = RoundedCornerShape(CrystalRadii.drawer)
+    val Sheet = RoundedCornerShape(CrystalRadii.sheet)
+    val Dialog = RoundedCornerShape(CrystalRadii.dialog)
+    val Dock = RoundedCornerShape(CrystalRadii.dock)
+    val Pill = RoundedCornerShape(CrystalRadii.pill)
+    val Thumb10 = RoundedCornerShape(10.dp)
+    val Thumb12 = RoundedCornerShape(12.dp)
+}
+
+/**
+ * Per-surface holder that compiles an AGSL [RuntimeShader] at most once for the lifetime of a
+ * mounted glass surface instead of recompiling on every resize, hover, or theme crossfade.
+ */
+private class CachedOpticsShader {
+    val shader: RuntimeShader? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        runCatching { RuntimeShader(LIQUID_GLASS_OPTICS_AGSL) }.getOrNull()
+    } else {
+        null
+    }
+    val brush: ShaderBrush? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        shader?.let { ShaderBrush(it) }
+    } else {
+        null
+    }
+}
 
 @Language("AGSL")
 private const val LIQUID_GLASS_OPTICS_AGSL = """
@@ -106,51 +145,44 @@ fun Modifier.pressScale(
     interactionSource: MutableInteractionSource? = null,
     targetScale: Float = CrystalMotion.PressTargetScale
 ): Modifier = composed {
+    if (!enabled) return@composed this
     val reducedMotion = LocalLiquidGlass.current.reducedMotion
     if (reducedMotion) return@composed this
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (enabled && pressed) targetScale else 1f,
+    val scaleState = animateFloatAsState(
+        targetValue = if (pressed) targetScale else 1f,
         animationSpec = CrystalMotion.pressScaleSpec(reducedMotion = false, isPressed = pressed),
         label = "crystal_press_scale"
     )
     this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+        val s = scaleState.value
+        scaleX = s
+        scaleY = s
     }
 }
 
 /**
- * M3E split-spec staggered entrance:
- * - Spatial translation settles with buoyant spring overshoot.
- * - Opacity settles critically damped (zero overshoot/shimmer).
+ * Lightweight M3E staggered entrance driven by a single [Animatable] read exclusively in the
+ * GPU [graphicsLayer] draw phase (zero child coroutines, zero relayout/recomposition per frame).
  */
 fun Modifier.staggeredEntrance(index: Int): Modifier = composed {
     val reducedMotion = LocalLiquidGlass.current.reducedMotion
-    if (reducedMotion) return@composed this
-    val initialOffsetPx = with(LocalDensity.current) { 12.dp.toPx() }
-    val translateY = remember { Animatable(initialOffsetPx) }
-    val alphaAnim = remember { Animatable(0.45f) }
+    if (reducedMotion || index > 5) return@composed this
+    val initialOffsetPx = with(LocalDensity.current) { 10.dp.toPx() }
+    val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        val delayMs = (index.coerceIn(0, CrystalMotion.MaxStaggerIndex) * CrystalMotion.StaggerStepMs)
+        val delayMs = (index.coerceIn(0, 5) * 20L)
         if (delayMs > 0L) delay(delayMs)
-        launch {
-            translateY.animateTo(
-                targetValue = 0f,
-                animationSpec = CrystalMotion.spatialFloatSpec(reducedMotion = false)
-            )
-        }
-        launch {
-            alphaAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = CrystalMotion.effectsFloatSpec(reducedMotion = false)
-            )
-        }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = CrystalMotion.effectsFloatSpec(reducedMotion = false)
+        )
     }
     this.graphicsLayer {
-        this.translationY = translateY.value
-        this.alpha = alphaAnim.value
+        val p = progress.value
+        translationY = initialOffsetPx * (1f - p)
+        alpha = 0.65f + (0.35f * p)
     }
 }
 
@@ -175,7 +207,7 @@ fun rememberMorphingCornerShape(
         animationSpec = CrystalMotion.spatialDpSpec(reducedMotion),
         label = "crystal_shape_morph"
     )
-    return RoundedCornerShape(animatedRadius.coerceAtLeast(0.dp))
+    return remember(animatedRadius) { RoundedCornerShape(animatedRadius.coerceAtLeast(0.dp)) }
 }
 
 /**
@@ -227,7 +259,7 @@ fun Modifier.crystalHazeBackdrop(
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.crystalGlassSurface(
-    shape: Shape = RoundedCornerShape(CrystalRadii.sheet),
+    shape: Shape = CrystalShapes.Sheet,
     elevated: Boolean = false,
     tintOverride: Color? = null,
     borderWidth: Dp = 1.dp,
@@ -240,9 +272,16 @@ fun Modifier.crystalGlassSurface(
     val glass = LocalLiquidGlass.current
     val density = LocalDensity.current
     val cornerPx = with(density) { cornerRadiusHint.toPx() }
-    val hazeActive = LocalHazeState.current != null && !glass.reducedTransparency
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
+    val hazeState = LocalHazeState.current
+    val hazeActive = hazeState != null && !glass.reducedTransparency
+    val isInteractive = onClick != null || onLongClick != null
+    val interactionSource = if (isInteractive) remember { MutableInteractionSource() } else null
+    val isHovered = if (isInteractive && interactionSource != null) {
+        interactionSource.collectIsHoveredAsState().value
+    } else {
+        false
+    }
+    val cachedShader = remember { CachedOpticsShader() }
 
     val rawFill = tintOverride ?: if (elevated) glass.glassSurfaceElevated else glass.glassSurface
     // Crystal mode keeps tint optically transparent so blurred colors stay vibrant (saturation boost feel)
@@ -265,7 +304,7 @@ fun Modifier.crystalGlassSurface(
     }
     val hazeTint = (tintOverride ?: rawFill).copy(alpha = hazeTintAlpha)
     val mistLayer = if (glass.reducedTransparency || tintOverride != null) Color.Transparent else glass.glassMistTint
-    val hoverBoost = if (isHovered && (onClick != null || onLongClick != null)) {
+    val hoverBoost = if (isHovered && isInteractive) {
         if (glass.isDark) Color.White.copy(alpha = 0.08f)
         else MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
     } else {
@@ -298,33 +337,53 @@ fun Modifier.crystalGlassSurface(
             )
         )
     }
+    val hazeModifier = if (hazeActive && hazeState != null) {
+        val fallbackBg = hazeTint.copy(
+            alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.14f else 0.90f
+        )
+        Modifier.hazeEffect(
+            state = hazeState,
+            style = remember(fallbackBg, hazeTint, glass.intensity) {
+                HazeStyle(
+                    backgroundColor = fallbackBg,
+                    tint = HazeTint(hazeTint),
+                    blurRadius = glass.intensity.blurRadius,
+                    noiseFactor = glass.intensity.noiseFactor
+                )
+            }
+        )
+    } else {
+        Modifier
+    }
 
-    val isInteractive = onClick != null || onLongClick != null
     this
-        .then(if (isInteractive) Modifier.pressScale(enabled = enabled, interactionSource = interactionSource) else Modifier)
-        .shadow(
-            elevation = shadowElevation,
-            shape = shape,
-            clip = false,
-            ambientColor = glass.shadowColor,
-            spotColor = glass.shadowColor
+        .then(if (isInteractive && interactionSource != null) Modifier.pressScale(enabled = enabled, interactionSource = interactionSource) else Modifier)
+        .then(
+            if (shadowElevation > 0.dp) {
+                Modifier.shadow(
+                    elevation = shadowElevation,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = glass.shadowColor,
+                    spotColor = glass.shadowColor
+                )
+            } else {
+                Modifier
+            }
         )
         .clip(shape)
-        .crystalHazeBackdrop(
-            tintColor = hazeTint,
-            blurRadius = glass.intensity.blurRadius,
-            noiseFactor = glass.intensity.noiseFactor
-        )
+        .then(hazeModifier)
         .background(surfaceBrush)
         .then(if (mistLayer != Color.Transparent) Modifier.background(mistLayer) else Modifier)
         .then(if (hoverBoost != Color.Transparent) Modifier.background(hoverBoost) else Modifier)
         .liquidOpticsOverlay(
+            cachedShader = cachedShader,
             glass = glass,
             cornerPx = cornerPx,
             refractionMultiplier = 1f
         )
         .then(
-            if (isInteractive) {
+            if (isInteractive && interactionSource != null) {
                 Modifier
                     .hoverable(interactionSource = interactionSource, enabled = enabled)
                     .combinedClickable(
@@ -348,7 +407,7 @@ fun Modifier.crystalGlassSurface(
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.crystalHeroGlassSurface(
-    shape: Shape = RoundedCornerShape(CrystalRadii.featureCard),
+    shape: Shape = CrystalShapes.FeatureCard,
     borderWidth: Dp = 1.1.dp,
     shadowElevation: Dp = 10.dp,
     cornerRadiusHint: Dp = CrystalRadii.featureCard,
@@ -359,8 +418,16 @@ fun Modifier.crystalHeroGlassSurface(
     val glass = LocalLiquidGlass.current
     val density = LocalDensity.current
     val cornerPx = with(density) { cornerRadiusHint.toPx() }
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
+    val hazeState = LocalHazeState.current
+    val hazeActive = hazeState != null && !glass.reducedTransparency
+    val isInteractive = onClick != null || onLongClick != null
+    val interactionSource = if (isInteractive) remember { MutableInteractionSource() } else null
+    val isHovered = if (isInteractive && interactionSource != null) {
+        interactionSource.collectIsHoveredAsState().value
+    } else {
+        false
+    }
+    val cachedShader = remember { CachedOpticsShader() }
 
     val heroFill = glass.heroSurface
     val scrim = glass.heroScrim
@@ -391,31 +458,51 @@ fun Modifier.crystalHeroGlassSurface(
             )
         )
     }
+    val hazeModifier = if (hazeActive && hazeState != null) {
+        val fallbackBg = hazeTint.copy(
+            alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.14f else 0.90f
+        )
+        Modifier.hazeEffect(
+            state = hazeState,
+            style = remember(fallbackBg, hazeTint, glass.intensity) {
+                HazeStyle(
+                    backgroundColor = fallbackBg,
+                    tint = HazeTint(hazeTint),
+                    blurRadius = glass.intensity.blurRadius,
+                    noiseFactor = glass.intensity.noiseFactor
+                )
+            }
+        )
+    } else {
+        Modifier
+    }
 
-    val isInteractive = onClick != null || onLongClick != null
     this
-        .then(if (isInteractive) Modifier.pressScale(enabled = enabled, interactionSource = interactionSource) else Modifier)
-        .shadow(
-            elevation = shadowElevation,
-            shape = shape,
-            clip = false,
-            ambientColor = glass.shadowColor,
-            spotColor = glass.shadowColor
+        .then(if (isInteractive && interactionSource != null) Modifier.pressScale(enabled = enabled, interactionSource = interactionSource) else Modifier)
+        .then(
+            if (shadowElevation > 0.dp) {
+                Modifier.shadow(
+                    elevation = shadowElevation,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = glass.shadowColor,
+                    spotColor = glass.shadowColor
+                )
+            } else {
+                Modifier
+            }
         )
         .clip(shape)
-        .crystalHazeBackdrop(
-            tintColor = hazeTint,
-            blurRadius = glass.intensity.blurRadius,
-            noiseFactor = glass.intensity.noiseFactor
-        )
+        .then(hazeModifier)
         .background(heroBrush)
         .liquidOpticsOverlay(
+            cachedShader = cachedShader,
             glass = glass,
             cornerPx = cornerPx,
             refractionMultiplier = 1.15f
         )
         .then(
-            if (isInteractive) {
+            if (isInteractive && interactionSource != null) {
                 Modifier
                     .hoverable(interactionSource = interactionSource, enabled = enabled)
                     .combinedClickable(
@@ -434,9 +521,10 @@ fun Modifier.crystalHeroGlassSurface(
 
 /**
  * Shared AGSL optical bevel, chromatic rim dispersion, and directional specular sheen layer
- * with pre-API 33 cached Brush fallback.
+ * reusing a per-surface [CachedOpticsShader] with pre-API 33 cached Brush fallback.
  */
 private fun Modifier.liquidOpticsOverlay(
+    cachedShader: CachedOpticsShader,
     glass: LiquidGlassTokens,
     cornerPx: Float,
     refractionMultiplier: Float
@@ -444,8 +532,9 @@ private fun Modifier.liquidOpticsOverlay(
     if (glass.reducedTransparency) {
         onDrawBehind { }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val shader = runCatching { RuntimeShader(LIQUID_GLASS_OPTICS_AGSL) }.getOrNull()
-        if (shader != null) {
+        val shader = cachedShader.shader
+        val shaderBrush = cachedShader.brush
+        if (shader != null && shaderBrush != null) {
             shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
             shader.setFloatUniform("uCornerRadius", cornerPx.coerceAtLeast(4f))
             shader.setFloatUniform(
@@ -470,7 +559,6 @@ private fun Modifier.liquidOpticsOverlay(
                 glass.causticSecondary.blue,
                 c2Alpha
             )
-            val shaderBrush = ShaderBrush(shader)
             onDrawBehind { drawRect(brush = shaderBrush) }
         } else {
             val fallbackBrush = Brush.linearGradient(
@@ -502,90 +590,140 @@ private fun Modifier.liquidOpticsOverlay(
  * High-Contrast Content / Data Surface card modifier for file rows, charts, and dense panels.
  * Uses crisp data surface opacity and subtle hairline rims so text & telemetry stay >= 4.5:1 legible.
  */
+/**
+ * Cached brushes shared across all visible cards of a given [LiquidGlassTokens] + color scheme
+ * to avoid allocating new [Brush] shaders on every scrolling row bind.
+ */
+@Immutable
+internal data class CrystalCardBrushes(
+    val normalBg: Brush,
+    val tonalBg: Brush,
+    val selectedBg: Brush,
+    val normalRim: Brush,
+    val selectedRim: Brush
+)
+
 @OptIn(ExperimentalFoundationApi::class)
-fun Modifier.crystalCardSurface(
-    shape: Shape = RoundedCornerShape(CrystalRadii.card),
+@Composable
+fun rememberCrystalCardModifier(
+    shape: Shape = CrystalShapes.Card,
     selected: Boolean = false,
     tonalContainer: Boolean = false,
     borderWidth: Dp = 0.75.dp,
     shadowElevation: Dp = 5.dp,
     enabled: Boolean = true,
+    enablePressScale: Boolean = true,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null
-): Modifier = composed {
+): Modifier {
     val glass = LocalLiquidGlass.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    val baseSurface = when {
-        selected -> lerp(glass.dataSurface, MaterialTheme.colorScheme.primaryContainer, 0.42f)
-        tonalContainer -> glass.dataSurfaceTonal
-        else -> glass.dataSurface
-    }
-    val hoveredBase = if (isHovered && (onClick != null || onLongClick != null)) {
-        lerp(baseSurface, MaterialTheme.colorScheme.primary, 0.04f)
-    } else {
-        baseSurface
-    }
-    val topFrostColor = if (glass.isDark) {
-        lerp(hoveredBase, Color.White, 0.04f)
-    } else {
-        lerp(hoveredBase, PureWhite, 0.35f)
-    }
-    val rimPrimary = MaterialTheme.colorScheme.primary
-    val rimBrush = remember(selected, rimPrimary, glass.glassHighlight, glass.dataBorder, glass.isDark) {
-        if (selected) {
-            Brush.linearGradient(
-                colors = listOf(
-                    rimPrimary.copy(alpha = 0.78f),
-                    rimPrimary.copy(alpha = 0.44f)
-                )
-            )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val brushes = remember(glass.dataSurface, glass.dataSurfaceTonal, glass.glassHighlight, glass.dataBorder, glass.isDark, primaryColor, primaryContainer) {
+        val topMix = if (glass.isDark) Color.White else PureWhite
+        val topAlpha = if (glass.isDark) 0.04f else 0.35f
+        val normalBase = glass.dataSurface
+        val tonalBase = glass.dataSurfaceTonal
+        val selectedBase = lerp(normalBase, primaryContainer, 0.42f)
+        CrystalCardBrushes(
+            normalBg = Brush.verticalGradient(listOf(lerp(normalBase, topMix, topAlpha), normalBase)),
+            tonalBg = Brush.verticalGradient(listOf(lerp(tonalBase, topMix, topAlpha), tonalBase)),
+            selectedBg = Brush.verticalGradient(listOf(lerp(selectedBase, topMix, topAlpha), selectedBase)),
+            normalRim = Brush.linearGradient(
+                listOf(
                     glass.glassHighlight.copy(alpha = if (glass.isDark) 0.18f else 0.76f),
                     glass.dataBorder
                 )
+            ),
+            selectedRim = Brush.linearGradient(
+                listOf(primaryColor.copy(alpha = 0.78f), primaryColor.copy(alpha = 0.44f))
             )
-        }
+        )
     }
 
     val isInteractive = onClick != null || onLongClick != null
-    this
-        .then(if (isInteractive) Modifier.pressScale(enabled = enabled, interactionSource = interactionSource) else Modifier)
-        .shadow(
-            elevation = if (selected) shadowElevation + 2.dp else shadowElevation,
+    val cardBrush = when {
+        selected -> brushes.selectedBg
+        tonalContainer -> brushes.tonalBg
+        else -> brushes.normalBg
+    }
+    val rimBrush = if (selected) brushes.selectedRim else brushes.normalRim
+    val effectiveElevation = if (shadowElevation > 0.dp && selected) shadowElevation + 2.dp else shadowElevation
+    val effectiveBorderWidth = if (selected) 1.25.dp else borderWidth
+
+    var mod: Modifier = Modifier
+    if (effectiveElevation > 0.dp) {
+        mod = mod.shadow(
+            elevation = effectiveElevation,
             shape = shape,
             clip = false,
             ambientColor = glass.shadowColor,
             spotColor = glass.shadowColor
         )
-        .clip(shape)
-        .drawWithCache {
-            val cardBrush = Brush.verticalGradient(
-                colors = listOf(topFrostColor, hoveredBase)
+    }
+    if (isInteractive) {
+        val interactionSource = remember { MutableInteractionSource() }
+        if (enablePressScale && enabled && !glass.reducedMotion) {
+            val pressed by interactionSource.collectIsPressedAsState()
+            val scaleState = animateFloatAsState(
+                targetValue = if (pressed) CrystalMotion.PressTargetScale else 1f,
+                animationSpec = CrystalMotion.pressScaleSpec(reducedMotion = false, isPressed = pressed),
+                label = "card_press_scale"
             )
-            onDrawBehind {
-                drawRect(brush = cardBrush)
+            mod = mod.graphicsLayer {
+                val s = scaleState.value
+                if (s != 1f) {
+                    scaleX = s
+                    scaleY = s
+                }
             }
         }
-        .then(
-            if (isInteractive) {
-                Modifier
-                    .hoverable(interactionSource = interactionSource, enabled = enabled)
-                    .combinedClickable(
-                        enabled = enabled,
-                        interactionSource = interactionSource,
-                        indication = LocalIndication.current,
-                        onClick = { onClick?.invoke() },
-                        onLongClick = onLongClick
-                    )
-            } else {
-                Modifier
-            }
+        val indication = LocalIndication.current
+        mod = mod
+            .clip(shape)
+            .background(cardBrush)
+            .combinedClickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = indication,
+                onClick = { onClick?.invoke() },
+                onLongClick = onLongClick
+            )
+            .border(width = effectiveBorderWidth, brush = rimBrush, shape = shape)
+    } else {
+        mod = mod
+            .clip(shape)
+            .background(cardBrush)
+            .border(width = effectiveBorderWidth, brush = rimBrush, shape = shape)
+    }
+    return mod
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.crystalCardSurface(
+    shape: Shape = CrystalShapes.Card,
+    selected: Boolean = false,
+    tonalContainer: Boolean = false,
+    borderWidth: Dp = 0.75.dp,
+    shadowElevation: Dp = 5.dp,
+    enabled: Boolean = true,
+    enablePressScale: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null
+): Modifier = composed {
+    this.then(
+        rememberCrystalCardModifier(
+            shape = shape,
+            selected = selected,
+            tonalContainer = tonalContainer,
+            borderWidth = borderWidth,
+            shadowElevation = shadowElevation,
+            enabled = enabled,
+            enablePressScale = enablePressScale,
+            onClick = onClick,
+            onLongClick = onLongClick
         )
-        .border(width = if (selected) 1.25.dp else borderWidth, brush = rimBrush, shape = shape)
+    )
 }
 
 /**
@@ -593,7 +731,7 @@ fun Modifier.crystalCardSurface(
  * soft tonal background rather than heavy nested borders.
  */
 fun Modifier.crystalGroupedSurface(
-    shape: Shape = RoundedCornerShape(CrystalRadii.input)
+    shape: Shape = CrystalShapes.Input
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
     this
@@ -605,14 +743,16 @@ fun Modifier.crystalGroupedSurface(
  * Floating luminous Liquid Glass chrome modifier for the detached Pill Dock and Navigation Rail.
  */
 fun Modifier.crystalFloatingChrome(
-    shape: Shape = RoundedCornerShape(CrystalRadii.dock),
+    shape: Shape = CrystalShapes.Dock,
     borderWidth: Dp = 1.dp,
     cornerRadiusHint: Dp = CrystalRadii.dock
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
     val density = LocalDensity.current
     val cornerPx = with(density) { cornerRadiusHint.toPx() }
-    val hazeActive = LocalHazeState.current != null && !glass.reducedTransparency
+    val hazeState = LocalHazeState.current
+    val hazeActive = hazeState != null && !glass.reducedTransparency
+    val cachedShader = remember { CachedOpticsShader() }
     val topSheen = when {
         glass.reducedTransparency -> glass.glassSurfaceElevated
         hazeActive -> when (glass.intensity) {
@@ -650,6 +790,24 @@ fun Modifier.crystalFloatingChrome(
             )
         )
     }
+    val hazeModifier = if (hazeActive && hazeState != null) {
+        val fallbackBg = hazeTint.copy(
+            alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.14f else 0.90f
+        )
+        Modifier.hazeEffect(
+            state = hazeState,
+            style = remember(fallbackBg, hazeTint, glass.intensity) {
+                HazeStyle(
+                    backgroundColor = fallbackBg,
+                    tint = HazeTint(hazeTint),
+                    blurRadius = glass.intensity.blurRadius,
+                    noiseFactor = glass.intensity.noiseFactor
+                )
+            }
+        )
+    } else {
+        Modifier
+    }
     this
         .shadow(
             elevation = 16.dp,
@@ -659,13 +817,10 @@ fun Modifier.crystalFloatingChrome(
             spotColor = glass.shadowColor
         )
         .clip(shape)
-        .crystalHazeBackdrop(
-            tintColor = hazeTint,
-            blurRadius = glass.intensity.blurRadius,
-            noiseFactor = glass.intensity.noiseFactor
-        )
+        .then(hazeModifier)
         .background(dockBrush)
         .liquidOpticsOverlay(
+            cachedShader = cachedShader,
             glass = glass,
             cornerPx = cornerPx,
             refractionMultiplier = 1.20f
@@ -679,7 +834,7 @@ fun Modifier.crystalFloatingChrome(
 fun Modifier.crystalPillSurface(
     selected: Boolean = false,
     accentTint: Color? = null,
-    shape: Shape = RoundedCornerShape(CrystalRadii.pill)
+    shape: Shape = CrystalShapes.Pill
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
     val fill = when {
@@ -702,20 +857,23 @@ fun Modifier.crystalPillSurface(
  * Soft recessed crystal input container for search bars and breadcrumbs.
  */
 fun Modifier.crystalInputSurface(
-    shape: Shape = RoundedCornerShape(CrystalRadii.input)
+    shape: Shape = CrystalShapes.Input
 ): Modifier = composed {
     val glass = LocalLiquidGlass.current
+    val inputBorderBrush = remember(glass.glassBorder, glass.glassHighlight, glass.isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                glass.glassBorder.copy(alpha = 0.45f),
+                glass.glassHighlight.copy(alpha = if (glass.isDark) 0.16f else 0.76f)
+            )
+        )
+    }
     this
         .clip(shape)
         .background(glass.recessedInputFill)
         .border(
             width = 0.85.dp,
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    glass.glassBorder.copy(alpha = 0.45f),
-                    glass.glassHighlight.copy(alpha = if (glass.isDark) 0.16f else 0.76f)
-                )
-            ),
+            brush = inputBorderBrush,
             shape = shape
         )
 }

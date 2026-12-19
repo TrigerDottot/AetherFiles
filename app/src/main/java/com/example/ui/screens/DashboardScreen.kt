@@ -202,13 +202,16 @@ fun DashboardScreen(
             }
         } else {
             item(key = "dash_capacity_donut", contentType = { "dash_health" }) {
-                val donutSweepProgress by animateFloatAsState(
+                val donutSweepState = animateFloatAsState(
                     targetValue = 1f,
                     animationSpec = if (glass.reducedMotion) tween(0) else CrystalMotion.spatialFloatSpec(false),
                     label = "donut_sweep"
                 )
                 val catPalette = remember(health.categoryStats) {
                     health.categoryStats.map { it to categoryVisual(it.category).second }
+                }
+                val totalCatBytes = remember(health.categoryStats) {
+                    health.categoryStats.sumOf { it.totalBytes }.coerceAtLeast(1L)
                 }
 
                 HeroGlassCard(
@@ -222,7 +225,6 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        val totalCatBytes = health.categoryStats.sumOf { it.totalBytes }.coerceAtLeast(1L)
                         Box(
                             modifier = Modifier
                                 .size(124.dp)
@@ -233,6 +235,7 @@ fun DashboardScreen(
                                     val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
                                     val trackColor = GrayGreen.copy(alpha = 0.24f)
                                     onDrawBehind {
+                                        val sweepProgress = donutSweepState.value
                                         drawArc(
                                             color = trackColor,
                                             startAngle = 0f,
@@ -246,7 +249,7 @@ fun DashboardScreen(
                                             var start = -90f
                                             catPalette.forEach { (stat, color) ->
                                                 val fullSweep = ((stat.totalBytes.toFloat() / totalCatBytes) * 360f).coerceAtLeast(8f)
-                                                val animatedSweep = ((fullSweep - 4f).coerceAtLeast(3f)) * donutSweepProgress
+                                                val animatedSweep = ((fullSweep - 4f).coerceAtLeast(3f)) * sweepProgress
                                                 drawArc(
                                                     color = color,
                                                     startAngle = start,

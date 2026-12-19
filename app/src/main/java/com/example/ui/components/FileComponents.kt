@@ -7,7 +7,7 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -92,7 +92,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -133,6 +135,7 @@ import com.example.ui.theme.CatOther
 import com.example.ui.theme.CatVault
 import com.example.ui.theme.CatVideo
 import com.example.ui.theme.CrystalRadii
+import com.example.ui.theme.CrystalShapes
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.StatusWarning
 import kotlinx.coroutines.delay
@@ -140,17 +143,26 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Maps a [FileCategory] name to its representative Material icon and WCAG-safe accent tint. */
+private val VISUAL_DOCUMENTS = Icons.Filled.Description to CatDocuments
+private val VISUAL_IMAGES = Icons.Filled.Image to CatImages
+private val VISUAL_VIDEO = Icons.Filled.VideoFile to CatVideo
+private val VISUAL_AUDIO = Icons.Filled.AudioFile to CatAudio
+private val VISUAL_ARCHIVES = Icons.Filled.Archive to CatArchives
+private val VISUAL_CODE = Icons.Filled.Code to CatDocuments
+private val VISUAL_VAULT = Icons.Filled.Lock to CatVault
+private val VISUAL_OTHER = Icons.AutoMirrored.Filled.InsertDriveFile to CatOther
+
+/** Maps a [FileCategory] name to its representative Material icon and WCAG-safe accent tint in O(1). */
 fun categoryVisual(category: String): Pair<ImageVector, Color> {
-    return when (runCatching { FileCategory.valueOf(category) }.getOrDefault(FileCategory.OTHER)) {
-        FileCategory.DOCUMENTS -> Icons.Filled.Description to CatDocuments
-        FileCategory.IMAGES -> Icons.Filled.Image to CatImages
-        FileCategory.VIDEO -> Icons.Filled.VideoFile to CatVideo
-        FileCategory.AUDIO -> Icons.Filled.AudioFile to CatAudio
-        FileCategory.ARCHIVES -> Icons.Filled.Archive to CatArchives
-        FileCategory.CODE -> Icons.Filled.Code to CatDocuments
-        FileCategory.VAULT -> Icons.Filled.Lock to CatVault
-        FileCategory.OTHER -> Icons.AutoMirrored.Filled.InsertDriveFile to CatOther
+    return when (category) {
+        "DOCUMENTS" -> VISUAL_DOCUMENTS
+        "IMAGES" -> VISUAL_IMAGES
+        "VIDEO" -> VISUAL_VIDEO
+        "AUDIO" -> VISUAL_AUDIO
+        "ARCHIVES" -> VISUAL_ARCHIVES
+        "CODE" -> VISUAL_CODE
+        "VAULT" -> VISUAL_VAULT
+        else -> VISUAL_OTHER
     }
 }
 
@@ -174,26 +186,29 @@ fun FileThumbnailBox(
     lastModified: Long = 0L,
     boxSize: Dp = 46.dp,
     cornerRadius: Dp = 16.dp,
-    preloadedApkMeta: com.example.data.mime.ApkMetadata? = null
+    preloadedApkMeta: com.example.data.mime.ApkMetadata? = null,
+    skipApkCheck: Boolean = false
 ) {
     val context = LocalContext.current
-    val imageLoader = remember(context) { ThumbnailEngine.getImageLoader(context) }
-    val customIconTint = LocalLiquidGlass.current.customIconTint
-    val resolvedTint = customIconTint ?: tint
-    val isApk = !isEncrypted && ApkMetadataHelper.isApkFile(mimeType, displayName)
+    val glass = LocalLiquidGlass.current
+    val resolvedTint = glass.customIconTint ?: tint
+    val isApk = !skipApkCheck && !isEncrypted && ApkMetadataHelper.isApkFile(mimeType, displayName)
     var apkMeta by remember(uriString, sizeBytes, lastModified, isApk, preloadedApkMeta) {
         mutableStateOf(
             preloadedApkMeta ?: if (isApk) ApkMetadataHelper.getCached(uriString, sizeBytes, lastModified) else null
         )
     }
-    LaunchedEffect(uriString, sizeBytes, lastModified, isApk, preloadedApkMeta) {
-        if (isApk && apkMeta == null) {
+    if (isApk && apkMeta == null) {
+        LaunchedEffect(uriString, sizeBytes, lastModified) {
             apkMeta = ApkMetadataHelper.loadApkMetadata(context, uriString, sizeBytes, lastModified)
         }
     }
 
-    val glass = LocalLiquidGlass.current
-    val thumbShape = RoundedCornerShape(cornerRadius)
+    val thumbShape = when (cornerRadius) {
+        12.dp -> CrystalShapes.Thumb12
+        10.dp -> CrystalShapes.Thumb10
+        else -> remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    }
     Box(
         modifier = Modifier
             .size(boxSize)
@@ -222,6 +237,7 @@ fun FileThumbnailBox(
             )
         }
         if (!isEncrypted && !isApk && supportsThumbnail(mimeType)) {
+            val imageLoader = remember(context) { ThumbnailEngine.getImageLoader(context) }
             AsyncImage(
                 model = remember(uriString, mimeType) { ThumbnailRequest(uriString, mimeType) },
                 imageLoader = imageLoader,
@@ -265,9 +281,10 @@ fun BrowserNodeCard(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .testTag("browser_node_${node.name}"),
-        shape = RoundedCornerShape(24.dp),
+        shape = CrystalShapes.Card,
         selected = isSelected,
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
+        enablePressScale = false,
         onClick = onTap,
         onLongClick = onLongPress
     ) {
@@ -281,7 +298,7 @@ fun BrowserNodeCard(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CrystalShapes.Thumb12)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -306,6 +323,13 @@ fun BrowserNodeCard(
                 )
             }
             Spacer(Modifier.width(12.dp))
+            val nodeSubtitle = remember(node.isDirectory, node.childCount, node.sizeBytes, node.mimeType, node.lastModified) {
+                if (node.isDirectory) {
+                    "${node.childCount} items / ${formatTimestamp(node.lastModified)}"
+                } else {
+                    "${formatBytes(node.sizeBytes)} / ${node.mimeType} / ${formatTimestamp(node.lastModified)}"
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = node.name,
@@ -315,11 +339,7 @@ fun BrowserNodeCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (node.isDirectory) {
-                        "${node.childCount} items / ${formatTimestamp(node.lastModified)}"
-                    } else {
-                        "${formatBytes(node.sizeBytes)} / ${node.mimeType} / ${formatTimestamp(node.lastModified)}"
-                    },
+                    text = nodeSubtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -346,19 +366,34 @@ fun FileRowCard(
     modifier: Modifier = Modifier
 ) {
     val (icon, tint) = categoryVisual(item.file.category)
-    val offsetX = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
+    val swipeEnabled = rightAction != SwipeGestureAction.NONE || leftAction != SwipeGestureAction.NONE
+    val offsetXState = if (swipeEnabled) remember { mutableFloatStateOf(0f) } else null
+    val scope = if (swipeEnabled) rememberCoroutineScope() else null
     val threshold = 140f
     val latestRightGesture by rememberUpdatedState(onRightGesture)
     val latestLeftGesture by rememberUpdatedState(onLeftGesture)
+    val swipeDirection = if (offsetXState != null) {
+        remember {
+            derivedStateOf {
+                val v = offsetXState.floatValue
+                when {
+                    v > 2f -> 1
+                    v < -2f -> -1
+                    else -> 0
+                }
+            }
+        }.value
+    } else {
+        0
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
     ) {
-        if (offsetX.value != 0f) {
-            val isRight = offsetX.value > 0f
+        if (swipeDirection != 0) {
+            val isRight = swipeDirection > 0
             val hintAction = if (isRight) rightAction else leftAction
             val hintColor = if (isRight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
             val hintLabel = if (hintAction == SwipeGestureAction.STAR && item.file.isStarred) {
@@ -369,7 +404,7 @@ fun FileRowCard(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(CrystalShapes.Card)
                     .background(hintColor.copy(alpha = 0.14f))
                     .padding(horizontal = 20.dp),
                 contentAlignment = if (isRight) Alignment.CenterStart else Alignment.CenterEnd
@@ -382,43 +417,59 @@ fun FileRowCard(
             }
         }
 
-        ContentSurfaceCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+        val dragModifier = if (offsetXState != null && scope != null) {
+            Modifier
                 .graphicsLayer {
-                    val dragRatio = (abs(offsetX.value) / 220f).coerceIn(0f, 1f)
-                    scaleX = 1f + (dragRatio * 0.03f)
+                    val tx = offsetXState.floatValue
+                    translationX = tx
+                    if (tx != 0f) {
+                        val dragRatio = (abs(tx) / 220f).coerceIn(0f, 1f)
+                        scaleX = 1f + (dragRatio * 0.03f)
+                    }
                 }
                 .pointerInput(rightAction, leftAction) {
-                    if (rightAction == SwipeGestureAction.NONE && leftAction == SwipeGestureAction.NONE) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = {
+                            val current = offsetXState.floatValue
+                            when {
+                                current > threshold && rightAction != SwipeGestureAction.NONE -> latestRightGesture()
+                                current < -threshold && leftAction != SwipeGestureAction.NONE -> latestLeftGesture()
+                            }
                             scope.launch {
-                                when {
-                                    offsetX.value > threshold && rightAction != SwipeGestureAction.NONE -> latestRightGesture()
-                                    offsetX.value < -threshold && leftAction != SwipeGestureAction.NONE -> latestLeftGesture()
-                                }
-                                offsetX.animateTo(0f, animationSpec = tween(AetherMotion.MoveDurationMs, easing = AetherMotion.EaseOut))
+                                animate(
+                                    initialValue = offsetXState.floatValue,
+                                    targetValue = 0f,
+                                    animationSpec = tween(AetherMotion.MoveDurationMs, easing = AetherMotion.EaseOut)
+                                ) { value, _ -> offsetXState.floatValue = value }
                             }
                         },
                         onDragCancel = {
                             scope.launch {
-                                offsetX.animateTo(0f, animationSpec = tween(AetherMotion.MoveDurationMs, easing = AetherMotion.EaseOut))
+                                animate(
+                                    initialValue = offsetXState.floatValue,
+                                    targetValue = 0f,
+                                    animationSpec = tween(AetherMotion.MoveDurationMs, easing = AetherMotion.EaseOut)
+                                ) { value, _ -> offsetXState.floatValue = value }
                             }
                         },
                         onHorizontalDrag = { _, dragAmount ->
-                            scope.launch {
-                                val next = (offsetX.value + dragAmount).coerceIn(-220f, 220f)
-                                offsetX.snapTo(next)
-                            }
+                            offsetXState.floatValue = (offsetXState.floatValue + dragAmount).coerceIn(-220f, 220f)
                         }
                     )
                 }
+        } else {
+            Modifier
+        }
+
+        ContentSurfaceCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(dragModifier)
                 .testTag("file_row_${item.file.displayName}"),
-            shape = RoundedCornerShape(24.dp),
+            shape = CrystalShapes.Card,
             selected = isSelected,
-            shadowElevation = 4.dp,
+            shadowElevation = 0.dp,
+            enablePressScale = false,
             onClick = onTap,
             onLongClick = onLongPress
         ) {
@@ -435,8 +486,8 @@ fun FileRowCard(
                         if (isApk) ApkMetadataHelper.getCached(item.file.uriString, item.file.sizeBytes, item.file.lastModified) else null
                     )
                 }
-                LaunchedEffect(item.file.uriString, item.file.sizeBytes, item.file.lastModified, isApk) {
-                    if (isApk && apkMeta == null) {
+                if (isApk && apkMeta == null) {
+                    LaunchedEffect(item.file.uriString, item.file.sizeBytes, item.file.lastModified) {
                         apkMeta = ApkMetadataHelper.loadApkMetadata(context, item.file.uriString, item.file.sizeBytes, item.file.lastModified)
                     }
                 }
@@ -452,7 +503,8 @@ fun FileRowCard(
                     sizeBytes = item.file.sizeBytes,
                     lastModified = item.file.lastModified,
                     cornerRadius = 12.dp,
-                    preloadedApkMeta = apkMeta
+                    preloadedApkMeta = apkMeta,
+                    skipApkCheck = true
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -493,13 +545,15 @@ fun FileRowCard(
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            item.tags.take(3).forEach { tag ->
+                            val tagLimit = item.tags.size.coerceAtMost(3)
+                            for (tIdx in 0 until tagLimit) {
+                                val tag = item.tags[tIdx]
                                 val tagColor = Color(tag.colorHex)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(CrystalRadii.pill))
+                                        .clip(CrystalShapes.Pill)
                                         .background(tagColor.copy(alpha = if (rowGlass.isDark) 0.24f else 0.16f))
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
@@ -521,27 +575,18 @@ fun FileRowCard(
                 }
 
                 if (!isBatchMode) {
+                    val starred = item.file.isStarred
                     IconButton(
                         onClick = onStarToggle,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("star_btn_${item.file.displayName}")
                     ) {
-                        AnimatedContent(
-                            targetState = item.file.isStarred,
-                            transitionSpec = {
-                                (fadeIn(tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut)) +
-                                    scaleIn(initialScale = 0.85f, animationSpec = tween(AetherMotion.IconSwapMs, easing = AetherMotion.EaseOut))) togetherWith
-                                    fadeOut(tween(120, easing = AetherMotion.EaseIn))
-                            },
-                            label = "star_crossfade"
-                        ) { starred ->
-                            Icon(
-                                imageVector = if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                contentDescription = if (starred) "Unstar file" else "Star file",
-                                tint = if (starred) StatusWarning else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Icon(
+                            imageVector = if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            contentDescription = if (starred) "Unstar file" else "Star file",
+                            tint = if (starred) StatusWarning else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -563,9 +608,10 @@ fun FileGridTile(
         modifier = modifier
             .fillMaxWidth()
             .testTag("file_grid_${item.file.displayName}"),
-        shape = RoundedCornerShape(24.dp),
+        shape = CrystalShapes.Card,
         selected = isSelected,
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
+        enablePressScale = false,
         onClick = onTap,
         onLongClick = onLongPress
     ) {
@@ -576,8 +622,8 @@ fun FileGridTile(
                 if (isApkTile) ApkMetadataHelper.getCached(item.file.uriString, item.file.sizeBytes, item.file.lastModified) else null
             )
         }
-        LaunchedEffect(item.file.uriString, item.file.sizeBytes, item.file.lastModified, isApkTile) {
-            if (isApkTile && apkTileMeta == null) {
+        if (isApkTile && apkTileMeta == null) {
+            LaunchedEffect(item.file.uriString, item.file.sizeBytes, item.file.lastModified) {
                 apkTileMeta = ApkMetadataHelper.loadApkMetadata(tileContext, item.file.uriString, item.file.sizeBytes, item.file.lastModified)
             }
         }
@@ -602,7 +648,8 @@ fun FileGridTile(
                     lastModified = item.file.lastModified,
                     boxSize = 44.dp,
                     cornerRadius = 10.dp,
-                    preloadedApkMeta = apkTileMeta
+                    preloadedApkMeta = apkTileMeta,
+                    skipApkCheck = true
                 )
                 if (item.file.isStarred) {
                     Icon(

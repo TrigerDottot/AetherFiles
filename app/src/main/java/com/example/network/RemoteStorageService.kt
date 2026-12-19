@@ -354,19 +354,20 @@ class RemoteStorageService {
         return filtered.ifEmpty { entries.drop(1) }
     }
 
+    private val httpDateFormatters: ThreadLocal<Array<SimpleDateFormat>> = ThreadLocal.withInitial {
+        val gmt = TimeZone.getTimeZone("GMT")
+        arrayOf(
+            SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply { timeZone = gmt },
+            SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US).apply { timeZone = gmt },
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = gmt }
+        )
+    }
+
     private fun parseHttpDate(raw: String): Long {
         if (raw.isBlank()) return 0L
-        val patterns = listOf(
-            "EEE, dd MMM yyyy HH:mm:ss zzz",
-            "EEE, dd MMM yyyy HH:mm:ss Z",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'"
-        )
-        for (p in patterns) {
-            val parsed = runCatching {
-                SimpleDateFormat(p, Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("GMT")
-                }.parse(raw)?.time
-            }.getOrNull()
+        val formatters = httpDateFormatters.get() ?: return 0L
+        for (fmt in formatters) {
+            val parsed = runCatching { fmt.parse(raw)?.time }.getOrNull()
             if (parsed != null) return parsed
         }
         return 0L

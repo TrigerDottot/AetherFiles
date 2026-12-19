@@ -38,66 +38,79 @@ internal object DlnaContentBuilder {
         customFolderMembers: Map<Long, Set<String>>,
         fileExistsCheck: (IndexedFileEntity) -> Boolean
     ): DlnaCatalogSnapshot {
-        val scoped = FolderScopeResolver.filterByScope(
-            candidates = allVisibleFiles,
+        val matcher = FolderScopeResolver.compileMatcher(
             mode = prefs.dlnaScopeMode,
             targets = prefs.dlnaSelectedFolders,
             customFolderMemberUris = customFolderMembers,
             excludeEncrypted = true
         )
-        val filteredItems = scoped.filter { item ->
-            val allowedByType = when {
-                item.mimeType.startsWith("video/") -> prefs.dlnaAllowVideo
-                item.mimeType.startsWith("audio/") -> prefs.dlnaAllowAudio
-                item.mimeType.startsWith("image/") -> prefs.dlnaAllowImages
-                else -> false
+        val filteredItems = ArrayList<IndexedFileEntity>(allVisibleFiles.size)
+        val itemIndexByUri = HashMap<String, Int>(allVisibleFiles.size)
+
+        val rootContainers: List<DlnaContainerNode>
+        if (prefs.dlnaScopeMode == ProtocolScopeMode.ALL) {
+            val videos = if (prefs.dlnaAllowVideo) ArrayList<IndexedFileEntity>() else null
+            val audio = if (prefs.dlnaAllowAudio) ArrayList<IndexedFileEntity>() else null
+            val images = if (prefs.dlnaAllowImages) ArrayList<IndexedFileEntity>() else null
+
+            for (i in allVisibleFiles.indices) {
+                val item = allVisibleFiles[i]
+                if (!matcher.isEligible(item)) continue
+                val mime = item.mimeType
+                val bucket = when {
+                    mime.startsWith("video/") -> videos
+                    mime.startsWith("audio/") -> audio
+                    mime.startsWith("image/") -> images
+                    else -> null
+                } ?: continue
+                if (!fileExistsCheck(item)) continue
+                itemIndexByUri[item.uriString] = filteredItems.size
+                filteredItems.add(item)
+                bucket.add(item)
             }
-            allowedByType && fileExistsCheck(item)
-        }
 
-        val itemIndexByUri = HashMap<String, Int>(filteredItems.size)
-        filteredItems.forEachIndexed { idx, item -> itemIndexByUri[item.uriString] = idx }
+            rootContainers = buildList(3) {
+                if (!videos.isNullOrEmpty()) add(DlnaContainerNode(CONTAINER_VIDEO, "0", "Videos", videos))
+                if (!audio.isNullOrEmpty()) add(DlnaContainerNode(CONTAINER_AUDIO, "0", "Audio", audio))
+                if (!images.isNullOrEmpty()) add(DlnaContainerNode(CONTAINER_IMAGES, "0", "Photos", images))
+            }
+        } else {
+            val targetMatchers = matcher.targetMatchers
+            val buckets = Array(targetMatchers.size) { ArrayList<IndexedFileEntity>() }
 
-        val rootContainers = buildList {
-            if (prefs.dlnaScopeMode == ProtocolScopeMode.ALL) {
-                if (prefs.dlnaAllowVideo) {
-                    val videos = filteredItems.filter { it.mimeType.startsWith("video/") }
-                    if (videos.isNotEmpty()) {
-                        add(DlnaContainerNode(CONTAINER_VIDEO, "0", "Videos", videos))
+            for (i in allVisibleFiles.indices) {
+                val item = allVisibleFiles[i]
+                if (!matcher.isEligible(item)) continue
+                val mime = item.mimeType
+                val allowedByType = when {
+                    mime.startsWith("video/") -> prefs.dlnaAllowVideo
+                    mime.startsWith("audio/") -> prefs.dlnaAllowAudio
+                    mime.startsWith("image/") -> prefs.dlnaAllowImages
+                    else -> false
+                }
+                if (!allowedByType) continue
+
+                var matchedAny = false
+                for (tIdx in targetMatchers.indices) {
+                    if (targetMatchers[tIdx].second.matches(item)) {
+                        if (!matchedAny) {
+                            if (!fileExistsCheck(item)) break
+                            matchedAny = true
+                            itemIndexByUri[item.uriString] = filteredItems.size
+                            filteredItems.add(item)
+                        }
+                        buckets[tIdx].add(item)
                     }
                 }
-                if (prefs.dlnaAllowAudio) {
-                    val audio = filteredItems.filter { it.mimeType.startsWith("audio/") }
-                    if (audio.isNotEmpty()) {
-                        add(DlnaContainerNode(CONTAINER_AUDIO, "0", "Audio", audio))
-                    }
-                }
-                if (prefs.dlnaAllowImages) {
-                    val images = filteredItems.filter { it.mimeType.startsWith("image/") }
-                    if (images.isNotEmpty()) {
-                        add(DlnaContainerNode(CONTAINER_IMAGES, "0", "Photos", images))
-                    }
-                }
-            } else {
-                val activeTargets = if (prefs.dlnaScopeMode == ProtocolScopeMode.SINGLE_FOLDER) {
-                    prefs.dlnaSelectedFolders.take(1)
-                } else {
-                    prefs.dlnaSelectedFolders
-                }
-                activeTargets.forEach { target ->
-                    val cid = FolderScopeResolver.deterministicDlnaContainerId(target)
-                    val matching = filteredItems.filter {
-                        FolderScopeResolver.matchesTarget(it, target, customFolderMembers)
-                    }
-                    add(
-                        DlnaContainerNode(
-                            id = cid,
-                            parentId = "0",
-                            title = target.label.ifBlank { "Shared Folder" },
-                            childItems = matching
-                        )
-                    )
-                }
+            }
+
+            rootContainers = targetMatchers.mapIndexed { tIdx, (target, _) ->
+                DlnaContainerNode(
+                    id = FolderScopeResolver.deterministicDlnaContainerId(target),
+                    parentId = "0",
+                    title = target.label.ifBlank { "Shared Folder" },
+                    childItems = buckets[tIdx]
+                )
             }
         }
 
@@ -237,16 +250,73 @@ internal object DlnaContentBuilder {
     }
 
     fun extractXmlTagValue(xml: String, tagName: String): String? {
-        val regex = Regex("""<(?:\w+:)?$tagName(?:\s[^>]*)?>([^<]*)</(?:\w+:)?$tagName>""", RegexOption.IGNORE_CASE)
-        return regex.find(xml)?.groupValues?.getOrNull(1)?.trim()
+        if (xml.isEmpty() || tagName.isEmpty()) return null
+        val len = xml.length
+        val tagLen = tagName.length
+        var idx = 0
+        while (idx < len) {
+            val found = xml.indexOf(tagName, idx, ignoreCase = true)
+            if (found < 0) return null
+            val after = found + tagLen
+            if (after >= len) return null
+            val nextCh = xml[after]
+            val validAfter = nextCh == '>' || nextCh == ' ' || nextCh == '\t' || nextCh == '\n' || nextCh == '\r'
+            if (!validAfter) {
+                idx = after
+                continue
+            }
+            // Verify opening '<' (optionally followed by namespace prefix "ns:")
+            val beforeIdx = found - 1
+            if (beforeIdx < 0) {
+                idx = after
+                continue
+            }
+            val isOpeningTag = if (xml[beforeIdx] == '<') {
+                true
+            } else if (xml[beforeIdx] == ':') {
+                var p = beforeIdx - 1
+                while (p >= 0 && (xml[p].isLetterOrDigit() || xml[p] == '_')) p--
+                p >= 0 && xml[p] == '<'
+            } else {
+                false
+            }
+            if (!isOpeningTag) {
+                idx = after
+                continue
+            }
+            val gt = if (nextCh == '>') after else xml.indexOf('>', after)
+            if (gt < 0) return null
+            val closeLt = xml.indexOf('<', gt + 1)
+            if (closeLt < 0) return null
+            return xml.substring(gt + 1, closeLt).trim()
+        }
+        return null
     }
 
     fun escapeXml(raw: String): String {
-        return raw
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
+        val len = raw.length
+        var firstSpecial = -1
+        for (i in 0 until len) {
+            val ch = raw[i]
+            if (ch == '&' || ch == '<' || ch == '>' || ch == '"' || ch == '\'') {
+                firstSpecial = i
+                break
+            }
+        }
+        if (firstSpecial < 0) return raw
+        // Pre-size generously for DIDL-Lite XML payloads containing many '<', '>', and '"' tokens
+        val sb = StringBuilder(len + (len ushr 1) + 32)
+        sb.append(raw, 0, firstSpecial)
+        for (i in firstSpecial until len) {
+            when (val ch = raw[i]) {
+                '&' -> sb.append("&amp;")
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                '"' -> sb.append("&quot;")
+                '\'' -> sb.append("&apos;")
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 }

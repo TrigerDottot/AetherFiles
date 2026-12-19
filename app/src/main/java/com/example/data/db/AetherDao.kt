@@ -347,4 +347,36 @@ interface AetherDao {
         """
     )
     fun observeDuplicateFiles(): Flow<List<IndexedFileEntity>>
+
+    @Query(
+        """
+        SELECT * FROM indexed_files
+        WHERE isHiddenOrTemp = 0 AND isEncrypted = 0 AND sha256Hash = ''
+          AND sizeBytes BETWEEN 1 AND :maxBytes
+          AND sizeBytes IN (
+              SELECT sizeBytes FROM indexed_files
+              WHERE isHiddenOrTemp = 0 AND isEncrypted = 0
+                AND sizeBytes BETWEEN 1 AND :maxBytes
+              GROUP BY sizeBytes
+              HAVING COUNT(*) > 1
+          )
+        ORDER BY sizeBytes ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getPendingDuplicateCandidates(maxBytes: Long, limit: Int): List<IndexedFileEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) AS fileCount,
+               COALESCE(SUM(sizeBytes), 0) AS totalBytes,
+               COALESCE(SUM(CASE WHEN sizeBytes BETWEEN 1 AND 16384 THEN 1 ELSE 0 END), 0) AS smallFileCount
+        FROM indexed_files
+        WHERE isHiddenOrTemp = 0
+        """
+    )
+    suspend fun getFragmentationAggregate(): FragmentationAggregate
+
+    @Query("SELECT DISTINCT parentPath FROM indexed_files WHERE isHiddenOrTemp = 0")
+    suspend fun getDistinctVisibleParentPaths(): List<String>
 }

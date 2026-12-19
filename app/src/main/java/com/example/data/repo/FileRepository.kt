@@ -196,6 +196,40 @@ class FileRepository(
         cachedVolumes = null
     }
 
+    private companion object {
+        val REGEX_SAFE_ID = Regex("[^a-zA-Z0-9._-]")
+        val REGEX_SAFE_FILENAME = Regex("[^a-zA-Z0-9._ -]")
+        val REGEX_SLASHES = Regex("[/\\\\]")
+
+        fun hasHiddenPathSegment(path: String): Boolean {
+            var start = 0
+            val len = path.length
+            val sep = File.separatorChar
+            while (start < len) {
+                if (path[start] == '.') return true
+                val next = path.indexOf(sep, start)
+                if (next < 0) return false
+                start = next + 1
+            }
+            return false
+        }
+
+        fun countNonBlankSegments(path: String): Int {
+            var count = 0
+            var inSeg = false
+            for (i in path.indices) {
+                val ch = path[i]
+                if (ch == '/') {
+                    inSeg = false
+                } else if (!ch.isWhitespace() && !inSeg) {
+                    inSeg = true
+                    count++
+                }
+            }
+            return count
+        }
+    }
+
     private fun vaultDirForScope(sourceId: String): File =
         if (sourceId == "vault_decoy") decoyVaultDir else vaultDir
 
@@ -669,7 +703,7 @@ class FileRepository(
                     ?.takeIf { it.isNotBlank() }
                     ?: if (vol.isPrimary) "Internal Memory" else "SD Card"
                 val rawUuid = (vol.uuid ?: if (vol.isPrimary) "primary" else "vol_$idx")
-                    .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    .replace(REGEX_SAFE_ID, "_")
                 val sid = if (vol.isPrimary) "external_primary" else "external_$rawUuid"
                 addRoot(
                     sourceId = sid,
@@ -687,7 +721,7 @@ class FileRepository(
             val markerIdx = path.indexOf("/Android/data/")
             if (markerIdx > 0) {
                 val mountRoot = File(path.substring(0, markerIdx))
-                val uuid = mountRoot.name.ifBlank { "mount" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val uuid = mountRoot.name.ifBlank { "mount" }.replace(REGEX_SAFE_ID, "_")
                 addRoot(
                     sourceId = "external_$uuid",
                     label = "External ($uuid)",
@@ -705,7 +739,7 @@ class FileRepository(
                 !name.equals("emulated", ignoreCase = true) &&
                 !name.equals("self", ignoreCase = true)
             ) {
-                val safeId = name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val safeId = name.replace(REGEX_SAFE_ID, "_")
                 addRoot(
                     sourceId = "external_$safeId",
                     label = "External ($name)",
@@ -899,24 +933,20 @@ class FileRepository(
     }
 
     private suspend fun computePendingDuplicateHashes(maxCandidates: Int = 250) {
-        val visible = dao.getAllVisibleFilesSnapshot()
-            .filter { !it.isEncrypted && it.sizeBytes in 1L..(32L * 1024L * 1024L) }
-        val sameSizeGroups = visible.groupBy { it.sizeBytes }.values.filter { it.size > 1 }
-        if (sameSizeGroups.isEmpty()) return
+        val candidates = dao.getPendingDuplicateCandidates(
+            maxBytes = 32L * 1024L * 1024L,
+            limit = maxCandidates
+        )
+        if (candidates.isEmpty()) return
 
-        val updated = mutableListOf<IndexedFileEntity>()
-        for (group in sameSizeGroups) {
-            for (item in group) {
-                if (item.sha256Hash.isNotEmpty()) continue
-                if (updated.size >= maxCandidates) break
-                val hash = openInputStreamForUri(Uri.parse(item.uriString))?.use {
-                    CryptoManager.sha256Hex(it)
-                }.orEmpty()
-                if (hash.isNotEmpty()) {
-                    updated += item.copy(sha256Hash = hash)
-                }
+        val updated = ArrayList<IndexedFileEntity>(candidates.size)
+        for (item in candidates) {
+            val hash = openInputStreamForUri(Uri.parse(item.uriString))?.use {
+                CryptoManager.sha256Hex(it)
+            }.orEmpty()
+            if (hash.isNotEmpty()) {
+                updated += item.copy(sha256Hash = hash)
             }
-            if (updated.size >= maxCandidates) break
         }
         if (updated.isNotEmpty()) {
             dao.upsertFiles(updated)
@@ -999,8 +1029,7 @@ class FileRepository(
 
                     val mime = MimeDetector.detectMime(file)
                     val relPath = runCatching { file.relativeTo(baseForRelative).path }.getOrDefault(file.name)
-                    val hidden = MimeDetector.isHiddenOrTemp(file.name) ||
-                        relPath.split(File.separatorChar).any { it.startsWith(".") }
+                    val hidden = MimeDetector.isHiddenOrTemp(file.name) || hasHiddenPathSegment(relPath)
                     val category = MimeDetector.categorize(mime, file.name, isEncrypted = false)
                     val relParent = file.parentFile?.let { p ->
                         runCatching { p.relativeToOrSelf(baseForRelative).path }.getOrNull()
@@ -1026,7 +1055,7 @@ class FileRepository(
                 }
 
                 if (depth < maxDepth && scannedCount < maxFiles) {
-                    subDirs.sortBy { it.name.lowercase() }
+                    subDirs.sortWith { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
                     subDirs.forEach { sub ->
                         val name = sub.name
                         if (skipAndroidAppDirs) {
@@ -1190,7 +1219,7 @@ class FileRepository(
         vaultDek: SecretKey? = null
     ): IndexedFileEntity? = withContext(Dispatchers.IO) {
         val name = queryDisplayName(sourceUri) ?: "imported_${System.currentTimeMillis()}"
-        val safeName = name.replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+        val safeName = name.replace(REGEX_SAFE_FILENAME, "_")
         val mime = MimeDetector.detectMime(context, sourceUri, safeName)
 
         if (encryptToVault) {
@@ -1240,7 +1269,7 @@ class FileRepository(
 
     suspend fun createFolder(folderName: String, parentSubFolder: String = ""): File =
         withContext(Dispatchers.IO) {
-            val sanitized = folderName.trim().replace(Regex("[/\\\\]"), "_")
+            val sanitized = folderName.trim().replace(REGEX_SLASHES, "_")
             val base = if (parentSubFolder.isBlank()) workspaceDir else File(workspaceDir, parentSubFolder)
             val dir = File(base, sanitized).apply { mkdirs() }
             dir
@@ -1254,7 +1283,7 @@ class FileRepository(
         vaultScopeId: String = "vault",
         vaultDek: SecretKey? = null
     ): IndexedFileEntity? = withContext(Dispatchers.IO) {
-        val sanitized = fileName.trim().replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+        val sanitized = fileName.trim().replace(REGEX_SAFE_FILENAME, "_")
             .ifBlank { "Note_${System.currentTimeMillis()}.md" }
         if (encryptToVault) {
             val targetVaultDir = vaultDirForScope(vaultScopeId)
@@ -1594,7 +1623,7 @@ class FileRepository(
         vaultDek: SecretKey? = null
     ): Result<Pair<File, Int>> =
         withContext(Dispatchers.IO) {
-            val baseName = fileName.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._ -]"), "_").ifBlank { "Extracted" }
+            val baseName = fileName.substringBeforeLast('.').replace(REGEX_SAFE_FILENAME, "_").ifBlank { "Extracted" }
             val outDir = customTargetDir ?: resolveUniqueFile(File(workspaceDir, "Archives").apply { mkdirs() }, baseName)
             val item = dao.getFileByUri(uriString)
             val sourceUri = if (item?.isEncrypted == true) {
@@ -1621,7 +1650,7 @@ class FileRepository(
         if (uris.isEmpty()) return@withContext null
         val archivesDir = File(workspaceDir, "Archives").apply { mkdirs() }
         val safeName = (if (archiveName.endsWith(".zip", true)) archiveName else "$archiveName.zip")
-            .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+            .replace(REGEX_SAFE_FILENAME, "_")
         val destZip = resolveUniqueFile(archivesDir, safeName)
         val existingByUri = uris.chunked(400)
             .flatMap { dao.getFilesByUris(it) }
@@ -1663,7 +1692,7 @@ class FileRepository(
 
     suspend fun renameFile(uriString: String, newName: String): Result<IndexedFileEntity> =
         withContext(Dispatchers.IO) {
-            val cleanName = newName.trim().replace(Regex("[/\\\\]"), "_")
+            val cleanName = newName.trim().replace(REGEX_SLASHES, "_")
             if (cleanName.isBlank()) {
                 return@withContext Result.failure(IllegalArgumentException("Enter a valid filename"))
             }
@@ -2012,7 +2041,7 @@ class FileRepository(
         isSaf: Boolean,
         folderName: String
     ): DestinationFolderEntry? = withContext(Dispatchers.IO) {
-        val clean = folderName.trim().replace(Regex("[/\\\\]"), "_")
+        val clean = folderName.trim().replace(REGEX_SLASHES, "_")
         if (clean.isBlank()) return@withContext null
         if (!isSaf) {
             val base = File(parentPathOrUri)
@@ -2575,8 +2604,8 @@ class FileRepository(
     }
 
     suspend fun computeFragmentationMetrics(): FragmentationMetrics = withContext(Dispatchers.IO) {
-        val visible = dao.getAllVisibleFilesSnapshot()
-        val count = visible.size
+        val agg = dao.getFragmentationAggregate()
+        val count = agg.fileCount
         val (pageCount, freelistCount) = querySqlitePageStats()
         val dbFreelistPct = if (pageCount > 0) {
             ((freelistCount.toFloat() / pageCount) * 100f).toInt().coerceIn(0, 100)
@@ -2593,11 +2622,15 @@ class FileRepository(
                 scatterStatus = if (dbFreelistPct == 0) "Contiguous" else "Database Scatter"
             )
         }
-        val smallFiles = visible.count { it.sizeBytes in 1L..16_384L }
-        val smallRatio = ((smallFiles.toFloat() / count) * 100f).toInt().coerceIn(0, 100)
-        val avgSize = visible.sumOf { it.sizeBytes } / count
-        val maxDepth = visible.maxOfOrNull { it.parentPath.split('/').count { seg -> seg.isNotBlank() } } ?: 1
-        val orphanPreviewBytes = previewDir.walkBottomUp().filter { it.isFile }.count()
+        val smallRatio = ((agg.smallFileCount.toFloat() / count) * 100f).toInt().coerceIn(0, 100)
+        val avgSize = agg.totalBytes / count
+        val distinctParents = dao.getDistinctVisibleParentPaths()
+        var maxDepth = 1
+        for (p in distinctParents) {
+            val d = countNonBlankSegments(p)
+            if (d > maxDepth) maxDepth = d
+        }
+        val orphanPreviewBytes = previewDir.listFiles()?.count { it.isFile } ?: 0
 
         // Composite directly from measured database page slack + small-file scatter + temp orphans
         val frag = ((dbFreelistPct * 0.50f) + (smallRatio * 0.35f) + (orphanPreviewBytes.coerceAtMost(15) * 1f))
@@ -2633,7 +2666,7 @@ class FileRepository(
                 val uri = Uri.parse(uriString)
                 val item = dao.getFileByUri(uriString)
                 val displayName = (item?.displayName ?: queryDisplayName(uri) ?: "shared_file")
-                    .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                    .replace(REGEX_SAFE_FILENAME, "_")
                 val mime = item?.mimeType ?: MimeDetector.detectMime(context, uri, displayName)
                 val plainFile: File = if (item?.isEncrypted == true) {
                     val dec = decryptForPreview(uriString, vaultDek)

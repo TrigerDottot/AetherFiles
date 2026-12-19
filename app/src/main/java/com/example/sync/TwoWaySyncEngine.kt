@@ -114,7 +114,11 @@ class TwoWaySyncEngine(
                 val localEntity = localByRelPath[relPath]
                 val remoteEntry = remoteMap[relPath]
                 val ledger = ledgerMap[relPath]
-                val localHash = localEntity?.let { computeEntityHash(it) }
+                val needsHashForDecision = localEntity != null &&
+                    ledger != null &&
+                    direction != SyncDirection.DOWNLOAD_ONLY &&
+                    (remoteEntry != null || direction == SyncDirection.TWO_WAY)
+                val localHash = if (needsHashForDecision) computeEntityHash(localEntity!!) else null
 
                 val action = decideSyncAction(
                     direction = direction,
@@ -138,6 +142,7 @@ class TwoWaySyncEngine(
                         if (localEntity != null && uploadScopedLocal(conn, localEntity, relPath, e2eePass)) {
                             uploaded++
                             val now = System.currentTimeMillis()
+                            val recordedHash = localHash ?: computeEntityHash(localEntity).orEmpty()
                             dao.upsertSyncLedger(
                                 RemoteSyncLedgerEntity(
                                     connectionId = conn.id,
@@ -145,7 +150,7 @@ class TwoWaySyncEngine(
                                     remoteAliasName = relPath,
                                     localModifiedAt = localEntity.lastModified,
                                     remoteModifiedAt = now,
-                                    lastSyncedHash = localHash.orEmpty(),
+                                    lastSyncedHash = recordedHash,
                                     lastSyncDirection = "UPLOAD",
                                     lastSyncedAt = now
                                 )

@@ -151,16 +151,17 @@ object CryptoManager {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
         val cipherBytes = cipher.doFinal(plain)
-        return iv + cipherBytes
+        val out = ByteArray(IV_LENGTH_BYTES + cipherBytes.size)
+        System.arraycopy(iv, 0, out, 0, IV_LENGTH_BYTES)
+        System.arraycopy(cipherBytes, 0, out, IV_LENGTH_BYTES, cipherBytes.size)
+        return out
     }
 
     fun decryptBytes(payload: ByteArray, key: SecretKey = getOrCreateMasterKey()): ByteArray {
         require(payload.size > IV_LENGTH_BYTES + 16) { "Invalid encrypted payload" }
-        val iv = payload.copyOfRange(0, IV_LENGTH_BYTES)
-        val cipherBytes = payload.copyOfRange(IV_LENGTH_BYTES, payload.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(cipherBytes)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, payload, 0, IV_LENGTH_BYTES))
+        return cipher.doFinal(payload, IV_LENGTH_BYTES, payload.size - IV_LENGTH_BYTES)
     }
 
     /**
@@ -179,17 +180,18 @@ object CryptoManager {
         var chunkIndex = 0
         var totalPlainBytes = 0L
 
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        val ivBuf = ByteArray(IV_LENGTH_BYTES).also { System.arraycopy(baseNonce, 0, it, 0, 8) }
         destFile.parentFile?.mkdirs()
-        DataOutputStream(destFile.outputStream().buffered()).use { out ->
+        DataOutputStream(destFile.outputStream().buffered(CHUNK_SIZE_BYTES)).use { out ->
             out.writeInt(magic)
             out.write(baseNonce)
             while (true) {
                 val read = input.read(buffer)
                 if (read <= 0) break
                 totalPlainBytes += read
-                val iv = deriveChunkIv(baseNonce, chunkIndex++)
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                writeChunkIndex(ivBuf, chunkIndex++)
+                cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, ivBuf))
                 val encryptedChunk = cipher.doFinal(buffer, 0, read)
                 out.writeInt(encryptedChunk.size)
                 out.write(encryptedChunk)
@@ -205,7 +207,8 @@ object CryptoManager {
         vaultDek: SecretKey? = null
     ): Long {
         var totalDecrypted = 0L
-        DataInputStream(sourceFile.inputStream().buffered()).use { input ->
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        DataInputStream(sourceFile.inputStream().buffered(CHUNK_SIZE_BYTES)).use { input ->
             val magic = input.readInt()
             val key = when (magic) {
                 STREAM_MAGIC -> getOrCreateMasterKey()
@@ -215,17 +218,17 @@ object CryptoManager {
             }
             val baseNonce = ByteArray(8)
             input.readFully(baseNonce)
+            val ivBuf = ByteArray(IV_LENGTH_BYTES).also { System.arraycopy(baseNonce, 0, it, 0, 8) }
+            val readBuf = ByteArray(CHUNK_SIZE_BYTES + 64)
             var chunkIndex = 0
             while (true) {
                 val chunkLen = input.readInt()
                 if (chunkLen <= 0) break
-                require(chunkLen <= CHUNK_SIZE_BYTES + 64) { "Corrupted vault chunk length" }
-                val encryptedChunk = ByteArray(chunkLen)
-                input.readFully(encryptedChunk)
-                val iv = deriveChunkIv(baseNonce, chunkIndex++)
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-                val plain = cipher.doFinal(encryptedChunk)
+                require(chunkLen <= readBuf.size) { "Corrupted vault chunk length" }
+                input.readFully(readBuf, 0, chunkLen)
+                writeChunkIndex(ivBuf, chunkIndex++)
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, ivBuf))
+                val plain = cipher.doFinal(readBuf, 0, chunkLen)
                 output.write(plain)
                 totalDecrypted += plain.size
             }
@@ -273,8 +276,10 @@ object CryptoManager {
             put("sizeBytes", originalSizeBytes)
         }.toString().toByteArray(Charsets.UTF_8)
 
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        val ivBuf = ByteArray(IV_LENGTH_BYTES).also { System.arraycopy(baseNonce, 0, it, 0, 8) }
         destFile.parentFile?.mkdirs()
-        DataOutputStream(destFile.outputStream().buffered()).use { out ->
+        DataOutputStream(destFile.outputStream().buffered(CHUNK_SIZE_BYTES)).use { out ->
             out.writeInt(STREAM_MAGIC_PORTABLE)
             out.writeByte(1) // KDF algorithm v1 = PBKDF2-HMAC-SHA256
             out.writeInt(DEFAULT_PBKDF2_ITERATIONS)
@@ -282,9 +287,9 @@ object CryptoManager {
             out.write(baseNonce)
 
             // Chunk 0 = authenticated encrypted metadata header
-            val metaCipher = Cipher.getInstance(TRANSFORMATION)
-            metaCipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, deriveChunkIv(baseNonce, chunkIndex++)))
-            val encryptedMeta = metaCipher.doFinal(safeMeta)
+            writeChunkIndex(ivBuf, chunkIndex++)
+            cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, ivBuf))
+            val encryptedMeta = cipher.doFinal(safeMeta)
             out.writeInt(encryptedMeta.size)
             out.write(encryptedMeta)
 
@@ -292,9 +297,8 @@ object CryptoManager {
                 val read = input.read(buffer)
                 if (read <= 0) break
                 totalPlainBytes += read
-                val iv = deriveChunkIv(baseNonce, chunkIndex++)
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                writeChunkIndex(ivBuf, chunkIndex++)
+                cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, ivBuf))
                 val encryptedChunk = cipher.doFinal(buffer, 0, read)
                 out.writeInt(encryptedChunk.size)
                 out.write(encryptedChunk)
@@ -326,19 +330,17 @@ object CryptoManager {
             dis.readFully(baseNonce)
 
             val key = deriveKeyFromPassphrase(passphrase, salt, iterations)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            val ivBuf = ByteArray(IV_LENGTH_BYTES).also { System.arraycopy(baseNonce, 0, it, 0, 8) }
             var chunkIndex = 0
 
             val metaLen = dis.readInt()
             require(metaLen in 17..65_536) { "Corrupted encrypted metadata header" }
             val encryptedMeta = ByteArray(metaLen)
             dis.readFully(encryptedMeta)
-            val metaCipher = Cipher.getInstance(TRANSFORMATION)
-            metaCipher.init(
-                Cipher.DECRYPT_MODE,
-                key,
-                GCMParameterSpec(GCM_TAG_BITS, deriveChunkIv(baseNonce, chunkIndex++))
-            )
-            val metaJsonBytes = metaCipher.doFinal(encryptedMeta)
+            writeChunkIndex(ivBuf, chunkIndex++)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, ivBuf))
+            val metaJsonBytes = cipher.doFinal(encryptedMeta)
             val obj = JSONObject(String(metaJsonBytes, Charsets.UTF_8))
             val sanitizedName = obj.optString("displayName", "decrypted_file")
                 .substringAfterLast('/')
@@ -350,20 +352,16 @@ object CryptoManager {
                 originalSizeBytes = obj.optLong("sizeBytes", 0L)
             )
 
+            val readBuf = ByteArray(CHUNK_SIZE_BYTES + 64)
             outputProvider(meta).use { out ->
                 while (true) {
                     val chunkLen = dis.readInt()
                     if (chunkLen <= 0) break
-                    require(chunkLen <= CHUNK_SIZE_BYTES + 64) { "Corrupted encrypted chunk length" }
-                    val encryptedChunk = ByteArray(chunkLen)
-                    dis.readFully(encryptedChunk)
-                    val cipher = Cipher.getInstance(TRANSFORMATION)
-                    cipher.init(
-                        Cipher.DECRYPT_MODE,
-                        key,
-                        GCMParameterSpec(GCM_TAG_BITS, deriveChunkIv(baseNonce, chunkIndex++))
-                    )
-                    val plain = cipher.doFinal(encryptedChunk)
+                    require(chunkLen <= readBuf.size) { "Corrupted encrypted chunk length" }
+                    dis.readFully(readBuf, 0, chunkLen)
+                    writeChunkIndex(ivBuf, chunkIndex++)
+                    cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, ivBuf))
+                    val plain = cipher.doFinal(readBuf, 0, chunkLen)
                     out.write(plain)
                 }
                 out.flush()
@@ -444,35 +442,60 @@ object CryptoManager {
         return iv
     }
 
+    private val HEX_LOWER = charArrayOf(
+        '0', '1', '2', '3', '4', '5', '6', '7',
+        '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+    )
+    private val HEX_UPPER = charArrayOf(
+        '0', '1', '2', '3', '4', '5', '6', '7',
+        '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'
+    )
+
+    private fun writeChunkIndex(iv: ByteArray, index: Int) {
+        iv[8] = ((index ushr 24) and 0xFF).toByte()
+        iv[9] = ((index ushr 16) and 0xFF).toByte()
+        iv[10] = ((index ushr 8) and 0xFF).toByte()
+        iv[11] = (index and 0xFF).toByte()
+    }
+
+    private fun bytesToHexLower(bytes: ByteArray, length: Int = bytes.size): String {
+        val chars = CharArray(length * 2)
+        for (i in 0 until length) {
+            val v = bytes[i].toInt() and 0xFF
+            chars[i * 2] = HEX_LOWER[v ushr 4]
+            chars[i * 2 + 1] = HEX_LOWER[v and 0x0F]
+        }
+        return String(chars)
+    }
+
     fun deriveSessionKeyFromPin(pin: String, salt: ByteArray): SecretKey {
         val md = MessageDigest.getInstance("SHA-256")
         md.update(salt)
         md.update(pin.toByteArray(Charsets.UTF_8))
-        val digest = md.digest()
-        return SecretKeySpec(digest, "AES")
+        return SecretKeySpec(md.digest(), "AES")
     }
 
     fun generateSaltHex(): String {
         val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
-        return salt.joinToString("") { "%02x".format(it) }
+        return bytesToHexLower(salt)
     }
 
     fun hashPasscode(passcode: String, saltHex: String): String {
         val md = MessageDigest.getInstance("SHA-256")
         md.update(saltHex.toByteArray(Charsets.UTF_8))
         md.update(passcode.toByteArray(Charsets.UTF_8))
-        return md.digest().joinToString("") { "%02x".format(it) }
+        return bytesToHexLower(md.digest())
     }
 
     fun sha256Hex(input: InputStream): String {
         val md = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(32 * 1024)
+        val buf = ByteArray(128 * 1024)
         while (true) {
             val read = input.read(buf)
             if (read <= 0) break
             md.update(buf, 0, read)
         }
-        return md.digest().joinToString("") { "%02x".format(it) }
+        return bytesToHexLower(md.digest())
     }
 
     fun generateEphemeralEcKeyPair(): KeyPair {
@@ -565,19 +588,37 @@ object CryptoManager {
             ((derived[2].toInt() and 0xFF) shl 8) or
             (derived[3].toInt() and 0xFF)
         val code = unsigned % 10_000
-        return "%04d".format(code)
+        val chars = CharArray(4)
+        chars[0] = ('0' + (code / 1000))
+        chars[1] = ('0' + ((code / 100) % 10))
+        chars[2] = ('0' + ((code / 10) % 10))
+        chars[3] = ('0' + (code % 10))
+        return String(chars)
     }
 
     fun computePublicKeyFingerprint(encodedPubKey: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(encodedPubKey)
-        return digest.take(6).joinToString(":") { "%02X".format(it) }
+        val count = minOf(6, digest.size)
+        val chars = CharArray((count * 3 - 1).coerceAtLeast(0))
+        for (i in 0 until count) {
+            if (i > 0) chars[i * 3 - 1] = ':'
+            val v = digest[i].toInt() and 0xFF
+            chars[i * 3] = HEX_UPPER[v ushr 4]
+            chars[i * 3 + 1] = HEX_UPPER[v and 0x0F]
+        }
+        return String(chars)
     }
 
     private fun hexToBytes(hex: String): ByteArray {
         val clean = hex.trim()
         if (clean.length % 2 != 0) return clean.toByteArray(Charsets.UTF_8)
-        return ByteArray(clean.length / 2) { idx ->
-            clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+        val out = ByteArray(clean.length / 2)
+        for (i in out.indices) {
+            val hi = Character.digit(clean[i * 2], 16)
+            val lo = Character.digit(clean[i * 2 + 1], 16)
+            if (hi < 0 || lo < 0) return clean.toByteArray(Charsets.UTF_8)
+            out[i] = ((hi shl 4) or lo).toByte()
         }
+        return out
     }
 }

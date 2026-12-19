@@ -70,6 +70,7 @@ import com.example.ui.lumo.components.Accordion
 import com.example.ui.lumo.components.rememberAccordionState
 import com.example.ui.theme.CrystalMotion
 import com.example.ui.theme.CrystalRadii
+import com.example.ui.theme.CrystalShapes
 import com.example.ui.theme.CrystalSpacing
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.PureWhite
@@ -78,11 +79,14 @@ import com.example.ui.theme.crystalGlassSurface
 import com.example.ui.theme.crystalGroupedSurface
 import com.example.ui.theme.crystalHazeSource
 import com.example.ui.theme.crystalHeroGlassSurface
+import com.example.ui.theme.rememberCrystalCardModifier
 import com.example.ui.theme.rememberMorphingCornerShape
 import org.intellij.lang.annotations.Language
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.log10
 import kotlin.math.pow
 import com.example.ui.lumo.components.Switch as LumoSwitch
@@ -198,6 +202,21 @@ fun LiquidGlassBackground(
     val causticSecondary by animateColorAsState(glass.causticSecondary, effectsColorSpec, label = "caustic_sec")
     val causticTertiary by animateColorAsState(glass.causticTertiary, effectsColorSpec, label = "caustic_ter")
 
+    val cachedCausticsShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(LIQUID_CAUSTICS_AGSL) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val cachedCausticsBrush = remember(cachedCausticsShader) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            cachedCausticsShader?.let { ShaderBrush(it) }
+        } else {
+            null
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -209,53 +228,49 @@ fun LiquidGlassBackground(
                         onDrawBehind {
                             drawRect(brush = baseBrush)
                         }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && cachedCausticsShader != null && cachedCausticsBrush != null) {
+                        val w = size.width.coerceAtLeast(1f)
+                        val h = size.height.coerceAtLeast(1f)
+                        cachedCausticsShader.setFloatUniform("uResolution", w, h)
+                        cachedCausticsShader.setFloatUniform(
+                            "uPrimaryCaustic",
+                            causticPrimary.red,
+                            causticPrimary.green,
+                            causticPrimary.blue,
+                            1f
+                        )
+                        cachedCausticsShader.setFloatUniform(
+                            "uSecondaryCaustic",
+                            causticSecondary.red,
+                            causticSecondary.green,
+                            causticSecondary.blue,
+                            1f
+                        )
+                        cachedCausticsShader.setFloatUniform(
+                            "uTertiaryCaustic",
+                            causticTertiary.red,
+                            causticTertiary.green,
+                            causticTertiary.blue,
+                            1f
+                        )
+                        cachedCausticsShader.setFloatUniform("uAlphaScale", if (glass.isDark) 0.38f else 0.90f)
+                        onDrawBehind {
+                            drawRect(brush = baseBrush)
+                            drawRect(brush = cachedCausticsBrush)
+                        }
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val shader = runCatching { RuntimeShader(LIQUID_CAUSTICS_AGSL) }.getOrNull()
-                        if (shader != null) {
-                            val w = size.width.coerceAtLeast(1f)
-                            val h = size.height.coerceAtLeast(1f)
-                            shader.setFloatUniform("uResolution", w, h)
-                            shader.setFloatUniform(
-                                "uPrimaryCaustic",
-                                causticPrimary.red,
-                                causticPrimary.green,
-                                causticPrimary.blue,
-                                1f
-                            )
-                            shader.setFloatUniform(
-                                "uSecondaryCaustic",
-                                causticSecondary.red,
-                                causticSecondary.green,
-                                causticSecondary.blue,
-                                1f
-                            )
-                            shader.setFloatUniform(
-                                "uTertiaryCaustic",
-                                causticTertiary.red,
-                                causticTertiary.green,
-                                causticTertiary.blue,
-                                1f
-                            )
-                            shader.setFloatUniform("uAlphaScale", if (glass.isDark) 0.38f else 0.90f)
-                            val shaderBrush = ShaderBrush(shader)
-                            onDrawBehind {
-                                drawRect(brush = baseBrush)
-                                drawRect(brush = shaderBrush)
-                            }
-                        } else {
-                            val orbs = createBackdropOrbBrushes(
-                                w = size.width,
-                                h = size.height,
-                                isDark = glass.isDark,
-                                primaryCaustic = causticPrimary,
-                                secondaryCaustic = causticSecondary,
-                                tertiaryCaustic = causticTertiary
-                            )
-                            onDrawBehind {
-                                drawRect(brush = baseBrush)
-                                orbs.forEach { (brush, center, radius) ->
-                                    drawCircle(brush = brush, radius = radius, center = center)
-                                }
+                        val orbs = createBackdropOrbBrushes(
+                            w = size.width,
+                            h = size.height,
+                            isDark = glass.isDark,
+                            primaryCaustic = causticPrimary,
+                            secondaryCaustic = causticSecondary,
+                            tertiaryCaustic = causticTertiary
+                        )
+                        onDrawBehind {
+                            drawRect(brush = baseBrush)
+                            orbs.forEach { (brush, center, radius) ->
+                                drawCircle(brush = brush, radius = radius, center = center)
                             }
                         }
                     } else {
@@ -345,29 +360,36 @@ private fun createBackdropOrbBrushes(
 @Composable
 fun ContentSurfaceCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(CrystalRadii.card),
+    shape: Shape = CrystalShapes.Card,
     selected: Boolean = false,
     tonalContainer: Boolean = false,
     borderWidth: Dp = 0.75.dp,
     shadowElevation: Dp = 5.dp,
     enabled: Boolean = true,
+    enablePressScale: Boolean = true,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    Box(
-        modifier = modifier.crystalCardSurface(
-            shape = shape,
-            selected = selected,
-            tonalContainer = tonalContainer,
-            borderWidth = borderWidth,
-            shadowElevation = shadowElevation,
-            enabled = enabled,
-            onClick = onClick,
-            onLongClick = onLongClick
-        )
-    ) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+    val cardMod = rememberCrystalCardModifier(
+        shape = shape,
+        selected = selected,
+        tonalContainer = tonalContainer,
+        borderWidth = borderWidth,
+        shadowElevation = shadowElevation,
+        enabled = enabled,
+        enablePressScale = enablePressScale,
+        onClick = onClick,
+        onLongClick = onLongClick
+    )
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val needsContentColor = LocalContentColor.current != onSurface
+    Box(modifier = modifier.then(cardMod)) {
+        if (needsContentColor) {
+            CompositionLocalProvider(LocalContentColor provides onSurface) {
+                content()
+            }
+        } else {
             content()
         }
     }
@@ -381,7 +403,7 @@ fun ContentSurfaceCard(
 @Composable
 fun HeroGlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(CrystalRadii.featureCard),
+    shape: Shape = CrystalShapes.FeatureCard,
     cornerRadiusHint: Dp = CrystalRadii.featureCard,
     borderWidth: Dp = 1.1.dp,
     shadowElevation: Dp = 10.dp,
@@ -411,7 +433,7 @@ fun HeroGlassCard(
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(CrystalRadii.sheet),
+    shape: Shape = CrystalShapes.Sheet,
     cornerRadiusHint: Dp = CrystalRadii.sheet,
     elevated: Boolean = false,
     tintOverride: Color? = null,
@@ -577,14 +599,14 @@ fun PrimaryCtaButton(
         idleRadius = CrystalRadii.card,
         morphedRadius = CrystalRadii.control
     )
-    val gradientColors = if (enabled) {
-        listOf(glass.ctaGradientStart, glass.ctaGradientEnd)
-    } else {
-        listOf(
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-        )
+    val ctaBrush = remember(enabled, glass.ctaGradientStart, glass.ctaGradientEnd) {
+        if (enabled) {
+            Brush.verticalGradient(listOf(glass.ctaGradientStart, glass.ctaGradientEnd))
+        } else {
+            null
+        }
     }
+    val disabledBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)
     val contentCol = if (enabled) {
         MaterialTheme.colorScheme.onPrimary
     } else {
@@ -612,7 +634,10 @@ fun PrimaryCtaButton(
                 spotColor = glass.shadowColor
             )
             .clip(morphShape)
-            .background(Brush.verticalGradient(gradientColors))
+            .then(
+                if (ctaBrush != null) Modifier.background(ctaBrush)
+                else Modifier.background(disabledBg)
+            )
             .border(
                 width = 0.85.dp,
                 color = if (enabled) glass.glassHighlight.copy(alpha = if (glass.isDark) 0.28f else 0.62f) else Color.Transparent,
@@ -727,24 +752,74 @@ fun AetherBrandBadge(
 }
 
 private val BYTE_UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
+private const val MAX_DAY_CACHE_SIZE = 512
+private const val TZ_REFRESH_MS = 5_000L
+private val DAY_FORMAT_CACHE = ConcurrentHashMap<Long, String>(128)
+@Volatile private var lastTzCheckMs: Long = 0L
+@Volatile private var cachedTimeZone: TimeZone = TimeZone.getDefault()
+@Volatile private var lastCacheLocaleTag: String = ""
+@Volatile private var lastCacheTzId: String = ""
+
 private val DATE_FORMATTER: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
     SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 }
 
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 B"
-    val digitGroups = (log10(bytes.toDouble()) / log10(1000.0)).toInt().coerceIn(0, BYTE_UNITS.lastIndex)
-    val value = bytes / 1000.0.pow(digitGroups.toDouble())
-    return if (digitGroups == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", value, BYTE_UNITS[digitGroups])
+    if (bytes < 1_000L) return "$bytes B"
+    val unit: String
+    val divisor: Long
+    when {
+        bytes < 1_000_000L -> { unit = "KB"; divisor = 1_000L }
+        bytes < 1_000_000_000L -> { unit = "MB"; divisor = 1_000_000L }
+        bytes < 1_000_000_000_000L -> { unit = "GB"; divisor = 1_000_000_000L }
+        else -> { unit = "TB"; divisor = 1_000_000_000_000L }
+    }
+    // Round half-up to 1 decimal place without String.format/Locale overhead
+    val tenths = (bytes * 10L + divisor / 2L) / divisor
+    val whole = tenths / 10L
+    val frac = tenths % 10L
+    return "$whole.$frac $unit"
 }
 
 fun formatTimestamp(epochMs: Long): String {
     if (epochMs <= 0L) return "Unknown"
-    val diff = System.currentTimeMillis() - epochMs
+    val now = System.currentTimeMillis()
+    val diff = now - epochMs
     return when {
         diff < 60_000L -> "Just now"
         diff < 3_600_000L -> "${diff / 60_000L}m ago"
         diff < 86_400_000L -> "${diff / 3_600_000L}h ago"
-        else -> DATE_FORMATTER.get()?.format(Date(epochMs)) ?: ""
+        else -> {
+            var tz = cachedTimeZone
+            if (now - lastTzCheckMs > TZ_REFRESH_MS) {
+                tz = TimeZone.getDefault()
+                val localeTag = Locale.getDefault().toLanguageTag()
+                val tzId = tz.id
+                if (tzId != lastCacheTzId || localeTag != lastCacheLocaleTag) {
+                    DAY_FORMAT_CACHE.clear()
+                    lastCacheTzId = tzId
+                    lastCacheLocaleTag = localeTag
+                }
+                cachedTimeZone = tz
+                lastTzCheckMs = now
+            }
+            val localDayKey = Math.floorDiv(epochMs + tz.getOffset(epochMs).toLong(), 86_400_000L)
+            DAY_FORMAT_CACHE[localDayKey]?.let { return it }
+            val formatter = DATE_FORMATTER.get()
+            val formatted = if (formatter != null) {
+                formatter.timeZone = tz
+                formatter.format(Date(epochMs))
+            } else {
+                ""
+            }
+            if (DAY_FORMAT_CACHE.size >= MAX_DAY_CACHE_SIZE) {
+                DAY_FORMAT_CACHE.clear()
+            }
+            if (formatted.isNotEmpty()) {
+                DAY_FORMAT_CACHE[localDayKey] = formatted
+            }
+            formatted
+        }
     }
 }

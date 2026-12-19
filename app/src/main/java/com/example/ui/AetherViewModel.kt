@@ -205,7 +205,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
 
     @OptIn(FlowPreview::class)
     private val debouncedSearchQuery: StateFlow<String> = _searchQuery
-        .debounce { q -> if (q.isBlank()) 0L else 180L }
+        .debounce { q -> if (q.isBlank()) 0L else 35L }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
@@ -422,14 +422,13 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             val refs = dao.getAllCustomFolderItemRefsSnapshot()
                 .groupBy({ it.folderId }, { it.uriString })
                 .mapValues { it.value.toSet() }
-            val allowedUris = FolderScopeResolver.filterByScope(
-                candidates = allWithTags.map { it.file },
+            val matcher = FolderScopeResolver.compileMatcher(
                 mode = scopeMode,
                 targets = targets,
                 customFolderMemberUris = refs,
                 excludeEncrypted = true
-            ).map { it.uriString }.toSet()
-            allWithTags.filter { it.file.uriString in allowedUris }
+            )
+            allWithTags.filter { matcher.matches(it.file) }
         }
     }.flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1034,7 +1033,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
             if (tail != null && !tail.isSafUri) {
                 val base = File(tail.idOrPath)
                 if (base.canWrite()) {
-                    File(base, name.trim().replace(Regex("[/\\\\]"), "_")).mkdirs()
+                    File(base, name.trim().replace(REGEX_SLASHES, "_")).mkdirs()
                     refreshActiveDirectoryIfOpen()
                     _statusBanner.value = "Created folder '$name'"
                     return@launch
@@ -1270,7 +1269,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
                 val base = File(tail.idOrPath)
                 if (base.canWrite()) {
                     val folderName = current.file.file.displayName.substringBeforeLast('.')
-                        .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                        .replace(REGEX_SAFE_FILENAME, "_")
                         .ifBlank { "Extracted" }
                     File(base, folderName)
                 } else null
@@ -2847,6 +2846,11 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         withContext(Dispatchers.IO) {
             runCatching { AetherWidget().updateAll(app) }
         }
+    }
+
+    private companion object {
+        val REGEX_SLASHES = Regex("[/\\\\]")
+        val REGEX_SAFE_FILENAME = Regex("[^a-zA-Z0-9._ -]")
     }
 }
 

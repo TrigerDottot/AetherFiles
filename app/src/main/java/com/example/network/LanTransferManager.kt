@@ -134,6 +134,12 @@ class LanTransferManager(
         private const val CHUNK_SIZE = 64 * 1024
         private const val CHECKPOINT_INTERVAL_BYTES = 256 * 1024L
         private const val CHECKPOINT_MAX_AGE_MS = 7L * 86_400_000L
+        private const val PROGRESS_EMIT_INTERVAL_MS = 80L
+        private val SANITIZE_FILE_NAME_REGEX = Regex("[^a-zA-Z0-9._ -]")
+        private val HEX_LOWER = charArrayOf(
+            '0', '1', '2', '3', '4', '5', '6', '7',
+            '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+        )
 
         fun computeTransferId(
             peerFingerprint: String,
@@ -142,7 +148,13 @@ class LanTransferManager(
         ): String {
             val seed = "${peerFingerprint.trim()}|$safeName|$expectedTotalBytes"
             val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
-            return digest.take(16).joinToString("") { "%02x".format(it) }
+            val chars = CharArray(32)
+            for (i in 0 until 16) {
+                val v = digest[i].toInt() and 0xFF
+                chars[i * 2] = HEX_LOWER[v ushr 4]
+                chars[i * 2 + 1] = HEX_LOWER[v and 0x0F]
+            }
+            return String(chars)
         }
 
         fun parseQrPairingUri(raw: String): LanQrPayload? {
@@ -615,8 +627,11 @@ class LanTransferManager(
         totalBytes: Long
     ) {
         val startedAtMs = System.currentTimeMillis()
+        var lastProgressEmitMs = 0L
         var totalSentAcrossBatch = 0L
         val buf = ByteArray(CHUNK_SIZE)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val ivBuf = ByteArray(12)
 
         items.forEachIndexed { index, item ->
             val sha = MessageDigest.getInstance("SHA-256")
@@ -633,10 +648,9 @@ class LanTransferManager(
             val encOffset = ByteArray(offsetLen)
             input.readFully(encOffset)
             val offsetBytes = CryptoManager.decryptBytes(encOffset, sessionKey)
-            val resumeOffset = DataInputStream(offsetBytes.inputStream()).use { it.readLong() }
-                .coerceIn(0L, fileLength)
+            val resumeOffset = readLongBigEndian(offsetBytes).coerceIn(0L, fileLength)
 
-            item.file.inputStream().use { fileIn ->
+            item.file.inputStream().buffered(128 * 1024).use { fileIn ->
                 // Hash skipped prefix sequentially so SHA-256 matches full-file integrity
                 var skipped = 0L
                 while (skipped < resumeOffset) {
@@ -652,31 +666,34 @@ class LanTransferManager(
                     val read = fileIn.read(buf)
                     if (read <= 0) break
                     sha.update(buf, 0, read)
-                    val iv = ByteArray(12).also { random.nextBytes(it) }
-                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                    cipher.init(Cipher.ENCRYPT_MODE, sessionKey, GCMParameterSpec(128, iv))
+                    random.nextBytes(ivBuf)
+                    cipher.init(Cipher.ENCRYPT_MODE, sessionKey, GCMParameterSpec(128, ivBuf))
                     val enc = cipher.doFinal(buf, 0, read)
                     out.writeInt(enc.size + 12)
-                    out.write(iv)
+                    out.write(ivBuf)
                     out.write(enc)
                     totalSentAcrossBatch += read
 
-                    val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
-                    val bps = (totalSentAcrossBatch * 1000L) / elapsedMs
-                    _state.value = _state.value.copy(
-                        activeTransfer = LanTransferProgress(
-                            isSending = true,
-                            peerName = peerLabel,
-                            currentFileName = item.displayName,
-                            currentFileIndex = index + 1,
-                            totalFiles = items.size,
-                            bytesTransferred = totalSentAcrossBatch,
-                            totalBytes = totalBytes,
-                            bytesPerSecond = bps,
-                            phase = if (resumeOffset > 0L) "Resuming & encrypting..." else "Encrypting & sending...",
-                            matchCode = matchCode
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastProgressEmitMs >= PROGRESS_EMIT_INTERVAL_MS || totalSentAcrossBatch >= totalBytes) {
+                        lastProgressEmitMs = nowMs
+                        val elapsedMs = (nowMs - startedAtMs).coerceAtLeast(1L)
+                        val bps = (totalSentAcrossBatch * 1000L) / elapsedMs
+                        _state.value = _state.value.copy(
+                            activeTransfer = LanTransferProgress(
+                                isSending = true,
+                                peerName = peerLabel,
+                                currentFileName = item.displayName,
+                                currentFileIndex = index + 1,
+                                totalFiles = items.size,
+                                bytesTransferred = totalSentAcrossBatch,
+                                totalBytes = totalBytes,
+                                bytesPerSecond = bps,
+                                phase = if (resumeOffset > 0L) "Resuming & encrypting..." else "Encrypting & sending...",
+                                matchCode = matchCode
+                            )
                         )
-                    )
+                    }
                 }
             }
             out.writeInt(0)
@@ -889,8 +906,11 @@ class LanTransferManager(
         inboxDir.mkdirs()
         val partialDir = File(inboxDir, ".lan_partial").apply { mkdirs() }
         val startedAtMs = System.currentTimeMillis()
+        var lastProgressEmitMs = 0L
         var totalReceivedAcrossBatch = 0L
         val savedNames = mutableListOf<String>()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val recvBuf = ByteArray(CHUNK_SIZE + 64)
 
         for (index in 0 until fileCount) {
             val metaLen = input.readInt()
@@ -899,7 +919,7 @@ class LanTransferManager(
             input.readFully(encMeta)
             val rawName = String(CryptoManager.decryptBytes(encMeta, sessionKey), Charsets.UTF_8)
             val safeName = rawName.substringAfterLast('/').substringAfterLast('\\')
-                .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                .replace(SANITIZE_FILE_NAME_REGEX, "_")
                 .ifBlank { "received_${System.currentTimeMillis()}" }
             val expectedLength = input.readLong()
 
@@ -919,11 +939,8 @@ class LanTransferManager(
                         .coerceAtLeast(0L)
                 }
 
-                // Send encrypted resumeOffset back to sender
-                val offsetBuf = ByteArrayOutputStream().apply {
-                    DataOutputStream(this).use { it.writeLong(resumeOffset) }
-                }.toByteArray()
-                val encOffset = CryptoManager.encryptBytes(offsetBuf, sessionKey)
+                // Send encrypted resumeOffset back to sender without allocating streams
+                val encOffset = CryptoManager.encryptBytes(longToBigEndianBytes(resumeOffset), sessionKey)
                 out.writeInt(encOffset.size)
                 out.write(encOffset)
                 out.flush()
@@ -944,14 +961,14 @@ class LanTransferManager(
             }
 
             var bytesSinceCheckpoint = 0L
-            FileOutputStream(partialFile, supportsResume && resumeOffset > 0L).buffered().use { fileOut ->
+            FileOutputStream(partialFile, supportsResume && resumeOffset > 0L).buffered(128 * 1024).use { fileOut ->
                 while (true) {
                     val chunkLen = input.readInt()
                     if (chunkLen <= 0) break
-                    require(chunkLen in 29..(CHUNK_SIZE + 64)) { "Invalid encrypted chunk" }
-                    val payload = ByteArray(chunkLen)
-                    input.readFully(payload)
-                    val plain = CryptoManager.decryptBytes(payload, sessionKey)
+                    require(chunkLen in 29..recvBuf.size) { "Invalid encrypted chunk" }
+                    input.readFully(recvBuf, 0, chunkLen)
+                    cipher.init(Cipher.DECRYPT_MODE, sessionKey, GCMParameterSpec(128, recvBuf, 0, 12))
+                    val plain = cipher.doFinal(recvBuf, 12, chunkLen - 12)
                     sha.update(plain)
                     fileOut.write(plain)
                     fileBytes += plain.size
@@ -974,22 +991,26 @@ class LanTransferManager(
                         )
                     }
 
-                    val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
-                    val bps = (totalReceivedAcrossBatch * 1000L) / elapsedMs
-                    _state.value = _state.value.copy(
-                        activeTransfer = LanTransferProgress(
-                            isSending = false,
-                            peerName = peerLabel,
-                            currentFileName = safeName,
-                            currentFileIndex = index + 1,
-                            totalFiles = fileCount,
-                            bytesTransferred = totalReceivedAcrossBatch,
-                            totalBytes = totalBytes,
-                            bytesPerSecond = bps,
-                            phase = if (resumeOffset > 0L) "Resuming & decrypting..." else "Decrypting stream...",
-                            matchCode = matchCode
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastProgressEmitMs >= PROGRESS_EMIT_INTERVAL_MS || totalReceivedAcrossBatch >= totalBytes) {
+                        lastProgressEmitMs = nowMs
+                        val elapsedMs = (nowMs - startedAtMs).coerceAtLeast(1L)
+                        val bps = (totalReceivedAcrossBatch * 1000L) / elapsedMs
+                        _state.value = _state.value.copy(
+                            activeTransfer = LanTransferProgress(
+                                isSending = false,
+                                peerName = peerLabel,
+                                currentFileName = safeName,
+                                currentFileIndex = index + 1,
+                                totalFiles = fileCount,
+                                bytesTransferred = totalReceivedAcrossBatch,
+                                totalBytes = totalBytes,
+                                bytesPerSecond = bps,
+                                phase = if (resumeOffset > 0L) "Resuming & decrypting..." else "Decrypting stream...",
+                                matchCode = matchCode
+                            )
                         )
-                    )
+                    }
                 }
                 fileOut.flush()
             }
@@ -1055,7 +1076,7 @@ class LanTransferManager(
     }
 
     private fun rehashFilePrefix(file: File, byteCount: Long, digest: MessageDigest) {
-        val buf = ByteArray(32 * 1024)
+        val buf = ByteArray(128 * 1024)
         var remaining = byteCount
         file.inputStream().use { input ->
             while (remaining > 0L) {
@@ -1066,6 +1087,29 @@ class LanTransferManager(
                 remaining -= n
             }
         }
+    }
+
+    private fun longToBigEndianBytes(value: Long): ByteArray = byteArrayOf(
+        (value ushr 56).toByte(),
+        (value ushr 48).toByte(),
+        (value ushr 40).toByte(),
+        (value ushr 32).toByte(),
+        (value ushr 24).toByte(),
+        (value ushr 16).toByte(),
+        (value ushr 8).toByte(),
+        value.toByte()
+    )
+
+    private fun readLongBigEndian(bytes: ByteArray): Long {
+        require(bytes.size >= 8) { "Invalid long frame" }
+        return ((bytes[0].toLong() and 0xFFL) shl 56) or
+            ((bytes[1].toLong() and 0xFFL) shl 48) or
+            ((bytes[2].toLong() and 0xFFL) shl 40) or
+            ((bytes[3].toLong() and 0xFFL) shl 32) or
+            ((bytes[4].toLong() and 0xFFL) shl 24) or
+            ((bytes[5].toLong() and 0xFFL) shl 16) or
+            ((bytes[6].toLong() and 0xFFL) shl 8) or
+            (bytes[7].toLong() and 0xFFL)
     }
 
     private fun resolveUniqueInboxFile(safeName: String): File {
@@ -1088,20 +1132,22 @@ class LanTransferManager(
         val encName = ByteArray(nameLen)
         input.readFully(encName)
         val rawName = String(CryptoManager.decryptBytes(encName, sessionKey), Charsets.UTF_8)
-        val safeName = rawName.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+        val safeName = rawName.substringAfterLast('/').replace(SANITIZE_FILE_NAME_REGEX, "_")
         val expectedSize = input.readLong()
 
         inboxDir.mkdirs()
         val tempV1 = File(inboxDir, ".lan_v1_${UUID.randomUUID()}.tmp")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val recvBuf = ByteArray(CHUNK_SIZE + 64)
         var receivedBytes = 0L
-        tempV1.outputStream().buffered().use { out ->
+        tempV1.outputStream().buffered(128 * 1024).use { out ->
             while (true) {
                 val chunkLen = input.readInt()
                 if (chunkLen <= 0) break
-                require(chunkLen in 29..(CHUNK_SIZE + 64)) { "Invalid encrypted chunk" }
-                val payload = ByteArray(chunkLen)
-                input.readFully(payload)
-                val plain = CryptoManager.decryptBytes(payload, sessionKey)
+                require(chunkLen in 29..recvBuf.size) { "Invalid encrypted chunk" }
+                input.readFully(recvBuf, 0, chunkLen)
+                cipher.init(Cipher.DECRYPT_MODE, sessionKey, GCMParameterSpec(128, recvBuf, 0, 12))
+                val plain = cipher.doFinal(recvBuf, 12, chunkLen - 12)
                 out.write(plain)
                 receivedBytes += plain.size
             }

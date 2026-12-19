@@ -614,6 +614,9 @@ fun FilesDashboardScreen(
                 }
 
                 // Floating Frosted Liquid Glass controls drawer smoothly translating over scroll
+                val isExpandedVisible by remember {
+                    derivedStateOf { collapseFraction < 0.85f }
+                }
                 FilesFloatingControlsDrawer(
                     browseTrail = browseTrail,
                     activeSource = activeSource,
@@ -621,7 +624,7 @@ fun FilesDashboardScreen(
                     isCloudMode = isCloudMode,
                     searchFocusRequester = searchFocusRequester,
                     searchFocusToken = searchFocusToken,
-                    isExpandedVisible = collapseFraction < 0.85f,
+                    isExpandedVisible = isExpandedVisible,
                     activeCustomFolderId = activeCustomFolderId,
                     externalDiskRoots = externalDiskRoots,
                     mountedRoots = mountedRoots,
@@ -1955,7 +1958,7 @@ private fun FilesIndexedGridBody(
                     isSelected = item.file.uriString in selectedUris,
                     onTap = { onFileTap(item, files) },
                     onLongPress = { onFileLongPress(item) },
-                    modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
+                    modifier = if (idx < 6) Modifier.staggeredEntrance(idx) else Modifier
                 )
             }
             if (hasMoreFiles) {
@@ -2139,6 +2142,7 @@ private fun FilesIndexedListBody(
                                     ContentSurfaceCard(
                                         modifier = Modifier.width(154.dp),
                                         shape = RoundedCornerShape(20.dp),
+                                        shadowElevation = 0.dp,
                                         onClick = { onFileTap(rec, recentFiles) }
                                     ) {
                                         Column(
@@ -2356,7 +2360,7 @@ private fun FilesIndexedListBody(
                                 SwipeGestureAction.NONE -> {}
                             }
                         },
-                        modifier = if (idx < 12) Modifier.staggeredEntrance(idx) else Modifier
+                        modifier = if (idx < 6) Modifier.staggeredEntrance(idx) else Modifier
                     )
                 }
                 if (hasMoreFiles) {

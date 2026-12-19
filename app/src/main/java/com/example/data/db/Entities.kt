@@ -220,3 +220,9 @@ data class CategoryStorageStat(
     val totalBytes: Long,
     val fileCount: Int
 )
+
+data class FragmentationAggregate(
+    val fileCount: Int,
+    val totalBytes: Long,
+    val smallFileCount: Int
+)

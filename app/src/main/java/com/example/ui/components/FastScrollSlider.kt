@@ -67,7 +67,7 @@ fun ListFastScrollSlider(
             totalItemCount > 6 && (listState.canScrollForward || listState.canScrollBackward)
         }
     }
-    val scrollFraction by remember(listState, totalItemCount) {
+    val scrollFractionState = remember(listState, totalItemCount) {
         derivedStateOf {
             val info = listState.layoutInfo
             val total = info.totalItemsCount.coerceAtLeast(1)
@@ -79,7 +79,7 @@ fun ListFastScrollSlider(
     val scope = rememberCoroutineScope()
     FastScrollTrack(
         visible = canScroll,
-        externalFraction = scrollFraction,
+        externalFractionProvider = { scrollFractionState.value },
         totalItemCount = totalItemCount,
         labelForFraction = { frac ->
             val info = listState.layoutInfo
@@ -115,7 +115,7 @@ fun GridFastScrollSlider(
             totalItemCount > 6 && (gridState.canScrollForward || gridState.canScrollBackward)
         }
     }
-    val scrollFraction by remember(gridState, totalItemCount) {
+    val scrollFractionState = remember(gridState, totalItemCount) {
         derivedStateOf {
             val info = gridState.layoutInfo
             val total = info.totalItemsCount.coerceAtLeast(1)
@@ -127,7 +127,7 @@ fun GridFastScrollSlider(
     val scope = rememberCoroutineScope()
     FastScrollTrack(
         visible = canScroll,
-        externalFraction = scrollFraction,
+        externalFractionProvider = { scrollFractionState.value },
         totalItemCount = totalItemCount,
         labelForFraction = { frac ->
             val info = gridState.layoutInfo
@@ -152,7 +152,7 @@ fun GridFastScrollSlider(
 @Composable
 private fun FastScrollTrack(
     visible: Boolean,
-    externalFraction: Float,
+    externalFractionProvider: () -> Float,
     totalItemCount: Int,
     labelForFraction: (Float) -> String,
     onSeekFraction: (Float) -> Unit,
@@ -172,13 +172,12 @@ private fun FastScrollTrack(
         }
     }
 
-    val activeFraction = if (isDragging) dragFraction else externalFraction
     val thumbHeightPx = with(density) { 46.dp.toPx() }
     val usableHeightPx = (trackHeightPx.toFloat() - thumbHeightPx).coerceAtLeast(1f)
-    val thumbOffsetY = (activeFraction * usableHeightPx).roundToInt()
+    val labelOffsetXPx = with(density) { (-46).dp.toPx() }
 
-    // No tween while held; softly relax when released, stretch 12% while dragging
-    val thumbStretchY by animateFloatAsState(
+    // No tween while held; softly relax when released, stretch 12% while dragging (read in graphicsLayer)
+    val thumbStretchState = animateFloatAsState(
         targetValue = if (isDragging) 1.12f else 1f,
         animationSpec = tween(durationMillis = if (isDragging) 120 else 220, easing = AetherMotion.EaseOut),
         label = "fast_scroll_thumb_stretch"
@@ -204,7 +203,10 @@ private fun FastScrollTrack(
                 exit = fadeOut(tween(140, easing = AetherMotion.EaseOut)) +
                     scaleOut(targetScale = 0.95f, animationSpec = tween(140, easing = AetherMotion.EaseOut)),
                 modifier = Modifier
-                    .offset { IntOffset(x = with(density) { (-46).dp.roundToPx() }, y = thumbOffsetY) }
+                    .graphicsLayer {
+                        translationX = labelOffsetXPx
+                        translationY = dragFraction * usableHeightPx
+                    }
             ) {
                 Box(
                     modifier = Modifier
@@ -213,7 +215,7 @@ private fun FastScrollTrack(
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = labelForFraction(activeFraction),
+                        text = labelForFraction(dragFraction),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -267,12 +269,15 @@ private fun FastScrollTrack(
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDragging) 0.55f else 0.25f))
                 )
 
-                // Movable capsule thumb
+                // Movable capsule thumb positioned purely in GPU graphicsLayer draw phase
                 Row(
                     modifier = Modifier
-                        .offset { IntOffset(x = 0, y = thumbOffsetY) }
                         .padding(end = 1.dp)
-                        .graphicsLayer { scaleY = thumbStretchY }
+                        .graphicsLayer {
+                            val activeFrac = if (isDragging) dragFraction else externalFractionProvider()
+                            translationY = activeFrac * usableHeightPx
+                            scaleY = thumbStretchState.value
+                        }
                         .size(width = if (isDragging) 12.dp else 10.dp, height = 46.dp)
                         .clip(CircleShape)
                         .background(

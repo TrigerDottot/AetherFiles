@@ -86,6 +86,13 @@ object FolderScopeResolver {
         return scopeJson.encodeToString(targets.distinctBy { it.id })
     }
 
+    private val HEX_LOWER = charArrayOf(
+        '0', '1', '2', '3', '4', '5', '6', '7',
+        '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+    )
+
+    private const val FILE_URI_PREFIX = "file://"
+
     /**
      * Derives a deterministic UPnP `ContentDirectory:1` container ID from [target] so Smart TVs
      * retain valid folder bookmarks across scope edits.
@@ -93,8 +100,119 @@ object FolderScopeResolver {
     fun deterministicDlnaContainerId(target: ProtocolFolderTarget): String {
         val seed = "${target.kind.name}|${target.pathOrUri}"
         val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
-        val hex = digest.take(8).joinToString("") { "%02x".format(it) }
-        return "container:$hex"
+        val chars = CharArray(16)
+        for (i in 0 until 8) {
+            val v = digest[i].toInt() and 0xFF
+            chars[i * 2] = HEX_LOWER[v ushr 4]
+            chars[i * 2 + 1] = HEX_LOWER[v and 0x0F]
+        }
+        return "container:${String(chars)}"
+    }
+
+    /**
+     * Pre-compiled matcher that normalizes target paths once and caches directory canonicalization
+     * so matching thousands of files against multiple folder targets executes only one syscall per
+     * unique directory instead of one per `(file, target)` pair.
+     */
+    class CompiledTargetMatcher internal constructor(
+        private val target: ProtocolFolderTarget,
+        private val normalizedTargetPath: String?,
+        private val isSafTarget: Boolean,
+        private val safUriPrefix: String?,
+        private val customMemberSet: Set<String>?,
+        private val dirCanonicalCache: HashMap<String, String>
+    ) {
+        fun matches(item: IndexedFileEntity): Boolean {
+            if (customMemberSet != null && item.uriString in customMemberSet) return true
+            if (isSafTarget && safUriPrefix != null) {
+                return (item.sourceType == "SAF_EXTERNAL" && item.sourceId == safUriPrefix) ||
+                    item.uriString.startsWith(safUriPrefix)
+            }
+            val normTarget = normalizedTargetPath ?: return false
+            val filePath = extractLocalFilePath(item.uriString) ?: return false
+            val normFile = canonicalizeFilePathCached(filePath, dirCanonicalCache)
+            return normFile == normTarget ||
+                (normFile.length > normTarget.length &&
+                    normFile.startsWith(normTarget) &&
+                    normFile[normTarget.length] == '/')
+        }
+    }
+
+    class CompiledScopeMatcher internal constructor(
+        private val mode: ProtocolScopeMode,
+        private val excludeEncrypted: Boolean,
+        val targetMatchers: List<Pair<ProtocolFolderTarget, CompiledTargetMatcher>>
+    ) {
+        fun isEligible(item: IndexedFileEntity): Boolean {
+            return !item.isHiddenOrTemp && (!excludeEncrypted || !item.isEncrypted)
+        }
+
+        fun matches(item: IndexedFileEntity): Boolean {
+            if (!isEligible(item)) return false
+            if (mode == ProtocolScopeMode.ALL) return true
+            for (i in targetMatchers.indices) {
+                if (targetMatchers[i].second.matches(item)) return true
+            }
+            return false
+        }
+
+        fun filter(candidates: List<IndexedFileEntity>): List<IndexedFileEntity> {
+            if (mode == ProtocolScopeMode.ALL) {
+                return candidates.filter { isEligible(it) }
+            }
+            if (targetMatchers.isEmpty()) return emptyList()
+            val out = ArrayList<IndexedFileEntity>(candidates.size)
+            for (i in candidates.indices) {
+                val item = candidates[i]
+                if (matches(item)) out.add(item)
+            }
+            return out
+        }
+    }
+
+    fun compileMatcher(
+        mode: ProtocolScopeMode,
+        targets: List<ProtocolFolderTarget>,
+        customFolderMemberUris: Map<Long, Set<String>> = emptyMap(),
+        excludeEncrypted: Boolean = true
+    ): CompiledScopeMatcher {
+        val activeTargets = when (mode) {
+            ProtocolScopeMode.ALL -> emptyList()
+            ProtocolScopeMode.SINGLE_FOLDER -> targets.take(1)
+            ProtocolScopeMode.SELECTED_FOLDERS -> targets
+        }
+        val dirCache = HashMap<String, String>(activeTargets.size.coerceAtLeast(8) * 2)
+        val compiled = activeTargets.map { target ->
+            target to compileTarget(target, customFolderMemberUris, dirCache)
+        }
+        return CompiledScopeMatcher(mode, excludeEncrypted, compiled)
+    }
+
+    private fun compileTarget(
+        target: ProtocolFolderTarget,
+        customFolderMemberUris: Map<Long, Set<String>>,
+        dirCache: HashMap<String, String>
+    ): CompiledTargetMatcher {
+        val linked = target.pathOrUri.trim()
+        return when (target.kind) {
+            FolderTargetKind.CUSTOM_FOLDER -> {
+                val members = target.customFolderId?.let { customFolderMemberUris[it] }
+                if (linked.isEmpty()) {
+                    CompiledTargetMatcher(target, null, false, null, members, dirCache)
+                } else if (linked.startsWith("content://")) {
+                    CompiledTargetMatcher(target, null, true, linked, members, dirCache)
+                } else {
+                    CompiledTargetMatcher(target, normalizeDirPathCached(linked, dirCache), false, null, members, dirCache)
+                }
+            }
+            FolderTargetKind.WORKSPACE_DIR,
+            FolderTargetKind.DEVICE_DIR -> {
+                CompiledTargetMatcher(target, normalizeDirPathCached(linked, dirCache), false, null, null, dirCache)
+            }
+            FolderTargetKind.SAF_TREE -> {
+                CompiledTargetMatcher(target, null, true, linked, null, dirCache)
+            }
+        }
     }
 
     /**
@@ -108,21 +226,7 @@ object FolderScopeResolver {
         customFolderMemberUris: Map<Long, Set<String>> = emptyMap(),
         excludeEncrypted: Boolean = true
     ): List<IndexedFileEntity> {
-        val eligible = candidates.filter { item ->
-            !item.isHiddenOrTemp && (!excludeEncrypted || !item.isEncrypted)
-        }
-        if (mode == ProtocolScopeMode.ALL) return eligible
-
-        val activeTargets = when (mode) {
-            ProtocolScopeMode.SINGLE_FOLDER -> targets.take(1)
-            ProtocolScopeMode.SELECTED_FOLDERS -> targets
-            ProtocolScopeMode.ALL -> return eligible
-        }
-        if (activeTargets.isEmpty()) return emptyList()
-
-        return eligible.filter { item ->
-            activeTargets.any { target -> matchesTarget(item, target, customFolderMemberUris) }
-        }
+        return compileMatcher(mode, targets, customFolderMemberUris, excludeEncrypted).filter(candidates)
     }
 
     fun matchesTarget(
@@ -130,51 +234,55 @@ object FolderScopeResolver {
         target: ProtocolFolderTarget,
         customFolderMemberUris: Map<Long, Set<String>> = emptyMap()
     ): Boolean {
-        return when (target.kind) {
-            FolderTargetKind.CUSTOM_FOLDER -> {
-                val linked = target.pathOrUri.trim()
-                val byMember = target.customFolderId?.let { id ->
-                    customFolderMemberUris[id]?.contains(item.uriString) == true
-                } ?: false
-                if (byMember) return true
-                if (linked.isNotEmpty()) {
-                    matchesPathOrSafUri(item, linked)
-                } else {
-                    false
-                }
+        val dirCache = HashMap<String, String>(4)
+        return compileTarget(target, customFolderMemberUris, dirCache).matches(item)
+    }
+
+    private fun extractLocalFilePath(uriString: String): String? {
+        if (uriString.startsWith(FILE_URI_PREFIX)) {
+            val rest = uriString.substring(FILE_URI_PREFIX.length)
+            if (rest.isEmpty() || rest[0] != '/') {
+                // Has authority component (unlikely for local files) -> fall back to Uri.parse
+                val parsed = Uri.parse(uriString)
+                return if (parsed.scheme == "file") parsed.path else null
             }
-
-            FolderTargetKind.WORKSPACE_DIR,
-            FolderTargetKind.DEVICE_DIR -> matchesLocalDirectory(item, target.pathOrUri)
-
-            FolderTargetKind.SAF_TREE -> matchesSafTree(item, target.pathOrUri)
+            val queryIdx = rest.indexOf('?')
+            val fragIdx = rest.indexOf('#')
+            val end = when {
+                queryIdx >= 0 && fragIdx >= 0 -> minOf(queryIdx, fragIdx)
+                queryIdx >= 0 -> queryIdx
+                fragIdx >= 0 -> fragIdx
+                else -> rest.length
+            }
+            val raw = rest.substring(0, end)
+            return if (raw.indexOf('%') >= 0) Uri.decode(raw) else raw
         }
+        val schemeSep = uriString.indexOf("://")
+        if (schemeSep >= 0) return null
+        val parsed = Uri.parse(uriString)
+        return if (parsed.scheme == null || parsed.scheme == "file") parsed.path else null
     }
 
-    private fun matchesPathOrSafUri(item: IndexedFileEntity, pathOrUri: String): Boolean {
-        return if (pathOrUri.startsWith("content://")) {
-            matchesSafTree(item, pathOrUri)
-        } else {
-            matchesLocalDirectory(item, pathOrUri)
+    private fun normalizeDirPathCached(path: String, dirCache: HashMap<String, String>): String {
+        val existing = dirCache[path]
+        if (existing != null) return existing
+        val canonical = runCatching { File(path).canonicalPath }.getOrDefault(path).trimEnd('/')
+        dirCache[path] = canonical
+        return canonical
+    }
+
+    private fun canonicalizeFilePathCached(filePath: String, dirCache: HashMap<String, String>): String {
+        val lastSlash = filePath.lastIndexOf('/')
+        if (lastSlash <= 0) {
+            return normalizeDirPathCached(filePath, dirCache)
         }
-    }
-
-    private fun matchesLocalDirectory(item: IndexedFileEntity, dirPath: String): Boolean {
-        val parsed = Uri.parse(item.uriString)
-        if (parsed.scheme != "file" && parsed.scheme != null) return false
-        val filePath = parsed.path ?: return false
-        val normTarget = normalizePath(dirPath)
-        val normFile = normalizePath(filePath)
-        return normFile == normTarget || normFile.startsWith("$normTarget/")
-    }
-
-    private fun matchesSafTree(item: IndexedFileEntity, treeUriStr: String): Boolean {
-        if (item.sourceType == "SAF_EXTERNAL" && item.sourceId == treeUriStr) return true
-        return item.uriString.startsWith(treeUriStr)
-    }
-
-    private fun normalizePath(path: String): String {
-        return runCatching { File(path).canonicalPath }.getOrDefault(path).trimEnd('/')
+        val parent = filePath.substring(0, lastSlash)
+        val name = filePath.substring(lastSlash + 1)
+        if (name == "." || name == "..") {
+            return normalizeDirPathCached(filePath, dirCache)
+        }
+        val canonicalParent = normalizeDirPathCached(parent, dirCache)
+        return if (canonicalParent.isEmpty()) "/$name" else "$canonicalParent/$name"
     }
 
     /**
