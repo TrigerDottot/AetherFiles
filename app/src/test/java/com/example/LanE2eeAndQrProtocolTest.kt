@@ -97,16 +97,14 @@ class LanE2eeAndQrProtocolTest {
 
         val partialPrefs = WorkspacePreferences(
             onboardingCompleted = true,
-            acceptedLegalVersion = CURRENT_LEGAL_VERSION - 1,
-            adAgreementAcknowledged = true
+            acceptedLegalVersion = CURRENT_LEGAL_VERSION - 1
         )
         assertTrue("Outdated legal version must re-trigger gate", partialPrefs.requiresInitialSetupGate)
 
         val acceptedPrefs = WorkspacePreferences(
             onboardingCompleted = true,
             acceptedLegalVersion = CURRENT_LEGAL_VERSION,
-            legalAcceptedAtEpochMs = 1_760_000_000_000L,
-            adAgreementAcknowledged = true
+            legalAcceptedAtEpochMs = 1_760_000_000_000L
         )
         assertFalse(acceptedPrefs.requiresInitialSetupGate)
 

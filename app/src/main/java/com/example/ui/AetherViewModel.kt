@@ -10,10 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.AetherFilesApp
 import coil.imageLoader
 import coil.request.ImageRequest
-import com.example.ads.AdsConsentUiState
-import com.example.ads.NativeAdPlacement
 import com.example.data.archive.ArchiveEntryInfo
-import com.google.android.gms.ads.nativead.NativeAd
 import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.CustomFolderWithCount
 import com.example.data.db.FileWithTags
@@ -432,11 +429,6 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }.flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val adsConsentState: StateFlow<AdsConsentUiState> = app.adMobCoordinator.uiState
-    val dashboardNativeAd: StateFlow<NativeAd?> = app.adMobCoordinator.dashboardNativeAd
-    val connectNativeAd: StateFlow<NativeAd?> = app.adMobCoordinator.connectNativeAd
-    val admobBannerUnitId: String get() = app.adMobCoordinator.bannerUnitId
 
     private val queryPrefsFlow = preferences
         .map { it.showHiddenFiles to it.itemsPerPage }
@@ -2799,7 +2791,7 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { prefsRepo.setGestureActions(right, left) }
 
     fun completeOnboardingAndLegal() = viewModelScope.launch {
-        prefsRepo.completeOnboardingAndLegal(adAcknowledged = true)
+        prefsRepo.completeOnboardingAndLegal()
     }
 
     fun updateWidgetConfig(source: String, mimeFilter: String, recentLimit: Int, showHealth: Boolean) {
@@ -2810,28 +2802,9 @@ class AetherViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun gatherAdConsentAndInit(activity: Activity) {
-        app.adMobCoordinator.gatherConsentAndInitialize(activity)
-    }
-
-    fun preloadNativeAd(placement: NativeAdPlacement) {
-        app.adMobCoordinator.preloadNativeAdIfNeeded(placement)
-    }
-
-    fun showAdPrivacyOptions(activity: Activity) {
-        app.adMobCoordinator.showPrivacyOptionsForm(activity) { err ->
-            if (err != null) {
-                _statusBanner.value = "Privacy form error: $err"
-            } else {
-                _statusBanner.value = "Ad privacy preferences updated"
-            }
-        }
-    }
-
     override fun onCleared() {
         super.onCleared()
         app.activeRealVaultDekProvider = null
-        app.adMobCoordinator.clearCachedAds()
     }
 
     private fun scheduleWidgetRefresh(delayMs: Long = 160L) {

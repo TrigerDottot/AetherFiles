@@ -48,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.ads.AdsConsentUiState
 import com.example.data.prefs.SwipeGestureAction
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
@@ -92,8 +91,6 @@ fun WorkspaceSettingsScreen(
     onOpenHelpCenter: () -> Unit = {},
     onReplayWelcomeTour: () -> Unit = {},
     onOpenLegalDialog: () -> Unit = {},
-    adsConsentState: AdsConsentUiState = AdsConsentUiState(),
-    onManageAdPrivacy: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -602,7 +599,7 @@ fun WorkspaceSettingsScreen(
             }
         }
 
-        // Legal, EULA & Ad Consent (UMP)
+        // Legal & Privacy
         item(key = "privacy_consent_section") {
             ContentSurfaceCard(shape = RoundedCornerShape(28.dp)) {
                 Column(
@@ -616,40 +613,24 @@ fun WorkspaceSettingsScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Legal, EULA & Ad Consent",
+                                text = "Legal & Privacy",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (adsConsentState.isUsingTestIds) {
-                                    "${adsConsentState.consentStatusLabel} (Google test ad units)"
-                                } else {
-                                    adsConsentState.consentStatusLabel
-                                },
+                                text = "Local-first, ad-free architecture — review terms & privacy policy",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SecondaryOutlineButton(
-                            onClick = onOpenLegalDialog,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("studio_legal_terms_btn")
-                        ) {
-                            Text("EULA & Terms")
-                        }
-                        if (adsConsentState.isPrivacyOptionsRequired) {
-                            SecondaryOutlineButton(
-                                onClick = onManageAdPrivacy,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("manage_ad_privacy_btn")
-                            ) {
-                                Text("Ad Consent")
-                            }
-                        }
+                    SecondaryOutlineButton(
+                        onClick = onOpenLegalDialog,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_legal_terms_btn")
+                    ) {
+                        Text("EULA & Privacy")
                     }
                 }
             }

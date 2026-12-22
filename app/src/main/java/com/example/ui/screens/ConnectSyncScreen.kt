@@ -84,7 +84,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.ads.LiquidGlassNativeAdCard
 import com.example.data.db.CloudConnectionEntity
 import com.example.data.db.FileWithTags
 import com.example.data.db.IndexedFileEntity
@@ -135,7 +134,6 @@ import com.example.ui.theme.LocalCrystalBottomInset
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.crystalHazeSource
 import com.example.ui.theme.crystalGroupedSurface
-import com.google.android.gms.ads.nativead.NativeAd
 import kotlinx.coroutines.launch
 
 /**
@@ -172,8 +170,6 @@ fun ConnectSyncScreen(
     remoteSubPath: String = "",
     inspectedRemoteDetails: RemoteEntryDetails? = null,
     generatedSshKey: GeneratedSshKey? = null,
-    nativeAd: NativeAd? = null,
-    onRequestNativeAd: () -> Unit = {},
     onSaveConnection: (CloudProvider, String, String, Int, String, String, String, Boolean, Boolean, String) -> Unit,
     onToggleConnectionE2ee: (CloudConnectionEntity, Boolean, String?) -> Unit = { _, _, _ -> },
     onDeleteConnection: (Long) -> Unit,
@@ -217,7 +213,6 @@ fun ConnectSyncScreen(
     onToggleDlna: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LaunchedEffect(Unit) { onRequestNativeAd() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showAddCloudDialog by remember { mutableStateOf(false) }
@@ -951,12 +946,6 @@ fun ConnectSyncScreen(
                         }
                     )
                 }
-            }
-        }
-
-        if (nativeAd != null) {
-            item(key = "connect_native_ad") {
-                LiquidGlassNativeAdCard(nativeAd = nativeAd)
             }
         }
 

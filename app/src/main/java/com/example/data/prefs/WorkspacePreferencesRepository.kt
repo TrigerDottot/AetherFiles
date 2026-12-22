@@ -54,7 +54,7 @@ enum class CustomColorSlot(val label: String, val description: String) {
 
 /**
  * Complete persisted workspace configuration covering Liquid Glass theme presets, custom colors,
- * layout/swipe gestures, hardened Vault security, Glance widget filters, and legal consent state.
+ * layout/swipe gestures, hardened Vault security, Glance widget filters, and legal acceptance state.
  */
 data class WorkspacePreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -95,11 +95,10 @@ data class WorkspacePreferences(
     val customTextColor: Long? = null,
     val customIconColor: Long? = null,
     val customBorderColor: Long? = null,
-    // Onboarding Rundown, Versioned Legal/Ad Gate & Trusted LAN Peers
+    // Onboarding Rundown, Versioned Legal Gate & Trusted LAN Peers
     val onboardingCompleted: Boolean = false,
     val acceptedLegalVersion: Int = 0,
     val legalAcceptedAtEpochMs: Long = 0L,
-    val adAgreementAcknowledged: Boolean = false,
     val trustedLanPeers: List<TrustedLanPeer> = emptyList(),
     val pinnedFolderOrder: List<Long> = emptyList(),
     // Independent Per-Protocol Folder Scopes & Behavior
@@ -116,7 +115,7 @@ data class WorkspacePreferences(
     val lanAutoAcceptTrustedPeers: Boolean = false
 ) {
     val requiresInitialSetupGate: Boolean
-        get() = !onboardingCompleted || acceptedLegalVersion < CURRENT_LEGAL_VERSION || !adAgreementAcknowledged
+        get() = !onboardingCompleted || acceptedLegalVersion < CURRENT_LEGAL_VERSION
     val hasVaultPin: Boolean get() = vaultPasscodeHash.isNotEmpty()
     val hasDecoyPin: Boolean get() = decoyPasscodeHash.isNotEmpty()
     val isVaultAuthRequired: Boolean get() = hasVaultPin || biometricEnabled
@@ -169,7 +168,6 @@ class WorkspacePreferencesRepository(private val context: Context) {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val ACCEPTED_LEGAL_VERSION = intPreferencesKey("accepted_legal_version")
         val LEGAL_ACCEPTED_AT_MS = longPreferencesKey("legal_accepted_at_ms")
-        val AD_AGREEMENT_ACKNOWLEDGED = booleanPreferencesKey("ad_agreement_acknowledged")
         val TRUSTED_LAN_PEERS = stringPreferencesKey("trusted_lan_peers")
         val PINNED_FOLDER_ORDER = stringPreferencesKey("pinned_folder_order")
         val DLNA_SCOPE_MODE = stringPreferencesKey("dlna_scope_mode")
@@ -224,7 +222,6 @@ class WorkspacePreferencesRepository(private val context: Context) {
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             acceptedLegalVersion = prefs[Keys.ACCEPTED_LEGAL_VERSION] ?: 0,
             legalAcceptedAtEpochMs = prefs[Keys.LEGAL_ACCEPTED_AT_MS] ?: 0L,
-            adAgreementAcknowledged = prefs[Keys.AD_AGREEMENT_ACKNOWLEDGED] ?: false,
             trustedLanPeers = prefs[Keys.TRUSTED_LAN_PEERS]?.let { raw ->
                 runCatching { prefsJson.decodeFromString<List<TrustedLanPeer>>(raw) }.getOrNull()
             } ?: emptyList(),
@@ -404,13 +401,12 @@ class WorkspacePreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.PERMISSION_RUNDOWN_DISMISSED] = dismissed }
     }
 
-    suspend fun completeOnboardingAndLegal(adAcknowledged: Boolean = true) {
+    suspend fun completeOnboardingAndLegal() {
         val now = System.currentTimeMillis()
         context.dataStore.edit {
             it[Keys.ONBOARDING_COMPLETED] = true
             it[Keys.ACCEPTED_LEGAL_VERSION] = CURRENT_LEGAL_VERSION
             it[Keys.LEGAL_ACCEPTED_AT_MS] = now
-            it[Keys.AD_AGREEMENT_ACKNOWLEDGED] = adAcknowledged
         }
     }
 

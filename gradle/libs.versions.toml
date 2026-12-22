@@ -47,8 +47,6 @@ biometric = "1.1.0"
 jsch = "0.2.21"
 kotlinxSerializationJson = "1.8.0"
 junrar = "7.5.5"
-playServicesAds = "25.5.0"
-userMessagingPlatform = "4.0.0"
 zip4j = "2.11.6"
 zxingCore = "3.5.3"
 haze = "1.5.4"
@@ -122,8 +120,6 @@ androidx-biometric = { group = "androidx.biometric", name = "biometric", version
 jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
-play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
-user-messaging-platform = { group = "com.google.android.ump", name = "user-messaging-platform", version.ref = "userMessagingPlatform" }
 zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }

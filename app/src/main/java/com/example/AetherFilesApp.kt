@@ -3,7 +3,6 @@ package com.example
 import android.app.Application
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
-import com.example.ads.AdMobCoordinator
 import com.example.data.db.AetherDatabase
 import com.example.data.mime.MimeDetector
 import com.example.data.prefs.FolderTargetKind
@@ -25,7 +24,7 @@ import javax.crypto.SecretKey
  * Application entry point and lightweight service locator for AetherFiles.
  *
  * Initializes the Room [AetherDatabase], [FileRepository], [WorkspacePreferencesRepository],
- * [RemoteStorageService], [LanTransferManager], and [AdMobCoordinator], and schedules
+ * [RemoteStorageService], and [LanTransferManager], and schedules
  * periodic SFTP/WebDAV background synchronization via [CloudSyncWorker] on a background dispatcher.
  */
 class AetherFilesApp : Application() {
@@ -40,8 +39,6 @@ class AetherFilesApp : Application() {
     lateinit var remoteStorageService: RemoteStorageService
         private set
     lateinit var lanTransferManager: LanTransferManager
-        private set
-    lateinit var adMobCoordinator: AdMobCoordinator
         private set
 
     @Volatile
@@ -62,7 +59,6 @@ class AetherFilesApp : Application() {
                 routeReceivedLanFile(tempFile, displayName)
             }
         }
-        adMobCoordinator = AdMobCoordinator(this)
         appBackgroundScope.launch {
             CloudSyncWorker.schedulePeriodicSync(this@AetherFilesApp)
         }

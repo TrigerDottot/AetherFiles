@@ -1,6 +1,4 @@
 <resources>
     <string name="app_name">AetherFiles</string>
     <string name="widget_description">Live storage health, customizable folder &amp; MIME filter, and one-tap recent file access.</string>
-    <string name="ad_badge_label">Ad</string>
-    <string name="ad_icon_desc">Sponsored app icon</string>
 </resources>

@@ -62,7 +62,7 @@ A modern Jetpack Compose file manager styled with **High-Refraction Liquid Glass
         <li><b>Zoomable Previews &amp; Media:</b> Reactive preview sheet with <b>Telephoto</b> sub-sampled pinch/double-tap fullscreen image viewer, Audio/Video playback, PDF/DOCX/Markdown reader, APK metadata preview, and ZIP/RAR engine.</li>
         <li><b>Dashboard Telemetry &amp; Shimmer Skeletons:</b> Interactive <b>Vico (<code>compose-m3</code>)</b> dual-series Read/Write MB/s charts with touch-to-scrub tooltips, fragmentation gauge, duplicate cleaner, and window-coordinated <b>Compose Shimmer</b> loading skeletons.</li>
         <li><b>Interactive Theme-Synced Glance Widget:</b> Configurable home-screen widget adapting dynamically to the selected theme preset, dark/light mode, and custom colors, opening an inline responsive mini file-details view with thumbnail preview and Open / Rename / Share / Delete / Encrypt actions.</li>
-        <li><b>Onboarding, Legal Gate &amp; Tooltips:</b> Swipeable 4-slide walkthrough culminating in a versioned <b>EULA, Privacy Policy &amp; Ad Consent (UMP)</b> gate, plus contextual Lumo <code>?</code> tooltips and searchable Help Center.</li>
+        <li><b>Onboarding, Legal Gate &amp; Tooltips:</b> Swipeable 4-slide walkthrough culminating in a versioned <b>EULA &amp; Privacy Notice</b> gate, plus contextual Lumo <code>?</code> tooltips and searchable Help Center.</li>
       </ul>
     </td>
   </tr>
@@ -79,7 +79,7 @@ A modern Jetpack Compose file manager styled with **High-Refraction Liquid Glass
 | **Portable Export (`AEF2` / ZIP)** | Password-locked Shares &amp; Remote E2EE uploads | Custom `.aethervault` (`PBKDF2` + AES-256-GCM 64 KB chunks) or standard `Zip4j` AES-256 encrypted `.zip` |
 | **Plug-n-Play LAN (`AETHER_E2EE_V2`)** | Wi-Fi P2P transfers (One-Tap SAS &amp; QR Mode) | Ephemeral **ECDH `secp256r1`**, **HKDF-SHA256** (RFC 5869) transcript-bound session key, AES-256-GCM chunks, SHA-256 EOF check (plus legacy 6-digit OTP PIN `V1` fallback) |
 
-> **Ad-Free Privacy Zones:** AdMob banners and native cards (consent-managed via Google UMP) appear only in general browsing screens (Files, Connect, Dashboard) and are **strictly suppressed** inside the Encrypted Vault, File Previews, Share Sheet, Theme Studio, and Welcome Tour.
+> **Zero-Ad Local-First Architecture:** AetherFiles contains **no advertising SDKs, no tracking identifiers, and no analytics beacons**. Your files, keys, and preferences stay strictly on your device or the servers you explicitly configure.
 
 ---
 
@@ -116,7 +116,6 @@ flowchart LR
     Repo --> Crypto["CryptoManager<br/>(Keystore AES-256-GCM / PBKDF2 / ECDH + HKDF)"]
     Net --> Crypto
     VM --> Prefs["DataStore &amp; Snapshot Cache<br/>(Cold-Start Cache / Pinned Order / Trusted Peers / Theme)"]
-    VM --> Ads["AdMobCoordinator<br/>(UMP Consent &amp; Ad-Free Safety Zones)"]
 ```
 
 ### Project Structure
@@ -125,9 +124,6 @@ flowchart LR
 app/src/main/java/com/example/
 ├── MainActivity.kt                  # Edge-to-edge shell, LocalHazeState, floating pill dock / NavRail & APK Installer
 ├── AetherFilesApp.kt                # Application singleton, dependencies & WorkManager wiring
-├── ads/
-│   ├── AdMobCoordinator.kt          # Google UMP consent flow, AdMob initialization & native ad cache
-│   └── AdComponents.kt              # Adaptive banner & Expressive Crystal native ad cards
 ├── data/
 │   ├── archive/                     # ZIP compression/AES-ZIP (Zip4j) & RAR extraction (Junrar)
 │   ├── db/                          # Room database, entities, cross-refs & atomic sync DAO
@@ -167,7 +163,6 @@ app/src/main/java/com/example/
 | **Security &amp; Crypto** | Android Keystore (`AES/GCM/NoPadding`), ECDH (`secp256r1`), HKDF-SHA256, `PBKDF2WithHmacSHA256`, Jetpack Biometric `1.1.0` |
 | **QR &amp; Camera** | CameraX `1.5.0` (`camera2`, `core`, `lifecycle`, `view`), ZXing Core `3.5.3` |
 | **Networking &amp; Archives** | OkHttp `4.10.0`, JSch `0.2.21` (SFTP), Zip4j `2.11.6`, Junrar `7.5.5` |
-| **Monetization &amp; Consent** | Google Play Services Ads `25.5.0`, Google User Messaging Platform (`UMP`) `4.0.0` |
 | **Build &amp; Testing** | AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.14`, Kotlinx Serialization `1.8.0`, JUnit 4, Robolectric `4.16.1` |
 
 ---
@@ -193,7 +188,7 @@ cd aetherfiles
 ./gradlew :app:testDebugUnitTest
 ```
 
-> **Configuration Note:** Configure `ADMOB_APP_ID`, `ADMOB_BANNER_UNIT_ID`, and `ADMOB_NATIVE_UNIT_ID` in `.env` (or AI Studio Secrets) based on `.env.example`. Official Google Mobile Ads test IDs are configured as safe defaults for debug builds. To regenerate or add Lumo UI primitives, see `lumo.properties` (`./gradlew lumo --no-configuration-cache`).
+> **Configuration Note:** No external API keys or ad configuration are required to build or run AetherFiles. To regenerate or add Lumo UI primitives, see `lumo.properties` (`./gradlew lumo --no-configuration-cache`).
 
 ---
 
@@ -208,7 +203,6 @@ AetherFiles requests permissions transparently via an in-app rundown and just-in
 - `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` — SFTP &amp; WebDAV remote mounts, mDNS peer discovery (`MulticastLock`), LAN E2EE transfers, and DLNA SSDP discovery.
 - `FOREGROUND_SERVICE_DATA_SYNC` &amp; `FOREGROUND_SERVICE_MEDIA_PLAYBACK` — Reliable background SFTP/WebDAV sync (`WorkManager`) and DLNA streaming (`DlnaMediaService`).
 - `POST_NOTIFICATIONS` *(API 33+)* — Sync progress and DLNA server foreground notifications.
-- `AD_ID` — Used strictly alongside Google UMP consent management (Privacy Sandbox AdServices permissions are explicitly removed from manifest merge).
 
 ---
 

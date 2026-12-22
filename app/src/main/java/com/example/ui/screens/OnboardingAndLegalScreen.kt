@@ -32,13 +32,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -65,7 +63,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.abs
-import com.example.ads.AdsConsentUiState
 import com.example.data.prefs.CURRENT_LEGAL_VERSION
 import com.example.ui.components.AetherBrandBadge
 import com.example.ui.components.ContentSurfaceCard
@@ -122,20 +119,17 @@ private val WelcomeSlides = listOf(
 
 enum class LegalTab(val label: String) {
     EULA("EULA"),
-    PRIVACY("Privacy"),
-    ADS("Ads & Consent")
+    PRIVACY("Privacy")
 }
 
 /**
  * Interactive 4-page onboarding pager introducing Workspace, Encrypted Vault, and LAN/SFTP/DLNA,
- * paired with a versioned EULA, Privacy Policy, and Google UMP advertising consent gate.
+ * paired with a versioned EULA and Privacy Notice gate.
  */
 @Composable
 fun OnboardingAndLegalScreen(
     isReplayOnly: Boolean,
     alreadyAcceptedLegal: Boolean,
-    adsConsentState: AdsConsentUiState,
-    onManageAdPrivacy: () -> Unit,
     onAcceptAndEnter: () -> Unit,
     onDismissReplay: (() -> Unit)? = null
 ) {
@@ -220,9 +214,7 @@ fun OnboardingAndLegalScreen(
                     } else {
                         LegalAgreementPage(
                             agreedToTerms = agreedToTerms,
-                            onAgreedChange = { agreedToTerms = it },
-                            adsConsentState = adsConsentState,
-                            onManageAdPrivacy = onManageAdPrivacy
+                            onAgreedChange = { agreedToTerms = it }
                         )
                     }
                 }
@@ -287,7 +279,7 @@ fun OnboardingAndLegalScreen(
                         ) {
                             Text(
                                 if (pagerState.currentPage == WelcomeSlides.lastIndex) {
-                                    "Review Legal & Ad Terms"
+                                    "Review Legal & Privacy"
                                 } else {
                                     "Continue"
                                 }
@@ -400,9 +392,7 @@ private fun WelcomeSlideCard(slide: WelcomeSlide) {
 @Composable
 private fun LegalAgreementPage(
     agreedToTerms: Boolean,
-    onAgreedChange: (Boolean) -> Unit,
-    adsConsentState: AdsConsentUiState,
-    onManageAdPrivacy: () -> Unit
+    onAgreedChange: (Boolean) -> Unit
 ) {
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val selectedTab = LegalTab.entries[selectedTabIndex]
@@ -423,7 +413,7 @@ private fun LegalAgreementPage(
             ) {
                 Icon(Icons.Filled.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column {
-                    Text("Legal, EULA & Advertising Terms", style = MaterialTheme.typography.titleLarge)
+                    Text("EULA & Privacy Notice", style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = "Agreement v$CURRENT_LEGAL_VERSION — Review before entering",
                         style = MaterialTheme.typography.labelSmall,
@@ -452,11 +442,7 @@ private fun LegalAgreementPage(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                LegalDocumentContent(
-                    tab = selectedTab,
-                    adsConsentState = adsConsentState,
-                    onManageAdPrivacy = onManageAdPrivacy
-                )
+                LegalDocumentContent(tab = selectedTab)
             }
 
             Row(
@@ -474,7 +460,7 @@ private fun LegalAgreementPage(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "I have read and agree to the EULA, Privacy Policy, and Advertising Consent terms.",
+                    text = "I have read and agree to the EULA and Privacy Policy.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -484,11 +470,7 @@ private fun LegalAgreementPage(
 }
 
 @Composable
-private fun LegalDocumentContent(
-    tab: LegalTab,
-    adsConsentState: AdsConsentUiState,
-    onManageAdPrivacy: () -> Unit
-) {
+private fun LegalDocumentContent(tab: LegalTab) {
     when (tab) {
         LegalTab.EULA -> {
             LegalClause("1. End-User License & Ownership", "AetherFiles grants you a personal, non-exclusive, revocable license to use the application. You retain full ownership of every file, folder, Vault archive, and media asset you manage.")
@@ -498,24 +480,9 @@ private fun LegalDocumentContent(
         }
 
         LegalTab.PRIVACY -> {
-            LegalClause("1. Local-First Processing", "All file indexing, metadata extraction, thumbnails, tag databases, and encryption operations run locally on your Android device. AetherFiles maintains no private cloud analytics database.")
+            LegalClause("1. Local-First Processing", "All file indexing, metadata extraction, thumbnails, tag databases, and encryption operations run locally on your Android device. AetherFiles contains no advertising SDKs, tracking IDs, or cloud analytics databases.")
             LegalClause("2. Least-Privilege Permissions", "Camera access is requested only if you open the LAN QR Scanner. Notification access is requested only for foreground DLNA/transfer alerts. All Files Access is optional and user-controlled.")
             LegalClause("3. Direct SFTP & WebDAV Connections", "When you configure SFTP or WebDAV mounts, credentials are sealed in Android Keystore and transmitted directly to the server endpoints you specify.")
-        }
-
-        LegalTab.ADS -> {
-            LegalClause("1. Advertising Model & Ad-Free Safety Zones", "Free access to AetherFiles is supported by Google Mobile Ads banners and native cards shown in general browsing views (Files, Dashboard, Connect). Zero ads ever appear inside the Encrypted Vault, File Previews, Share Sheet, or Theme Studio.")
-            LegalClause("2. Consent Management (UMP)", "Where required by regional privacy laws (GDPR, EEA, UK, or US state frameworks), Google User Messaging Platform (UMP) collects your personalized vs. non-personalized advertising choices. Status: ${adsConsentState.consentStatusLabel}.")
-            LegalClause("3. Changing Your Choice", "You can revisit your ad consent choice anytime from Studio -> Legal, EULA & Ad Terms.")
-            SecondaryOutlineButton(
-                onClick = onManageAdPrivacy,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier.testTag("legal_ump_manage_btn")
-            ) {
-                Icon(Icons.Filled.PrivacyTip, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Open Google Ad Privacy Form")
-            }
         }
     }
 }
@@ -529,11 +496,9 @@ private fun LegalClause(heading: String, body: String) {
 }
 
 @Composable
-fun LegalAndAdAgreementDialog(
+fun LegalAndPrivacyDialog(
     acceptedVersion: Int,
     acceptedAtEpochMs: Long,
-    adsConsentState: AdsConsentUiState,
-    onManageAdPrivacy: () -> Unit,
     onReplayWelcomeTour: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -569,9 +534,9 @@ fun LegalAndAdAgreementDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Filled.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column {
-                            Text("Legal, EULA & Ad Terms", style = MaterialTheme.typography.titleLarge)
+                            Text("EULA & Privacy Notice", style = MaterialTheme.typography.titleLarge)
                             Text(
                                 text = if (acceptedAtEpochMs > 0L) {
                                     "Accepted v$acceptedVersion on ${formatTimestamp(acceptedAtEpochMs)}"
@@ -608,11 +573,7 @@ fun LegalAndAdAgreementDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    LegalDocumentContent(
-                        tab = selectedTab,
-                        adsConsentState = adsConsentState,
-                        onManageAdPrivacy = onManageAdPrivacy
-                    )
+                    LegalDocumentContent(tab = selectedTab)
                 }
 
                 Row(

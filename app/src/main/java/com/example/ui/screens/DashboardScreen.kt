@@ -90,7 +90,6 @@ import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.core.common.Insets
 import com.patrykandpatrick.vico.core.common.shader.ShaderProvider
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
-import com.example.ads.LiquidGlassNativeAdCard
 import com.example.data.db.IndexedFileEntity
 import com.example.data.repo.DefragmentationResult
 import com.example.data.repo.FragmentationMetrics
@@ -120,7 +119,6 @@ import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.crystalGroupedSurface
 import com.example.ui.theme.crystalHazeSource
-import com.google.android.gms.ads.nativead.NativeAd
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -135,8 +133,6 @@ fun DashboardScreen(
     isDefragmenting: Boolean = false,
     lastDefragResult: DefragmentationResult? = null,
     duplicates: List<IndexedFileEntity>,
-    nativeAd: NativeAd? = null,
-    onRequestNativeAd: () -> Unit = {},
     onRunBenchmark: () -> Unit,
     onDefragment: () -> Unit = {},
     onDeduplicateGroup: (List<IndexedFileEntity>) -> Unit,
@@ -148,7 +144,6 @@ fun DashboardScreen(
     onUnmountExternalTree: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LaunchedEffect(Unit) { onRequestNativeAd() }
     val glass = LocalLiquidGlass.current
     val treePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -698,12 +693,6 @@ fun DashboardScreen(
                             }
                         }
                     }
-                }
-            }
-
-            if (nativeAd != null) {
-                item(key = "dash_native_ad") {
-                    LiquidGlassNativeAdCard(nativeAd = nativeAd)
                 }
             }
 

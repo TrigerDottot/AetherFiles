@@ -75,7 +75,7 @@ enum class HelpCategory(val label: String) {
     ENCRYPTION("Encryption & Vault"),
     SHARING("Safe Sharing"),
     CONNECT("LAN, SFTP/WebDAV & DLNA"),
-    LEGAL("Legal & Ads")
+    LEGAL("Legal & Privacy")
 }
 
 enum class HelpTopicId {
@@ -85,13 +85,13 @@ enum class HelpTopicId {
     LAN_E2EE,
     CLOUD_E2EE_OAUTH,
     DLNA_STREAMING,
-    LEGAL_AND_ADS
+    LEGAL_AND_PRIVACY
 }
 
 enum class HelpQuickAction(val label: String) {
     OPEN_CLOUD_TUTORIAL("Open SFTP & WebDAV Guide"),
     REPLAY_WELCOME("Replay Welcome Tour"),
-    OPEN_LEGAL_TERMS("View EULA & Ad Terms")
+    OPEN_LEGAL_TERMS("View EULA & Privacy")
 }
 
 data class HelpTopic(
@@ -187,14 +187,14 @@ val AetherHelpCatalog: List<HelpTopic> = listOf(
         icon = Icons.Filled.CastConnected
     ),
     HelpTopic(
-        id = HelpTopicId.LEGAL_AND_ADS,
+        id = HelpTopicId.LEGAL_AND_PRIVACY,
         category = HelpCategory.LEGAL,
-        title = "EULA, Privacy & Ad-Free Safety Zones",
-        tooltipSummary = "AetherFiles processes all files and encryption locally. Ads never appear inside Vault, Previews, Share Sheet, or Theme Studio.",
-        visualFlow = "Vault / Previews / Share / Studio = 0 Ads  |  Studio -> Ad Consent (UMP)",
+        title = "EULA & Local-First Privacy",
+        tooltipSummary = "AetherFiles processes all files and encryption locally on your device with zero ads, tracking IDs, or analytics servers.",
+        visualFlow = "On-Device Index & Vault = 0 Ads  |  0 Trackers  |  Local Keystore",
         steps = listOf(
             "Local Ownership: You retain full rights to your data; no Vault PIN or passphrase ever leaves your phone.",
-            "Ad Consent Control: Review or adjust personalized vs. non-personalized Google AdMob UMP choices anytime from Studio."
+            "Ad-Free Experience: AetherFiles contains no advertising SDKs or consent popups across any screen."
         ),
         icon = Icons.Filled.Gavel,
         quickAction = HelpQuickAction.OPEN_LEGAL_TERMS

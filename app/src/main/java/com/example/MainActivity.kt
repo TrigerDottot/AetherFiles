@@ -113,8 +113,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.ads.AnchoredAdaptiveBannerSlot
-import com.example.ads.NativeAdPlacement
 import com.example.data.prefs.WorkspaceLayoutMode
 import com.example.data.prefs.WorkspacePreferences
 import androidx.activity.compose.BackHandler
@@ -135,7 +133,7 @@ import com.example.ui.screens.CloudSyncTutorialDialog
 import com.example.ui.screens.ConnectSyncScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FilesDashboardScreen
-import com.example.ui.screens.LegalAndAdAgreementDialog
+import com.example.ui.screens.LegalAndPrivacyDialog
 import com.example.ui.screens.OnboardingAndLegalScreen
 import com.example.ui.screens.ThemeCustomizerOverlay
 import com.example.ui.screens.VaultScreen
@@ -209,7 +207,7 @@ private fun extractWidgetFileRequest(intent: Intent?): WidgetFileIntentRequest? 
  * Single-activity Compose host for AetherFiles.
  *
  * Manages edge-to-edge immersive rendering, adaptive [NavigationBar]/[NavigationRail] switching,
- * first-launch onboarding/legal & UMP consent gates, `FLAG_SECURE` enforcement inside Vault
+ * first-launch onboarding/legal gate, `FLAG_SECURE` enforcement inside Vault
  * contexts, external `.aethervault` / encrypted `.zip` `ACTION_VIEW` handling, and system
  * share / APK installer launches.
  */
@@ -382,18 +380,6 @@ private fun AetherRootShell(
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val isInitialHomeLoading by viewModel.isInitialHomeLoading.collectAsStateWithLifecycle()
     val hasAllFilesPermission by viewModel.hasAllFilesPermission.collectAsStateWithLifecycle()
-    val adsConsentState by viewModel.adsConsentState.collectAsStateWithLifecycle()
-    val dashboardNativeAd by viewModel.dashboardNativeAd.collectAsStateWithLifecycle()
-    val connectNativeAd by viewModel.connectNativeAd.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        val activity = context as? Activity
-        if (activity != null) {
-            withFrameNanos { }
-            delay(150L)
-            viewModel.gatherAdConsentAndInit(activity)
-        }
-    }
 
     var renameTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var destPickerRequest by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
@@ -461,11 +447,6 @@ private fun AetherRootShell(
     val isOnboardingOverlayActive = (isPreferencesLoaded &&
         prefs.requiresInitialSetupGate &&
         externalViewUri == null) || showWelcomeReplay
-    val isProtectedAdFreeFlow = isOnVaultTab ||
-        previewState != null ||
-        showThemeCustomizer ||
-        isOnboardingOverlayActive
-    val showAnchoredBanner = !isProtectedAdFreeFlow && selectedUris.isEmpty()
 
     var isTabLoading by remember { mutableStateOf(false) }
     val navScope = rememberCoroutineScope()
@@ -497,8 +478,7 @@ private fun AetherRootShell(
         val glass = LocalLiquidGlass.current
         val navBarBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val floatingBottomClearance = navBarBottomPad +
-            (if (!useNavRail) 96.dp else 12.dp) +
-            (if (showAnchoredBanner && !useNavRail) 54.dp else 0.dp)
+            (if (!useNavRail) 96.dp else 12.dp)
         val railShape = RoundedCornerShape(CrystalRadii.dock)
 
         Scaffold(
@@ -825,8 +805,6 @@ private fun AetherRootShell(
                                 remoteSubPath = remoteSubPath,
                                 inspectedRemoteDetails = inspectedRemoteDetails,
                                 generatedSshKey = generatedSshKey,
-                                nativeAd = if (!isProtectedAdFreeFlow && adsConsentState.canRequestAds) connectNativeAd else null,
-                                onRequestNativeAd = { viewModel.preloadNativeAd(NativeAdPlacement.CONNECT) },
                                 onSaveConnection = viewModel::saveCloudConnection,
                                 onToggleConnectionE2ee = viewModel::updateCloudConnectionE2ee,
                                 onDeleteConnection = viewModel::deleteCloudConnection,
@@ -871,8 +849,6 @@ private fun AetherRootShell(
                                 isDefragmenting = isDefragmenting,
                                 lastDefragResult = lastDefragResult,
                                 duplicates = duplicates,
-                                nativeAd = if (!isProtectedAdFreeFlow && adsConsentState.canRequestAds) dashboardNativeAd else null,
-                                onRequestNativeAd = { viewModel.preloadNativeAd(NativeAdPlacement.DASHBOARD) },
                                 onRunBenchmark = viewModel::runIoBenchmark,
                                 onDefragment = viewModel::defragmentStorage,
                                 onDeduplicateGroup = viewModel::deduplicateGroup,
@@ -907,25 +883,10 @@ private fun AetherRootShell(
                                 onOpenColorCustomizer = { showThemeCustomizer = true },
                                 onOpenHelpCenter = { openHelpCenter(null) },
                                 onReplayWelcomeTour = { showWelcomeReplay = true },
-                                onOpenLegalDialog = { showLegalDialog = true },
-                                adsConsentState = adsConsentState,
-                                onManageAdPrivacy = {
-                                    val activity = context as? Activity
-                                    if (activity != null) {
-                                        viewModel.showAdPrivacyOptions(activity)
-                                    }
-                                }
+                                onOpenLegalDialog = { showLegalDialog = true }
                             )
                         }
                     }
-                    }
-                    if (useNavRail) {
-                        AnchoredAdaptiveBannerSlot(
-                            adUnitId = viewModel.admobBannerUnitId,
-                            isVisible = showAnchoredBanner,
-                            canRequestAds = adsConsentState.canRequestAds,
-                            isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
-                        )
                     }
                 }
             }
@@ -945,12 +906,6 @@ private fun AetherRootShell(
                             .coerceAtLeast(0),
                         onSelectTab = { navigateToTab(it.route) }
                     )
-                    AnchoredAdaptiveBannerSlot(
-                        adUnitId = viewModel.admobBannerUnitId,
-                        isVisible = showAnchoredBanner,
-                        canRequestAds = adsConsentState.canRequestAds,
-                        isMobileAdsInitialized = adsConsentState.isMobileAdsInitialized
-                    )
                 }
             }
                 }
@@ -966,10 +921,6 @@ private fun AetherRootShell(
             OnboardingAndLegalScreen(
                 isReplayOnly = isReplayMode,
                 alreadyAcceptedLegal = !prefs.requiresInitialSetupGate,
-                adsConsentState = adsConsentState,
-                onManageAdPrivacy = {
-                    (context as? Activity)?.let { viewModel.showAdPrivacyOptions(it) }
-                },
                 onAcceptAndEnter = {
                     viewModel.completeOnboardingAndLegal()
                     showWelcomeReplay = false
@@ -1142,13 +1093,9 @@ private fun AetherRootShell(
     }
 
     if (showLegalDialog) {
-        LegalAndAdAgreementDialog(
+        LegalAndPrivacyDialog(
             acceptedVersion = prefs.acceptedLegalVersion,
             acceptedAtEpochMs = prefs.legalAcceptedAtEpochMs,
-            adsConsentState = adsConsentState,
-            onManageAdPrivacy = {
-                (context as? Activity)?.let { viewModel.showAdPrivacyOptions(it) }
-            },
             onReplayWelcomeTour = {
                 showLegalDialog = false
                 showWelcomeReplay = true
